@@ -363,6 +363,21 @@ impl LaunchCommand {
         env_vars.insert("LD_PRELOAD".to_string(), gcompat.into_owned());
     }
 
+    fn split_custom_classpath(cp: Option<&str>) -> Vec<PathBuf> {
+        let mut entries = Vec::new();
+        if let Some(custom_cp) = cp {
+            entries.extend(
+                custom_cp
+                    .split(':')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(PathBuf::from),
+            );
+        }
+
+        entries
+    }
+
     pub fn build(
         instance: &Instance,
         global_config: &LauncherConfig,
@@ -396,8 +411,14 @@ impl LaunchCommand {
         jvm_args.push(format!("-Xms{min_mem}M"));
         jvm_args.push(format!("-Xmx{max_mem}M"));
 
-        let entries =
-            metadata.classpath_entries(&dirs.libraries_dir(), instance.id(), &dirs.versions_dir());
+        let mut entries = Self::split_custom_classpath(instance.config.custom_classpath.as_deref());
+
+        entries.extend(metadata.classpath_entries(
+            &dirs.libraries_dir(),
+            instance.id(),
+            &dirs.versions_dir(),
+            instance.config.disable_default_lwjgl,
+        ));
 
         let classpath = std::env::join_paths(entries)?
             .to_string_lossy()
@@ -412,6 +433,19 @@ impl LaunchCommand {
 
         // User-defined JVM arguments.
         jvm_args.extend(instance.config.extra_jvm_args.iter().cloned());
+
+        if let Some(lib_path) = instance
+            .config
+            .custom_lwjgl_library_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            && !jvm_args
+                .iter()
+                .any(|arg| arg.starts_with("-Dorg.lwjgl.librarypath="))
+        {
+            jvm_args.push(format!("-Dorg.lwjgl.librarypath={lib_path}"));
+        }
 
         // System native library parameters
         let mut using_system_glfw = false;

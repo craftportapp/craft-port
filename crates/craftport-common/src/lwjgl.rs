@@ -36,6 +36,18 @@ where
         .max()
 }
 
+/// Returns `true` if the Maven coordinate belongs to LWJGL 2 (`org.lwjgl.lwjgl`)
+/// or LWJGL 3 (`org.lwjgl`), including sub-modules and native classifiers.
+pub fn is_lwjgl_coord(coord: &str) -> bool {
+    let coord = coord.split_once('@').map_or(coord, |(p, _)| p);
+    let mut parts = coord.split(':');
+    let (Some(group), Some(artifact)) = (parts.next(), parts.next()) else {
+        return false;
+    };
+
+    !artifact.is_empty() && matches!(group, "org.lwjgl" | "org.lwjgl.lwjgl")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

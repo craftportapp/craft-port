@@ -6,7 +6,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use craftport_common::{maven::coordinate_to_path, version::is_newer_version};
+use craftport_common::{
+    lwjgl::is_lwjgl_coord, maven::coordinate_to_path, version::is_newer_version,
+};
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
@@ -433,8 +435,18 @@ impl VersionMetadata {
     }
 
     /// Extract all active Linux native libraries into `natives_dir`.
-    pub fn extract_natives(&self, libraries_dir: &Path, natives_dir: &Path) -> Result<()> {
-        let archives = self.native_archives(libraries_dir);
+    pub fn extract_natives(
+        &self,
+        libraries_dir: &Path,
+        natives_dir: &Path,
+        exclude_lwjgl: bool,
+    ) -> Result<()> {
+        let mut archives = self.native_archives(libraries_dir);
+
+        if exclude_lwjgl {
+            archives.retain(|archive| !is_lwjgl_coord(&archive.name));
+        }
+
         crate::native::extract_all_natives(&archives, natives_dir)
     }
 
@@ -465,8 +477,13 @@ impl VersionMetadata {
         libraries_dir: &Path,
         instance_id: &str,
         versions_dir: &Path,
+        exclude_lwjgl: bool,
     ) -> Vec<PathBuf> {
-        let active_libs = self.active_libraries();
+        let mut active_libs = self.active_libraries();
+
+        if exclude_lwjgl {
+            active_libs.retain(|lib| !is_lwjgl_coord(&lib.name));
+        }
 
         // Use a map to collect the highest version number retained for each library
         // the key is the name, and the value is the version number.
@@ -516,6 +533,7 @@ impl VersionMetadata {
                 .join(instance_id)
                 .join(format!("{instance_id}.jar")),
         );
+
         entries
     }
 
@@ -1466,7 +1484,7 @@ mod tests {
             libraries: vec![lib1, lib2, lib_windows, lib_dup],
         };
 
-        let cp = metadata.classpath_entries(libraries_dir, "1.21.1", versions_dir);
+        let cp = metadata.classpath_entries(libraries_dir, "1.21.1", versions_dir, false);
         assert_eq!(
             cp,
             vec![
@@ -1551,7 +1569,7 @@ mod tests {
         };
 
         metadata
-            .extract_natives(&libraries_dir, &natives_dir)
+            .extract_natives(&libraries_dir, &natives_dir, false)
             .expect("extract_natives should succeed");
 
         assert_eq!(
@@ -1844,7 +1862,7 @@ mod tests {
             libraries: vec![lib_old, lib_new],
         };
 
-        let cp = metadata.classpath_entries(libraries_dir, "1.21.1", versions_dir);
+        let cp = metadata.classpath_entries(libraries_dir, "1.21.1", versions_dir, false);
         assert_eq!(
             cp,
             vec![

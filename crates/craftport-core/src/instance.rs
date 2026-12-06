@@ -115,6 +115,16 @@ pub struct InstanceConfig {
     pub use_system_native_libs: Option<bool>,
     #[serde(default)]
     pub use_system_allocator: Option<bool>,
+
+    /// Exclude Mojang's default LWJGL libraries from classpath and native extraction
+    #[serde(default)]
+    pub disable_default_lwjgl: bool,
+    /// Custom classpath prefix prepended before the generated classpath
+    #[serde(default)]
+    pub custom_classpath: Option<String>,
+    /// Custom LWJGL native library directory passed via `-Dorg.lwjgl.librarypath`
+    #[serde(default)]
+    pub custom_lwjgl_library_path: Option<String>,
 }
 
 impl InstanceConfig {
@@ -475,7 +485,11 @@ impl Instance {
             source,
         })?;
 
-        metadata.extract_natives(&dirs.libraries_dir(), &self.natives_dir())?;
+        metadata.extract_natives(
+            &dirs.libraries_dir(),
+            &self.natives_dir(),
+            self.config.disable_default_lwjgl,
+        )?;
 
         // Clear the abnormal mark.
         self.clear_game_abnormal();
