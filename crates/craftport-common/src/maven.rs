@@ -77,27 +77,75 @@ pub fn compare_maven_rules(candidate: &str, current: &str) -> Option<Ordering> {
 
 /// Convert Maven coordinate `group:artifact:version[:classifier]` into relative jar path.
 pub fn coordinate_to_path(coordinate: &str) -> Option<String> {
-    let part = coordinate.split_once('@');
-    let (name, ext) = if let Some((p, s)) = part {
-        (p, s)
-    } else {
-        (coordinate, "jar")
-    };
-    let mut parts = name.split(':');
+    MavenCoordinate::parse(coordinate).map(|c| c.to_path())
+}
 
-    let group = parts.next()?;
-    let artifact = parts.next()?;
-    let version = parts.next()?;
-    let classifier = parts.next();
-    let group_path = group.replace('.', "/");
+/// Parsed Maven coordinate (`group:artifact:version[:classifier][@ext]`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct MavenCoordinate<'a> {
+    pub group: &'a str,
+    pub artifact: &'a str,
+    pub version: &'a str,
+    pub classifier: Option<&'a str>,
+    /// File extension without leading dot; defaults to `"jar"`.
+    pub extension: &'a str,
+}
 
-    let file_name = if let Some(classifier) = classifier {
-        format!("{artifact}-{version}-{classifier}.{ext}")
-    } else {
-        format!("{artifact}-{version}.{ext}")
-    };
+impl<'a> MavenCoordinate<'a> {
+    /// Parse a Maven coordinate string, rejecting empty segments or extra colon-separated fields.
+    pub fn parse(input: &'a str) -> Option<Self> {
+        let (name, extension) = match input.split_once('@') {
+            Some((p, ext)) if !ext.is_empty() => (p, ext),
+            Some(_) => return None,
+            None => (input, "jar"),
+        };
 
-    Some(format!("{group_path}/{artifact}/{version}/{file_name}"))
+        let mut parts = name.split(':');
+        let group = parts.next().filter(|s| !s.is_empty())?;
+        let artifact = parts.next().filter(|s| !s.is_empty())?;
+        let version = parts.next().filter(|s| !s.is_empty())?;
+        let classifier = match parts.next() {
+            Some("") => return None,
+            other => other,
+        };
+        if parts.next().is_some() {
+            return None;
+        }
+
+        Some(Self {
+            group,
+            artifact,
+            version,
+            classifier,
+            extension,
+        })
+    }
+
+    /// Return `group:artifact` (without version or classifier).
+    pub fn group_artifact(&self) -> String {
+        format!("{}:{}", self.group, self.artifact)
+    }
+
+    /// Return `group:artifact:version` (without classifier or extension).
+    pub fn base_coord(&self) -> String {
+        format!("{}:{}:{}", self.group, self.artifact, self.version)
+    }
+
+    /// Convert this coordinate into its relative Maven repository path.
+    pub fn to_path(&self) -> String {
+        let group_path = self.group.replace('.', "/");
+        let file_name = match self.classifier {
+            Some(classifier) => format!(
+                "{}-{}-{}.{}",
+                self.artifact, self.version, classifier, self.extension
+            ),
+            None => format!("{}-{}.{}", self.artifact, self.version, self.extension),
+        };
+        format!(
+            "{group_path}/{}/{}/{file_name}",
+            self.artifact, self.version
+        )
+    }
 }
 
 #[cfg(test)]

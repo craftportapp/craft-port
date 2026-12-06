@@ -7,7 +7,9 @@ use std::{
 };
 
 use craftport_common::{
-    lwjgl::is_lwjgl_coord, maven::coordinate_to_path, version::is_newer_version,
+    lwjgl::is_lwjgl_coord,
+    maven::{MavenCoordinate, coordinate_to_path},
+    version::is_newer_version,
 };
 use serde::{Deserialize, Serialize};
 use tracing::warn;
@@ -452,17 +454,13 @@ impl VersionMetadata {
 
     /// Split group:artifact:version[:classifier] into (key, version).
     fn split_maven_key_version(name: &str) -> Option<(String, &str)> {
-        let name = if let Some((p, _)) = name.split_once('@') {
-            p
-        } else {
-            name
-        };
-        let mut parts = name.split(':');
-        let group = parts.next()?;
-        let artifact = parts.next()?;
-        let version = parts.next()?;
+        let coord = MavenCoordinate::parse(name)?;
 
-        let key = match parts.next() {
+        let group = coord.group;
+        let artifact = coord.artifact;
+        let version = coord.version;
+
+        let key = match coord.classifier {
             Some(classifier) => format!("{group}:{artifact}:{classifier}"),
             None => format!("{group}:{artifact}"),
         };

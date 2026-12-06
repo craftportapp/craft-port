@@ -18,6 +18,10 @@ pub fn sha1_hex(input: impl AsRef<[u8]>) -> String {
     hex::encode(hasher.finalize())
 }
 
+pub fn is_valid_sha1(sha1: &str) -> bool {
+    sha1.len() == 40 && sha1.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 #[cfg(test)]
 mod tests {
 
