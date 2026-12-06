@@ -9,8 +9,9 @@ cleanup() {
         /workspace/.ci-cache/target/debug/deps/craftport_* \
         /workspace/.ci-cache/target/debug/deps/libcraftport_* \
         /workspace/.ci-cache/target/debug/deps/xtask*
+    apk cache clean || true
     chown -R "${HOST_UID}:${HOST_GID}" /workspace/.ci-cache
-    apk cache clean
+    
 }
 trap cleanup EXIT
 
@@ -20,7 +21,7 @@ apk add \
     pkgconf \
     rust \
     cargo \
-    clippy \
+    rust-clippy \
     gtk4.0-dev \
     libadwaita-dev \
     openssl-dev \
