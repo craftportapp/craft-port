@@ -651,6 +651,15 @@ pub fn select_java(
         global_config.default_java.as_ref()
     };
 
+    // TODO: Refactor Java storage later to only keep a single info copy; handle it this way for now.
+    let preferred_java = preferred_java.map(|saved| {
+        global_config
+            .java_list
+            .iter()
+            .find(|j| j.path == saved.path)
+            .unwrap_or(saved)
+    });
+
     let skip_java_check = instance.config.skip_java_compatibility_check;
 
     if let Some(java) = preferred_java

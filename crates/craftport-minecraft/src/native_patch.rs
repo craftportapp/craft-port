@@ -5,8 +5,10 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::HashSet;
+use std::path::Path;
 
 use craftport_common::arch::Arch;
+use craftport_common::fs::is_safe_relative_path;
 use craftport_common::hash::is_valid_sha1;
 use craftport_common::maven::MavenCoordinate;
 use craftport_common::maven::compare_maven_rules;
@@ -99,6 +101,7 @@ fn matches_versions(actual: &str, exprs: &[String]) -> bool {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PatchArtifact {
     /// Full Maven coordinate (`group:artifact:version[:classifier][@ext]`).
     pub coord: String,
@@ -119,6 +122,7 @@ pub struct PatchArtifact {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PatchRule {
     /// One or more `group:artifact` coordinates (without version) to match against the manifest.
     #[serde(rename = "match")]
@@ -139,10 +143,10 @@ pub struct PatchRule {
 
 impl PatchRule {
     /// Return `true` if this rule matches the given `group:artifact` and `version`.
-    pub fn matches(&self, ga: &str, version: &str) -> bool {
+    pub fn matches(&self, group_artifact: &str, version: &str) -> bool {
         let target_matched = match &self.target {
-            StringOrVec::Single(s) => s == ga,
-            StringOrVec::Multiple(list) => list.iter().any(|s| s == ga),
+            StringOrVec::Single(s) => s == group_artifact,
+            StringOrVec::Multiple(list) => list.iter().any(|s| s == group_artifact),
         };
 
         target_matched && matches_versions(version, &self.versions)
@@ -151,6 +155,7 @@ impl PatchRule {
 
 /// Parsed native library patch table (either a standalone TOML file or merged `common` + arch table).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NativePatchTable {
     pub schema: u32,
     /// Named Maven repository base URLs referenced by `PatchArtifact::repo`.
@@ -291,13 +296,18 @@ impl NativePatchTable {
         }
 
         for (id, artifact) in &self.artifacts {
-            if id.trim().is_empty() || matches!(id.as_str(), "keep" | "remove") {
+            if id.is_empty() || id != id.trim() || matches!(id.as_str(), "keep" | "remove") {
                 return Err(MinecraftError::NativePatchInvalid {
                     reason: format!("Artifact ID '{id}' is empty or reserved"),
                 });
             }
+            let Some(coord) = MavenCoordinate::parse(&artifact.coord) else {
+                return Err(MinecraftError::InvalidMavenCoordinate {
+                    coordinate: artifact.coord.clone(),
+                });
+            };
 
-            if MavenCoordinate::parse(&artifact.coord).is_none() {
+            if !is_safe_relative_path(Path::new(&coord.to_path())) {
                 return Err(MinecraftError::InvalidMavenCoordinate {
                     coordinate: artifact.coord.clone(),
                 });
@@ -325,12 +335,15 @@ impl NativePatchTable {
                 });
             }
 
-            if let Some(path) = &artifact.path
-                && path.trim().is_empty()
-            {
-                return Err(MinecraftError::NativePatchInvalid {
-                    reason: format!("Artifact '{id}' has an empty path override"),
-                });
+            if let Some(path) = &artifact.path {
+                let trimmed = path.trim();
+                if !is_safe_relative_path(Path::new(trimmed)) {
+                    return Err(MinecraftError::NativePatchInvalid {
+                        reason: format!(
+                            "Artifact '{id}' has an invalid relative path override: '{path}'"
+                        ),
+                    });
+                }
             }
 
             if !is_valid_sha1(&artifact.sha1) {
@@ -344,6 +357,14 @@ impl NativePatchTable {
         }
 
         for (index, rule) in self.rules.iter().enumerate() {
+            if rule.java.is_none() && rule.native.is_none() {
+                return Err(MinecraftError::NativePatchInvalid {
+                    reason: format!(
+                        "Rule #{index} must specify at least one of 'java' or 'native'"
+                    ),
+                });
+            }
+
             let targets: &[String] = match &rule.target {
                 StringOrVec::Single(s) => std::slice::from_ref(s),
                 StringOrVec::Multiple(list) => list.as_slice(),
@@ -445,12 +466,16 @@ impl NativePatchTable {
 
     /// Resolve `(java_action, native_action)` for the given `group:artifact` and `version`(obtained from version metadata).
     /// Each slot takes the first matching rule that specifies an action, defaulting to `Keep`.
-    pub fn resolve_actions(&self, ga: &str, version: &str) -> (PatchAction, PatchAction) {
+    pub fn resolve_actions(
+        &self,
+        group_artifact: &str,
+        version: &str,
+    ) -> (PatchAction, PatchAction) {
         let mut java = None;
         let mut native = None;
 
         for rule in &self.rules {
-            if !rule.matches(ga, version) {
+            if !rule.matches(group_artifact, version) {
                 continue;
             }
 
@@ -586,7 +611,8 @@ impl NativePatchTable {
             PatchAction::Keep => out.push(original.clone()),
             PatchAction::Remove => {}
             PatchAction::Replace(id) => {
-                if !seen.insert((is_native, id.clone())) {
+                let key = (is_native, id.clone());
+                if seen.contains(&key) {
                     return;
                 }
 
@@ -597,7 +623,10 @@ impl NativePatchTable {
                 };
 
                 match built {
-                    Some(library) => out.push(library),
+                    Some(library) => {
+                        seen.insert(key);
+                        out.push(library);
+                    }
                     None => {
                         warn!(
                             "Failed to resolve patch artifact '{}' for library '{}'; keeping original entry",

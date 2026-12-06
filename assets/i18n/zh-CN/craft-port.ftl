@@ -816,7 +816,7 @@ minecraft-error-modpack-unsupported-game = 不支持的整合包游戏类型：'
 # Source: Invalid native patch table: { $reason }
 minecraft-error-native-patch-invalid = 无效的原生补丁表：{ $reason }
 # Source: Unsupported native patch schema version: { $version }
-minecraft-error-native-patch-unsupported-schema = 不支持的原生补丁架构版本：{ $version }
+minecraft-error-native-patch-unsupported-schema = 不支持的原生补丁格式版本：{ $version }
 # Source: Forge processor '{ $jar }' failed with exit code { $exit_code }
 minecraft-error-processor-failed = Forge 处理器 '{ $jar }' 执行失败，退出码：{ $exit_code }
 # Source: System clock error: { $arg0 }

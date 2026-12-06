@@ -174,13 +174,16 @@ impl LauncherConfig {
 
         let mut changed = false;
 
-        if self
-            .default_java
-            .as_ref()
-            .is_some_and(|j| !j.path.is_file())
-        {
-            self.default_java = None;
-            changed = true;
+        if let Some(default_java) = &self.default_java {
+            if !default_java.path.is_file() {
+                self.default_java = None;
+                changed = true;
+            } else if let Some(updated) = java_list.iter().find(|j| j.path == default_java.path)
+                && updated != default_java
+            {
+                self.default_java = Some(updated.clone());
+                changed = true;
+            }
         }
 
         if self.java_list != java_list {
