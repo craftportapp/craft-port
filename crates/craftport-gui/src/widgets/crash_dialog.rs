@@ -52,7 +52,7 @@ fn build_description(ctx: &CrashContext) -> String {
         )),
         Some(CrashHint::MuslNativeCompat) => Some(t!(
             "crash-dialog-musl-compat-hint",
-            "Failed to load native libraries under musl. Make sure gcompat and system native libraries (GLFW, OpenAL, FreeType, SDL3) are installed."
+            "Failed to load native libraries under musl. Make sure gcompat and system native libraries (GLFW, OpenAL, FreeType, SDL3) are installed, and that \"Use System Native Libraries\" and \"Use System Memory Allocator\" are enabled."
         )),
         None => None,
     };

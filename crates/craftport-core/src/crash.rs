@@ -177,6 +177,10 @@ fn is_musl_native_compat_error(log: &str) -> bool {
     log.contains("Error loading shared library ld-linux-")
         || log.contains("Error loading shared library libc.so.6")
         || (log.contains("Error relocating ") && log.contains("symbol not found"))
+        // For openal
+        || (log.contains("java.lang.UnsatisfiedLinkError")
+            && log.contains("Failed to dynamically load library:")) 
+        || (log.contains("std::system_error") && log.contains("No error information"))
 }
 
 fn is_modified_since(path: &Path, since: SystemTime) -> bool {
