@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::HashSet;
 
+use craftport_common::arch::Arch;
 use craftport_common::hash::is_valid_sha1;
 use craftport_common::maven::MavenCoordinate;
 use craftport_common::maven::compare_maven_rules;
@@ -263,6 +264,15 @@ impl NativePatchTable {
         let common: Self = toml::from_str(common_toml)?;
         let arch: Self = toml::from_str(arch_toml)?;
         Self::merge(common, arch)
+    }
+
+    /// Return the built-in native patch table for the target Linux architecture, if any.
+    pub fn for_arch(arch: Arch) -> Result<Option<&'static Self>> {
+        match arch {
+            Arch::X64 => Ok(None),
+            // Built-in `linux-arm64.toml` is not bundled yet.
+            Arch::Aarch64 => Ok(None),
+        }
     }
 
     pub fn validate(&self) -> Result<()> {

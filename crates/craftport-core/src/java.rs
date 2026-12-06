@@ -10,6 +10,7 @@ use std::{
     process::Command,
 };
 
+use craftport_common::arch::Arch;
 use serde::{Deserialize, Serialize};
 use tracing::debug;
 
@@ -74,6 +75,8 @@ pub struct JavaInfo {
     pub vendor: Option<String>,
     /// Whether this is a 64-bit JVM.
     pub is_64bit: bool,
+    #[serde(default)]
+    pub arch: Option<Arch>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,6 +95,7 @@ impl JavaInfo {
         let mut spec_version = None;
         let mut vendor = None;
         let mut bitness = None;
+        let mut arch = None;
 
         for line in output.lines() {
             let trimmed = line.trim();
@@ -104,6 +108,7 @@ impl JavaInfo {
                     "java.specification.version" => spec_version = Some(v),
                     "java.vendor" => vendor = Some(v),
                     "sun.arch.data.model" => bitness = Some(v),
+                    "os.arch" => arch = Arch::from_java_arch(v),
                     _ => {}
                 }
             }
@@ -138,6 +143,8 @@ impl JavaInfo {
             vendor: vendor.map(|s| s.to_string()),
 
             is_64bit,
+
+            arch,
         })
     }
 }
@@ -536,6 +543,7 @@ Property settings:
                 major_version: major,
                 vendor: Some("TestVendor".to_string()),
                 is_64bit: true,
+                arch: None,
             },
             source,
         }

@@ -16,7 +16,7 @@ use tracing::warn;
 
 use crate::{
     Result, Rule, VersionEntry, VersionType, download::DownloadTask, mirror::DownloadSource,
-    native::NativeArchive,
+    native::NativeArchive, native_patch::NativePatchTable,
 };
 
 const LAST_VULNERABLE_LWJGL_VERSION: &str = "3.4.3";
@@ -582,6 +582,10 @@ impl VersionMetadata {
 
                 (!Self::is_patched_lwjgl_freetype(version)).then(|| version.to_string())
             })
+    }
+
+    pub fn apply_native_patch(&mut self, table: &NativePatchTable) {
+        self.libraries = table.patch_libraries(&self.libraries);
     }
 }
 

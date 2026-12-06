@@ -791,6 +791,7 @@ mod tests {
                 major_version: major,
                 vendor: Some("Adoptium".to_string()),
                 is_64bit: true,
+                arch: None,
             },
             source: java::JavaSource::Discovered,
         }
@@ -894,6 +895,7 @@ mod tests {
                 major_version: 17,
                 vendor: None,
                 is_64bit: true,
+                arch: None,
             },
             source: java::JavaSource::Discovered,
         };
@@ -986,6 +988,7 @@ mod tests {
                 major_version: 17,
                 vendor: None,
                 is_64bit: true,
+                arch: None,
             },
             source: java::JavaSource::Discovered,
         };
@@ -1048,6 +1051,7 @@ mod tests {
                 major_version: 8,
                 vendor: None,
                 is_64bit: true,
+                arch: None,
             },
             source: java::JavaSource::Discovered,
         };
@@ -1118,6 +1122,7 @@ mod tests {
                 major_version: 17,
                 vendor: None,
                 is_64bit: true,
+                arch: None,
             },
             source: java::JavaSource::Discovered,
         };
@@ -1187,6 +1192,7 @@ mod tests {
                 major_version: 17,
                 vendor: None,
                 is_64bit: true,
+                arch: None,
             },
             source: java::JavaSource::Discovered,
         };
@@ -1229,6 +1235,7 @@ mod tests {
                 major_version: 17,
                 vendor: None,
                 is_64bit: true,
+                arch: None,
             },
             source: java::JavaSource::Discovered,
         };

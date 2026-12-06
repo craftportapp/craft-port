@@ -1,13 +1,32 @@
 // SPDX-FileCopyrightText: 2026 The Craft Port Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Arch {
     X64,
     Aarch64,
 }
 
 impl Arch {
+    /// Parses a JVM `os.arch` property string into a supported `Arch`.
+    pub fn from_java_arch(arch: &str) -> Option<Self> {
+        match arch.trim().to_ascii_lowercase().as_str() {
+            "amd64" | "x86_64" | "x64" => Some(Self::X64),
+            "aarch64" | "arm64" => Some(Self::Aarch64),
+            _ => None,
+        }
+    }
+
+    pub const fn linux_platform_id(self) -> &'static str {
+        match self {
+            Self::X64 => "linux-x86_64",
+            Self::Aarch64 => "linux-arm64",
+        }
+    }
+
     /// Returns the current host CPU architecture if supported.
     pub const fn current() -> Option<Self> {
         Self::from_rust_arch(std::env::consts::ARCH)

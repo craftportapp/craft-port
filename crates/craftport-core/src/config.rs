@@ -265,6 +265,7 @@ mod tests {
                 major_version: 21,
                 vendor: Some("Eclipse Adoptium".to_string()),
                 is_64bit: true,
+                arch: None,
             },
             source: java::JavaSource::Discovered,
         };
@@ -456,6 +457,7 @@ mod tests {
                 major_version: 17,
                 vendor: Some("CustomVendor".to_string()),
                 is_64bit: true,
+                arch: None,
             },
             source: java::JavaSource::Discovered,
         };
@@ -477,6 +479,7 @@ mod tests {
                 major_version: 17,
                 vendor: Some("CustomVendor".to_string()),
                 is_64bit: true,
+                arch: None,
             },
             source: java::JavaSource::Discovered,
         };
@@ -502,6 +505,7 @@ mod tests {
                 major_version: major,
                 vendor: Some("MockVendor".to_string()),
                 is_64bit: true,
+                arch: None,
             },
             source,
         }
