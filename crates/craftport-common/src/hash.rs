@@ -69,4 +69,22 @@ mod tests {
             "aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d"
         );
     }
+
+    #[test]
+    fn test_is_valid_sha1() {
+        assert!(is_valid_sha1("aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d"));
+        assert!(is_valid_sha1("AAF4C61DDCC5E8A2DABEDE0F3B482CD9AEA9434D"));
+        assert!(is_valid_sha1("0123456789abcdefABCDEF0123456789abcdef01"));
+
+        for invalid in [
+            "",
+            "aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434", // 39 chars
+            "aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434dd", // 41 chars
+            "gaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d", // non-hex
+            " aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434", // whitespace
+            "aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434 ", // trailing whitespace
+        ] {
+            assert!(!is_valid_sha1(invalid), "expected invalid: '{invalid}'");
+        }
+    }
 }

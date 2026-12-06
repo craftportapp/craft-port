@@ -553,6 +553,38 @@ mod tests {
     }
 
     #[test]
+    fn test_apply_discovered_java_refreshes_default_java_info() {
+        use craftport_common::arch::Arch;
+
+        let temp = TempDirGuard::create_in_temp("refresh_default_java")
+            .expect("failed to create temp test dir");
+        let java_path = temp.path().join("java21");
+        fs::write(&java_path, b"").expect("create java file");
+
+        let old_default = mock_java_entry(
+            java_path.clone(),
+            21,
+            "21.0.2",
+            java::JavaSource::Discovered,
+        );
+        let mut refreshed = mock_java_entry(java_path, 21, "21.0.2", java::JavaSource::Discovered);
+        refreshed.info.arch = Some(Arch::Aarch64);
+
+        let mut config = LauncherConfig {
+            java_list: vec![old_default.clone()],
+            default_java: Some(old_default),
+            ..Default::default()
+        };
+
+        assert!(config.apply_discovered_java(vec![refreshed.clone()]));
+        assert_eq!(config.default_java, Some(refreshed.clone()));
+        assert_eq!(config.java_list, vec![refreshed.clone()]);
+
+        // Applying the same refreshed discovery again reports no change.
+        assert!(!config.apply_discovered_java(vec![refreshed]));
+    }
+
+    #[test]
     fn test_add_java_inserts_sorted_and_rejects_duplicates() {
         let java8 = mock_java_entry(
             PathBuf::from("/jvm/java8/bin/java"),

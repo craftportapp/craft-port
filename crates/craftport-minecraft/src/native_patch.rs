@@ -687,3 +687,889 @@ impl NativePatchTable {
         result
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rule::{OsRule, Rule, RuleAction};
+
+    const VALID_SHA1: &str = "0123456789abcdef0123456789abcdef01234567";
+    const VALID_SHA1_B: &str = "fedcba9876543210fedcba9876543210fedcba98";
+
+    fn make_artifact(coord: &str, repo: Option<&str>, url: Option<&str>) -> PatchArtifact {
+        PatchArtifact {
+            coord: coord.to_string(),
+            repo: repo.map(str::to_string),
+            url: url.map(str::to_string),
+            path: None,
+            sha1: VALID_SHA1.to_string(),
+            size: 1024,
+            exclude: Vec::new(),
+        }
+    }
+
+    fn make_valid_table() -> NativePatchTable {
+        let mut repos = BTreeMap::new();
+        repos.insert(
+            "maven".to_string(),
+            "https://repo.example.com/maven/".to_string(),
+        );
+
+        let mut artifacts = BTreeMap::new();
+        artifacts.insert(
+            "lwjgl-arm64".to_string(),
+            make_artifact(
+                "org.lwjgl:lwjgl:3.3.3:natives-linux-arm64",
+                Some("maven"),
+                None,
+            ),
+        );
+
+        let rules = vec![PatchRule {
+            target: StringOrVec::Single("org.lwjgl:lwjgl".to_string()),
+            versions: vec![">=3.3.0, <3.4.0".to_string()],
+            java: None,
+            native: Some(PatchAction::Replace("lwjgl-arm64".to_string())),
+        }];
+
+        NativePatchTable {
+            schema: SUPPORTED_SCHEMA_VERSION,
+            repos,
+            artifacts,
+            rules,
+        }
+    }
+
+    fn make_java_lib(name: &str) -> Library {
+        Library {
+            name: name.to_string(),
+            downloads: Some(LibraryDownloads {
+                artifact: Some(LibraryArtifact {
+                    path: MavenCoordinate::parse(name).map(|c| c.to_path()),
+                    sha1: VALID_SHA1.to_string(),
+                    size: 512,
+                    url: format!("https://libraries.minecraft.net/{name}"),
+                }),
+                classifiers: None,
+            }),
+            url: None,
+            sha1: None,
+            size: None,
+            natives: None,
+            rules: None,
+            extract: None,
+        }
+    }
+
+    fn make_modern_native_lib(name: &str) -> Library {
+        make_java_lib(name)
+    }
+
+    fn make_legacy_native_lib(name: &str, linux_classifier: &str) -> Library {
+        let mut classifiers = HashMap::new();
+        classifiers.insert(
+            linux_classifier.to_string(),
+            LibraryArtifact {
+                path: Some(format!("legacy/{linux_classifier}.jar")),
+                sha1: VALID_SHA1.to_string(),
+                size: 256,
+                url: format!("https://libraries.minecraft.net/legacy/{linux_classifier}.jar"),
+            },
+        );
+        let mut natives = HashMap::new();
+        natives.insert("linux".to_string(), linux_classifier.to_string());
+
+        Library {
+            name: name.to_string(),
+            downloads: Some(LibraryDownloads {
+                artifact: None,
+                classifiers: Some(classifiers),
+            }),
+            url: None,
+            sha1: None,
+            size: None,
+            natives: Some(natives),
+            rules: None,
+            extract: Some(ExtractRules {
+                exclude: Some(vec!["META-INF/".to_string()]),
+            }),
+        }
+    }
+
+    fn make_mixed_lib(name: &str, linux_classifier: &str) -> Library {
+        let mut lib = make_legacy_native_lib(name, linux_classifier);
+        if let Some(downloads) = &mut lib.downloads {
+            downloads.artifact = Some(LibraryArtifact {
+                path: MavenCoordinate::parse(name).map(|c| c.to_path()),
+                sha1: VALID_SHA1.to_string(),
+                size: 1024,
+                url: format!("https://libraries.minecraft.net/{name}"),
+            });
+        }
+        lib
+    }
+
+    #[test]
+    fn test_patch_action_as_str_and_serde() {
+        #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+        struct Wrapper {
+            action: PatchAction,
+        }
+
+        assert_eq!(PatchAction::Keep.as_str(), "keep");
+        assert_eq!(PatchAction::Remove.as_str(), "remove");
+        assert_eq!(PatchAction::Replace("lwjgl".to_string()).as_str(), "lwjgl");
+
+        let keep: Wrapper = toml::from_str("action = \" keep \"").expect("parse keep");
+        assert_eq!(keep.action, PatchAction::Keep);
+        assert_eq!(
+            toml::to_string(&keep).expect("serialize keep"),
+            "action = \"keep\"\n"
+        );
+
+        let remove: Wrapper = toml::from_str("action = \"remove\"").expect("parse remove");
+        assert_eq!(remove.action, PatchAction::Remove);
+        assert_eq!(
+            toml::to_string(&remove).expect("serialize remove"),
+            "action = \"remove\"\n"
+        );
+
+        let replace: Wrapper = toml::from_str("action = \"  lwjgl-arm64  \"").expect("parse id");
+        assert_eq!(
+            replace.action,
+            PatchAction::Replace("lwjgl-arm64".to_string())
+        );
+        assert_eq!(
+            toml::to_string(&replace).expect("serialize id"),
+            "action = \"lwjgl-arm64\"\n"
+        );
+
+        assert!(toml::from_str::<Wrapper>("action = \"\"").is_err());
+        assert!(toml::from_str::<Wrapper>("action = \"   \"").is_err());
+    }
+
+    #[test]
+    fn test_patch_rule_matches_targets_and_versions() {
+        let single_any = PatchRule {
+            target: StringOrVec::Single("org.lwjgl:lwjgl".to_string()),
+            versions: Vec::new(),
+            java: Some(PatchAction::Keep),
+            native: None,
+        };
+        assert!(single_any.matches("org.lwjgl:lwjgl", "3.3.3"));
+        assert!(!single_any.matches("org.lwjgl:lwjgl-glfw", "3.3.3"));
+
+        let multi_range = PatchRule {
+            target: StringOrVec::Multiple(vec![
+                "org.lwjgl:lwjgl".to_string(),
+                "org.lwjgl:lwjgl-glfw".to_string(),
+            ]),
+            versions: vec![
+                ">=3.1.0, <3.3.3".to_string(),
+                "3.4.0".to_string(),
+                "<=2.9.4".to_string(),
+                ">4.0.0".to_string(),
+            ],
+            java: None,
+            native: Some(PatchAction::Remove),
+        };
+
+        assert!(multi_range.matches("org.lwjgl:lwjgl", "3.1.0"));
+        assert!(multi_range.matches("org.lwjgl:lwjgl-glfw", "3.3.2"));
+        assert!(!multi_range.matches("org.lwjgl:lwjgl", "3.3.3"));
+        assert!(multi_range.matches("org.lwjgl:lwjgl", "3.4.0"));
+        assert!(multi_range.matches("org.lwjgl:lwjgl", "2.9.4"));
+        assert!(multi_range.matches("org.lwjgl:lwjgl", "2.9.3"));
+        assert!(!multi_range.matches("org.lwjgl:lwjgl", "2.9.5"));
+        assert!(multi_range.matches("org.lwjgl:lwjgl", "4.0.1"));
+        assert!(!multi_range.matches("org.lwjgl:lwjgl", "4.0.0"));
+        assert!(!multi_range.matches("com.other:lib", "3.2.0"));
+    }
+
+    #[test]
+    fn test_validate_accepts_valid_and_rejects_invalid_tables() {
+        make_valid_table().validate().expect("valid table");
+
+        // Unsupported schema
+        let mut bad_schema = make_valid_table();
+        bad_schema.schema = SUPPORTED_SCHEMA_VERSION + 1;
+        assert!(matches!(
+            bad_schema.validate(),
+            Err(MinecraftError::NativePatchUnsupportedSchema { version })
+                if version == SUPPORTED_SCHEMA_VERSION + 1
+        ));
+
+        // Empty repo name / URL
+        let mut empty_repo_name = make_valid_table();
+        empty_repo_name
+            .repos
+            .insert("  ".to_string(), "https://example.com".to_string());
+        assert!(matches!(
+            empty_repo_name.validate(),
+            Err(MinecraftError::NativePatchInvalid { .. })
+        ));
+
+        let mut empty_repo_url = make_valid_table();
+        empty_repo_url
+            .repos
+            .insert("bad".to_string(), "   ".to_string());
+        assert!(matches!(
+            empty_repo_url.validate(),
+            Err(MinecraftError::NativePatchInvalid { .. })
+        ));
+
+        // Invalid artifact IDs (empty, padded whitespace, reserved keywords)
+        for bad_id in ["", " ", " keep ", " foo", "keep", "remove"] {
+            let mut table = make_valid_table();
+            table.artifacts.insert(
+                bad_id.to_string(),
+                make_artifact("org.lwjgl:lwjgl:3.3.3", Some("maven"), None),
+            );
+            assert!(
+                matches!(
+                    table.validate(),
+                    Err(MinecraftError::NativePatchInvalid { .. })
+                ),
+                "expected invalid artifact ID '{bad_id}'"
+            );
+        }
+
+        // Invalid Maven coordinate and unsafe path traversal inside coordinate
+        let mut bad_coord = make_valid_table();
+        bad_coord.artifacts.insert(
+            "bad".to_string(),
+            make_artifact("not-a-coord", Some("maven"), None),
+        );
+        assert!(matches!(
+            bad_coord.validate(),
+            Err(MinecraftError::InvalidMavenCoordinate { .. })
+        ));
+
+        let mut traversal_coord = make_valid_table();
+        traversal_coord.artifacts.insert(
+            "bad".to_string(),
+            make_artifact("org.lwjgl:..:3.3.3", Some("maven"), None),
+        );
+        assert!(matches!(
+            traversal_coord.validate(),
+            Err(MinecraftError::InvalidMavenCoordinate { .. })
+        ));
+
+        // Unknown repo, empty URL override, missing both repo and url
+        let mut unknown_repo = make_valid_table();
+        unknown_repo.artifacts.insert(
+            "bad".to_string(),
+            make_artifact("org.lwjgl:lwjgl:3.3.3", Some("missing"), None),
+        );
+        assert!(matches!(
+            unknown_repo.validate(),
+            Err(MinecraftError::NativePatchInvalid { .. })
+        ));
+
+        let mut empty_url = make_valid_table();
+        empty_url.artifacts.insert(
+            "bad".to_string(),
+            make_artifact("org.lwjgl:lwjgl:3.3.3", Some("maven"), Some("   ")),
+        );
+        assert!(matches!(
+            empty_url.validate(),
+            Err(MinecraftError::NativePatchInvalid { .. })
+        ));
+
+        let mut no_source = make_valid_table();
+        no_source.artifacts.insert(
+            "bad".to_string(),
+            make_artifact("org.lwjgl:lwjgl:3.3.3", None, None),
+        );
+        assert!(matches!(
+            no_source.validate(),
+            Err(MinecraftError::NativePatchInvalid { .. })
+        ));
+
+        // Unsafe path override (empty, absolute, parent traversal)
+        for bad_path in ["", "   ", "/abs/path.jar", "../escape.jar", "a/../b.jar"] {
+            let mut table = make_valid_table();
+            let mut art = make_artifact("org.lwjgl:lwjgl:3.3.3", Some("maven"), None);
+            art.path = Some(bad_path.to_string());
+            table.artifacts.insert("bad".to_string(), art);
+            assert!(
+                matches!(
+                    table.validate(),
+                    Err(MinecraftError::NativePatchInvalid { .. })
+                ),
+                "expected invalid path override '{bad_path}'"
+            );
+        }
+
+        // Invalid SHA-1
+        let mut bad_sha1 = make_valid_table();
+        let mut art = make_artifact("org.lwjgl:lwjgl:3.3.3", Some("maven"), None);
+        art.sha1 = "not-a-sha1".to_string();
+        bad_sha1.artifacts.insert("bad".to_string(), art);
+        assert!(matches!(
+            bad_sha1.validate(),
+            Err(MinecraftError::NativePatchInvalid { .. })
+        ));
+
+        // Empty rule (neither java nor native)
+        let mut empty_rule = make_valid_table();
+        empty_rule.rules.push(PatchRule {
+            target: StringOrVec::Single("org.lwjgl:lwjgl".to_string()),
+            versions: Vec::new(),
+            java: None,
+            native: None,
+        });
+        assert!(matches!(
+            empty_rule.validate(),
+            Err(MinecraftError::NativePatchInvalid { .. })
+        ));
+
+        // Empty target list
+        let mut empty_targets = make_valid_table();
+        empty_targets.rules.push(PatchRule {
+            target: StringOrVec::Multiple(Vec::new()),
+            versions: Vec::new(),
+            java: Some(PatchAction::Remove),
+            native: None,
+        });
+        assert!(matches!(
+            empty_targets.validate(),
+            Err(MinecraftError::NativePatchInvalid { .. })
+        ));
+
+        // Invalid group:artifact target
+        for bad_target in ["nogroup", ":art", "grp:", "a:b:c", "a b:c", "a:b c"] {
+            let mut table = make_valid_table();
+            table.rules.push(PatchRule {
+                target: StringOrVec::Single(bad_target.to_string()),
+                versions: Vec::new(),
+                java: Some(PatchAction::Remove),
+                native: None,
+            });
+            assert!(
+                matches!(
+                    table.validate(),
+                    Err(MinecraftError::NativePatchInvalid { .. })
+                ),
+                "expected invalid target '{bad_target}'"
+            );
+        }
+
+        // Invalid version expressions
+        for bad_expr in ["", "  ", ">=", "< 3.0, ", "==3.3.3", "=3.3.3", ">=3.0, <= "] {
+            let mut table = make_valid_table();
+            table.rules.push(PatchRule {
+                target: StringOrVec::Single("org.lwjgl:lwjgl".to_string()),
+                versions: vec![bad_expr.to_string()],
+                java: Some(PatchAction::Remove),
+                native: None,
+            });
+            assert!(
+                matches!(
+                    table.validate(),
+                    Err(MinecraftError::NativePatchInvalid { .. })
+                ),
+                "expected invalid version expr '{bad_expr}'"
+            );
+        }
+
+        // Rule referencing unknown artifact ID
+        let mut unknown_ref = make_valid_table();
+        unknown_ref.rules.push(PatchRule {
+            target: StringOrVec::Single("org.lwjgl:lwjgl".to_string()),
+            versions: Vec::new(),
+            java: Some(PatchAction::Replace("does-not-exist".to_string())),
+            native: None,
+        });
+        assert!(matches!(
+            unknown_ref.validate(),
+            Err(MinecraftError::NativePatchInvalid { .. })
+        ));
+    }
+
+    #[test]
+    fn test_toml_deny_unknown_fields() {
+        // Unknown field in rule (`natives` instead of `native`)
+        let bad_rule_toml = format!(
+            r#"
+schema = 1
+
+[repos]
+maven = "https://repo.example.com"
+
+[artifacts.lwjgl]
+coord = "org.lwjgl:lwjgl:3.3.3:natives-linux-arm64"
+repo = "maven"
+sha1 = "{VALID_SHA1}"
+size = 100
+
+[[rules]]
+match = "org.lwjgl:lwjgl"
+natives = "lwjgl"
+"#
+        );
+        assert!(toml::from_str::<NativePatchTable>(&bad_rule_toml).is_err());
+
+        // Unknown field in artifact
+        let bad_artifact_toml = format!(
+            r#"
+schema = 1
+
+[repos]
+maven = "https://repo.example.com"
+
+[artifacts.lwjgl]
+coord = "org.lwjgl:lwjgl:3.3.3"
+repo = "maven"
+sha1 = "{VALID_SHA1}"
+size = 100
+unknown_key = true
+"#
+        );
+        assert!(toml::from_str::<NativePatchTable>(&bad_artifact_toml).is_err());
+
+        // Unknown top-level field
+        let bad_top_toml = r#"
+schema = 1
+unexpected = "oops"
+"#;
+        assert!(toml::from_str::<NativePatchTable>(bad_top_toml).is_err());
+    }
+
+    #[test]
+    fn test_load_and_merge_arch_overrides_common() {
+        let common_toml = format!(
+            r#"
+schema = 1
+
+[repos]
+shared = "https://common.example.com/maven"
+override_repo = "https://common.example.com/old"
+
+[artifacts.shared-art]
+coord = "org.lwjgl:lwjgl:3.3.3:natives-linux-arm64"
+repo = "shared"
+sha1 = "{VALID_SHA1}"
+size = 100
+
+[artifacts.replaced-art]
+coord = "org.lwjgl:lwjgl-glfw:3.3.3:natives-linux-arm64"
+repo = "shared"
+sha1 = "{VALID_SHA1}"
+size = 200
+
+[[rules]]
+match = "org.lwjgl:lwjgl"
+native = "shared-art"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-openal"
+native = "remove"
+"#
+        );
+
+        let arch_toml = format!(
+            r#"
+schema = 1
+
+[repos]
+override_repo = "https://arch.example.com/new"
+
+[artifacts.replaced-art]
+coord = "org.lwjgl:lwjgl-glfw:3.3.4:natives-linux-arm64"
+repo = "override_repo"
+sha1 = "{VALID_SHA1_B}"
+size = 300
+
+[[rules]]
+match = "org.lwjgl:lwjgl"
+versions = ["3.3.3"]
+native = "keep"
+"#
+        );
+
+        let merged = NativePatchTable::load(&common_toml, &arch_toml).expect("merge should pass");
+        assert_eq!(
+            merged.repos.get("override_repo").map(String::as_str),
+            Some("https://arch.example.com/new")
+        );
+        assert_eq!(
+            merged.artifacts["replaced-art"].coord,
+            "org.lwjgl:lwjgl-glfw:3.3.4:natives-linux-arm64"
+        );
+        // Arch rule takes precedence over common rule for 3.3.3, while common rule handles 3.3.2.
+        assert_eq!(
+            merged.resolve_actions("org.lwjgl:lwjgl", "3.3.3"),
+            (PatchAction::Keep, PatchAction::Keep)
+        );
+        assert_eq!(
+            merged.resolve_actions("org.lwjgl:lwjgl", "3.3.2"),
+            (
+                PatchAction::Keep,
+                PatchAction::Replace("shared-art".to_string())
+            )
+        );
+        assert_eq!(
+            merged.resolve_actions("org.lwjgl:lwjgl-openal", "3.3.3"),
+            (PatchAction::Keep, PatchAction::Remove)
+        );
+
+        // Unsupported schema in either common or arch fails merge.
+        let bad_schema = "schema = 99\n";
+        assert!(matches!(
+            NativePatchTable::load(bad_schema, &arch_toml),
+            Err(MinecraftError::NativePatchUnsupportedSchema { version: 99 })
+        ));
+        assert!(matches!(
+            NativePatchTable::load(&common_toml, bad_schema),
+            Err(MinecraftError::NativePatchUnsupportedSchema { version: 99 })
+        ));
+    }
+
+    #[test]
+    fn test_resolve_actions_slot_precedence_and_keep_barrier() {
+        let mut table = make_valid_table();
+        table.artifacts.insert(
+            "java-new".to_string(),
+            make_artifact("org.lwjgl:lwjgl:3.3.4", Some("maven"), None),
+        );
+        table.artifacts.insert(
+            "native-fallback".to_string(),
+            make_artifact(
+                "org.lwjgl:lwjgl:3.3.4:natives-linux-arm64",
+                Some("maven"),
+                None,
+            ),
+        );
+        table.rules = vec![
+            // First rule sets only `java`; `native` falls through.
+            PatchRule {
+                target: StringOrVec::Single("org.lwjgl:lwjgl".to_string()),
+                versions: vec!["3.3.3".to_string()],
+                java: Some(PatchAction::Replace("java-new".to_string())),
+                native: None,
+            },
+            // Second rule sets `native = Keep` (barrier) and `java = Remove` (ignored since java already resolved).
+            PatchRule {
+                target: StringOrVec::Single("org.lwjgl:lwjgl".to_string()),
+                versions: vec![">=3.3.0".to_string()],
+                java: Some(PatchAction::Remove),
+                native: Some(PatchAction::Keep),
+            },
+            // Third rule would replace native, but is blocked by Keep above.
+            PatchRule {
+                target: StringOrVec::Single("org.lwjgl:lwjgl".to_string()),
+                versions: Vec::new(),
+                java: Some(PatchAction::Remove),
+                native: Some(PatchAction::Replace("native-fallback".to_string())),
+            },
+        ];
+
+        assert_eq!(
+            table.resolve_actions("org.lwjgl:lwjgl", "3.3.3"),
+            (
+                PatchAction::Replace("java-new".to_string()),
+                PatchAction::Keep
+            )
+        );
+        // For 3.2.0, first two rules don't match; third rule applies to both slots.
+        assert_eq!(
+            table.resolve_actions("org.lwjgl:lwjgl", "3.2.0"),
+            (
+                PatchAction::Remove,
+                PatchAction::Replace("native-fallback".to_string())
+            )
+        );
+        // Unmatched library defaults to (Keep, Keep).
+        assert_eq!(
+            table.resolve_actions("com.example:unmatched", "1.0.0"),
+            (PatchAction::Keep, PatchAction::Keep)
+        );
+    }
+
+    #[test]
+    fn test_resolve_download_and_build_libraries() {
+        let mut table = make_valid_table();
+
+        // Artifact with direct URL override, custom path, no classifier, and exclude rules
+        let mut custom_native = make_artifact(
+            "org.lwjgl:lwjgl-custom:3.3.3",
+            Some("maven"),
+            Some("https://cdn.example.com/custom-native.jar"),
+        );
+        custom_native.path = Some("custom/lwjgl-custom-native.jar".to_string());
+        custom_native.exclude = vec!["META-INF/".to_string(), "git.properties".to_string()];
+        table
+            .artifacts
+            .insert("custom-native".to_string(), custom_native.clone());
+
+        let (rel_path, url) = table
+            .resolve_download(&custom_native)
+            .expect("resolve custom native");
+        assert_eq!(rel_path, "custom/lwjgl-custom-native.jar");
+        assert_eq!(url, "https://cdn.example.com/custom-native.jar");
+
+        // Repo-based artifact builds URL by joining trimmed base + derived Maven path
+        let repo_art = &table.artifacts["lwjgl-arm64"];
+        let (repo_path, repo_url) = table.resolve_download(repo_art).expect("resolve repo art");
+        assert_eq!(
+            repo_path,
+            "org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-linux-arm64.jar"
+        );
+        assert_eq!(
+            repo_url,
+            "https://repo.example.com/maven/org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-linux-arm64.jar"
+        );
+
+        // build_java_library
+        let java_lib = table
+            .build_java_library("lwjgl-arm64")
+            .expect("build java lib");
+        assert_eq!(java_lib.name, "org.lwjgl:lwjgl:3.3.3:natives-linux-arm64");
+        assert!(java_lib.natives.is_none());
+        let java_dl = java_lib
+            .downloads
+            .as_ref()
+            .and_then(|d| d.artifact.as_ref())
+            .expect("java artifact");
+        assert_eq!(java_dl.path.as_deref(), Some(repo_path.as_str()));
+        assert_eq!(java_dl.url, repo_url);
+        assert_eq!(java_dl.sha1, VALID_SHA1);
+        assert_eq!(java_dl.size, 1024);
+
+        // build_native_library with explicit classifier
+        let native_lib = table
+            .build_native_library("lwjgl-arm64")
+            .expect("build native lib");
+        assert_eq!(native_lib.name, "org.lwjgl:lwjgl:3.3.3");
+        assert_eq!(
+            native_lib
+                .natives
+                .as_ref()
+                .and_then(|n| n.get("linux"))
+                .map(String::as_str),
+            Some("natives-linux-arm64")
+        );
+        assert!(native_lib.extract.is_none());
+        let cls_art = native_lib
+            .downloads
+            .as_ref()
+            .and_then(|d| d.classifiers.as_ref())
+            .and_then(|c| c.get("natives-linux-arm64"))
+            .expect("native classifier artifact");
+        assert_eq!(cls_art.path.as_deref(), Some(repo_path.as_str()));
+        assert_eq!(cls_art.url, repo_url);
+
+        // build_native_library without classifier falls back to DEFAULT_LINUX_CLASSIFIER and preserves exclude
+        let custom_lib = table
+            .build_native_library("custom-native")
+            .expect("build custom native");
+        assert_eq!(custom_lib.name, "org.lwjgl:lwjgl-custom:3.3.3");
+        assert_eq!(
+            custom_lib
+                .natives
+                .as_ref()
+                .and_then(|n| n.get("linux"))
+                .map(String::as_str),
+            Some("natives-linux")
+        );
+        assert_eq!(
+            custom_lib
+                .extract
+                .as_ref()
+                .and_then(|e| e.exclude.as_ref())
+                .cloned(),
+            Some(vec!["META-INF/".to_string(), "git.properties".to_string()])
+        );
+
+        // Missing artifact ID returns None
+        assert!(table.build_java_library("missing").is_none());
+        assert!(table.build_native_library("missing").is_none());
+    }
+
+    #[test]
+    fn test_patch_libraries_full_behavior() {
+        let mut table = make_valid_table();
+        table.artifacts.insert(
+            "lwjgl-java-new".to_string(),
+            make_artifact("org.lwjgl:lwjgl:3.3.4", Some("maven"), None),
+        );
+        table.artifacts.insert(
+            "mixed-native-new".to_string(),
+            make_artifact(
+                "ca.weblite:java-objc-bridge:1.1:natives-linux-arm64",
+                Some("maven"),
+                None,
+            ),
+        );
+        table.rules = vec![
+            PatchRule {
+                target: StringOrVec::Single("org.lwjgl:lwjgl".to_string()),
+                versions: vec!["3.3.3".to_string()],
+                java: Some(PatchAction::Replace("lwjgl-java-new".to_string())),
+                native: Some(PatchAction::Replace("lwjgl-arm64".to_string())),
+            },
+            PatchRule {
+                target: StringOrVec::Single("org.lwjgl:lwjgl-legacy".to_string()),
+                versions: Vec::new(),
+                java: None,
+                native: Some(PatchAction::Remove),
+            },
+            PatchRule {
+                target: StringOrVec::Single("ca.weblite:java-objc-bridge".to_string()),
+                versions: Vec::new(),
+                java: Some(PatchAction::Keep),
+                native: Some(PatchAction::Replace("mixed-native-new".to_string())),
+            },
+            // Both entries map to the same replacement artifact -> deduplicated to one entry.
+            PatchRule {
+                target: StringOrVec::Multiple(vec![
+                    "org.dup:lib-a".to_string(),
+                    "org.dup:lib-b".to_string(),
+                ]),
+                versions: Vec::new(),
+                java: None,
+                native: Some(PatchAction::Replace("lwjgl-arm64".to_string())),
+            },
+        ];
+
+        // Disallowed on Linux -> left untouched even if coordinates match a rule
+        let mut windows_only = make_java_lib("org.lwjgl:lwjgl:3.3.3");
+        windows_only.rules = Some(vec![Rule {
+            action: RuleAction::Allow,
+            os: Some(OsRule {
+                name: Some("windows".to_string()),
+                arch: None,
+            }),
+            features: None,
+        }]);
+
+        // Non-Linux classifier -> ignored and preserved untouched
+        let macos_native = make_modern_native_lib("org.lwjgl:lwjgl:3.3.3:natives-macos");
+
+        // Invalid Maven coordinate -> preserved untouched
+        let invalid_coord = make_java_lib("invalid-coord");
+
+        // JavaOnly -> replaced with lwjgl-java-new
+        let lwjgl_java = make_java_lib("org.lwjgl:lwjgl:3.3.3");
+
+        // Modern NativeOnly -> replaced with lwjgl-arm64
+        let lwjgl_native = make_modern_native_lib("org.lwjgl:lwjgl:3.3.3:natives-linux");
+
+        // Legacy NativeOnly -> removed
+        let legacy_removed =
+            make_legacy_native_lib("org.lwjgl:lwjgl-legacy:2.9.4", "natives-linux");
+
+        // Mixed library -> split into kept java-only + replaced native-only
+        let mixed = make_mixed_lib("ca.weblite:java-objc-bridge:1.0", "natives-linux");
+
+        // Mixed library with (Keep, Keep) -> stays unsplit
+        let mixed_kept = make_mixed_lib("com.unchanged:mixed:1.0", "natives-linux");
+
+        // Duplicate replacement targets (same artifact ID as lwjgl_native above) -> deduplicated
+        let dup_a = make_modern_native_lib("org.dup:lib-a:1.0:natives-linux");
+        let dup_b = make_modern_native_lib("org.dup:lib-b:1.0:natives-linux");
+
+        let patched = table.patch_libraries(&[
+            windows_only.clone(),
+            macos_native.clone(),
+            invalid_coord.clone(),
+            lwjgl_java,
+            lwjgl_native,
+            legacy_removed,
+            mixed,
+            mixed_kept.clone(),
+            dup_a,
+            dup_b,
+        ]);
+
+        // Expected entries:
+        // 0: windows_only (untouched)
+        // 1: macos_native (untouched)
+        // 2: invalid_coord (untouched)
+        // 3: lwjgl-java-new (JavaOnly replaced)
+        // 4: lwjgl-arm64 (NativeOnly replaced; dup_a & dup_b deduplicated against it)
+        // 5: mixed java-only half (kept)
+        // 6: mixed-native-new (mixed native half replaced)
+        // 7: mixed_kept (unsplit)
+        assert_eq!(patched.len(), 8);
+        assert_eq!(patched[0], windows_only);
+        assert_eq!(patched[1], macos_native);
+        assert_eq!(patched[2], invalid_coord);
+        assert_eq!(patched[3].name, "org.lwjgl:lwjgl:3.3.4");
+        assert!(patched[3].natives.is_none());
+        assert_eq!(patched[4].name, "org.lwjgl:lwjgl:3.3.3");
+        assert_eq!(
+            patched[4]
+                .natives
+                .as_ref()
+                .and_then(|n| n.get("linux"))
+                .map(String::as_str),
+            Some("natives-linux-arm64")
+        );
+
+        // Mixed split: java-only keeps artifact and drops natives/classifiers/extract
+        assert_eq!(patched[5].name, "ca.weblite:java-objc-bridge:1.0");
+        assert!(patched[5].natives.is_none());
+        assert!(patched[5].extract.is_none());
+        assert!(
+            patched[5]
+                .downloads
+                .as_ref()
+                .is_some_and(|d| d.artifact.is_some() && d.classifiers.is_none())
+        );
+
+        // Mixed split: native-only replaced with mixed-native-new
+        assert_eq!(patched[6].name, "ca.weblite:java-objc-bridge:1.1");
+        assert_eq!(
+            patched[6]
+                .natives
+                .as_ref()
+                .and_then(|n| n.get("linux"))
+                .map(String::as_str),
+            Some("natives-linux-arm64")
+        );
+
+        // Unmodified mixed entry stays unsplit
+        assert_eq!(patched[7], mixed_kept);
+    }
+
+    #[test]
+    fn test_patch_libraries_preserves_all_originals_when_replace_fails() {
+        // Bypass validate() intentionally to test runtime fallback when artifact resolution fails.
+        let table = NativePatchTable {
+            schema: SUPPORTED_SCHEMA_VERSION,
+            repos: BTreeMap::new(),
+            artifacts: BTreeMap::new(),
+            rules: vec![PatchRule {
+                target: StringOrVec::Multiple(vec![
+                    "org.lwjgl:lwjgl".to_string(),
+                    "org.lwjgl:lwjgl-glfw".to_string(),
+                ]),
+                versions: Vec::new(),
+                java: None,
+                native: Some(PatchAction::Replace("missing-id".to_string())),
+            }],
+        };
+
+        let first = make_modern_native_lib("org.lwjgl:lwjgl:3.3.3:natives-linux");
+        let second = make_modern_native_lib("org.lwjgl:lwjgl-glfw:3.3.3:natives-linux");
+
+        let patched = table.patch_libraries(&[first.clone(), second.clone()]);
+        assert_eq!(patched, vec![first, second]);
+    }
+
+    #[test]
+    fn test_for_arch_returns_none_for_now() {
+        assert!(
+            NativePatchTable::for_arch(Arch::X64)
+                .expect("x64")
+                .is_none()
+        );
+        assert!(
+            NativePatchTable::for_arch(Arch::Aarch64)
+                .expect("aarch64")
+                .is_none()
+        );
+    }
+}

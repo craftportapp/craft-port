@@ -262,4 +262,60 @@ mod tests {
 
         assert_eq!(coordinate_to_path("invalid-name"), None);
     }
+
+    #[test]
+    fn test_maven_coordinate_parse_valid() {
+        let basic = MavenCoordinate::parse("com.mojang:authlib:1.5.25").expect("valid basic coord");
+        assert_eq!(basic.group, "com.mojang");
+        assert_eq!(basic.artifact, "authlib");
+        assert_eq!(basic.version, "1.5.25");
+        assert_eq!(basic.classifier, None);
+        assert_eq!(basic.extension, "jar");
+        assert_eq!(basic.group_artifact(), "com.mojang:authlib");
+        assert_eq!(basic.base_coord(), "com.mojang:authlib:1.5.25");
+        assert_eq!(
+            basic.to_path(),
+            "com/mojang/authlib/1.5.25/authlib-1.5.25.jar"
+        );
+
+        let with_cls_ext =
+            MavenCoordinate::parse("de.oceanlabs.mcp:mcp_config:1.20.1:mappings@txt")
+                .expect("valid coord with classifier and extension");
+        assert_eq!(with_cls_ext.group, "de.oceanlabs.mcp");
+        assert_eq!(with_cls_ext.artifact, "mcp_config");
+        assert_eq!(with_cls_ext.version, "1.20.1");
+        assert_eq!(with_cls_ext.classifier, Some("mappings"));
+        assert_eq!(with_cls_ext.extension, "txt");
+        assert_eq!(with_cls_ext.group_artifact(), "de.oceanlabs.mcp:mcp_config");
+        assert_eq!(
+            with_cls_ext.base_coord(),
+            "de.oceanlabs.mcp:mcp_config:1.20.1"
+        );
+        assert_eq!(
+            with_cls_ext.to_path(),
+            "de/oceanlabs/mcp/mcp_config/1.20.1/mcp_config-1.20.1-mappings.txt"
+        );
+    }
+
+    #[test]
+    fn test_maven_coordinate_parse_invalid() {
+        for invalid in [
+            "",
+            "group",
+            "group:artifact",
+            ":artifact:1.0",
+            "group::1.0",
+            "group:artifact:",
+            "group:artifact:1.0:",
+            "group:artifact:1.0:cls:extra",
+            "group:artifact:1.0@",
+            "group:artifact:1.0:cls@",
+        ] {
+            assert_eq!(
+                MavenCoordinate::parse(invalid),
+                None,
+                "expected None for '{invalid}'"
+            );
+        }
+    }
 }

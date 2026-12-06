@@ -77,4 +77,40 @@ mod tests {
             Arch::from_rust_arch(std::env::consts::ARCH)
         );
     }
+
+    #[test]
+    fn test_from_java_arch() {
+        for x64 in ["amd64", "x86_64", "x64", "AMD64", "  X86_64 \n"] {
+            assert_eq!(Arch::from_java_arch(x64), Some(Arch::X64));
+        }
+
+        for arm64 in ["aarch64", "arm64", "AARCH64", " Arm64\t"] {
+            assert_eq!(Arch::from_java_arch(arm64), Some(Arch::Aarch64));
+        }
+
+        for unsupported in ["", "   ", "i386", "x86", "arm", "riscv64", "loongarch64"] {
+            assert_eq!(Arch::from_java_arch(unsupported), None);
+        }
+    }
+
+    #[test]
+    fn test_linux_platform_id() {
+        assert_eq!(Arch::X64.linux_platform_id(), "linux-x86_64");
+        assert_eq!(Arch::Aarch64.linux_platform_id(), "linux-arm64");
+    }
+
+    #[test]
+    fn test_arch_serde_deserialization() {
+        use serde::de::{IntoDeserializer, value::Error};
+
+        let de =
+            |s: &'static str| -> Result<Arch, Error> { Arch::deserialize(s.into_deserializer()) };
+
+        assert_eq!(de("x64").expect("deserialize x64"), Arch::X64);
+        assert_eq!(de("aarch64").expect("deserialize aarch64"), Arch::Aarch64);
+
+        for invalid in ["X64", "amd64", "arm64", "x86_64", ""] {
+            assert!(de(invalid).is_err(), "expected error for '{invalid}'");
+        }
+    }
 }
