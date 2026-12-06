@@ -187,7 +187,7 @@ mod tests {
         assert!(info.ends_with('\n'), "debug info should end with a newline");
 
         let lines: Vec<&str> = info.lines().collect();
-        assert_eq!(lines.len(), 8, "unexpected debug info lines: {lines:?}");
+        assert_eq!(lines.len(), 9, "unexpected debug info lines: {lines:?}");
 
         assert_eq!(
             lines[0],
@@ -197,14 +197,15 @@ mod tests {
             lines[1],
             format!("OS: {} ({})", std::env::consts::OS, std::env::consts::ARCH)
         );
-        assert_eq!(lines[2], format!("Flatpak: {}", is_flatpak()));
+        assert_eq!(lines[2], format!("Libc: {}", Libc::current().as_str()));
+        assert_eq!(lines[3], format!("Flatpak: {}", is_flatpak()));
         assert!(
-            lines[3].starts_with("Session: "),
+            lines[4].starts_with("Session: "),
             "unexpected session line: {}",
-            lines[3]
+            lines[4]
         );
         assert_eq!(
-            lines[4],
+            lines[5],
             format!(
                 "GTK: {}.{}.{}",
                 gtk::major_version(),
@@ -213,7 +214,7 @@ mod tests {
             )
         );
         assert_eq!(
-            lines[5],
+            lines[6],
             format!(
                 "Libadwaita: {}.{}.{}",
                 adw::major_version(),
@@ -222,7 +223,7 @@ mod tests {
             )
         );
 
-        let mem_value = lines[6]
+        let mem_value = lines[7]
             .strip_prefix("Memory: ")
             .and_then(|s| s.strip_suffix(" MB"))
             .expect("memory line should have 'Memory: <n> MB' format");
@@ -231,7 +232,7 @@ mod tests {
             "memory value should be an integer, got: {mem_value}"
         );
 
-        assert_eq!(lines[7], format!("Logs Dir: {}", dirs.logs_dir().display()));
+        assert_eq!(lines[8], format!("Logs Dir: {}", dirs.logs_dir().display()));
     }
 
     #[test]

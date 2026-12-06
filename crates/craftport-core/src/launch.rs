@@ -2282,4 +2282,116 @@ mod tests {
             1
         );
     }
+
+    #[test]
+    fn test_has_gcompat_preload_entry() {
+        // Positive matches: bare name, versioned, absolute paths, colon/whitespace-separated
+        assert!(LaunchCommand::has_gcompat_preload_entry("libgcompat.so"));
+        assert!(LaunchCommand::has_gcompat_preload_entry("libgcompat.so.0"));
+        assert!(LaunchCommand::has_gcompat_preload_entry(
+            "/lib/libgcompat.so.0"
+        ));
+        assert!(LaunchCommand::has_gcompat_preload_entry(
+            "/usr/lib/libgcompat.so.0.1"
+        ));
+        assert!(LaunchCommand::has_gcompat_preload_entry(
+            "/usr/lib/libfoo.so:/lib/libgcompat.so.0"
+        ));
+        assert!(LaunchCommand::has_gcompat_preload_entry(
+            "libfoo.so /usr/lib/libgcompat.so\tlibbar.so"
+        ));
+
+        // Negative matches: empty, unrelated libraries, substring traps, directory segment
+        assert!(!LaunchCommand::has_gcompat_preload_entry(""));
+        assert!(!LaunchCommand::has_gcompat_preload_entry("  :: \t "));
+        assert!(!LaunchCommand::has_gcompat_preload_entry(
+            "/usr/lib/libfoo.so:/usr/lib/libbar.so"
+        ));
+        assert!(!LaunchCommand::has_gcompat_preload_entry(
+            "my_libgcompat.so"
+        ));
+        assert!(!LaunchCommand::has_gcompat_preload_entry(
+            "libgcompat_extra.so"
+        ));
+        assert!(!LaunchCommand::has_gcompat_preload_entry(
+            "/opt/libgcompat.so/other.so"
+        ));
+    }
+
+    #[test]
+    fn test_inject_gcompat_preload() {
+        let gcompat = Path::new("/lib/libgcompat.so.0");
+
+        // 1. User explicitly cleared LD_PRELOAD (empty or whitespace) -> do not inject
+        for empty in ["", "   \t "] {
+            let mut env = BTreeMap::from([("LD_PRELOAD".to_string(), empty.to_string())]);
+            LaunchCommand::inject_gcompat_preload(&mut env, Some("/usr/lib/libfoo.so"), gcompat);
+            assert_eq!(env.get("LD_PRELOAD").map(String::as_str), Some(empty));
+        }
+
+        // 2. User already configured gcompat -> keep unchanged
+        let mut env = BTreeMap::from([(
+            "LD_PRELOAD".to_string(),
+            "/custom/libgcompat.so.0:/usr/lib/libfoo.so".to_string(),
+        )]);
+        LaunchCommand::inject_gcompat_preload(&mut env, None, gcompat);
+        assert_eq!(
+            env.get("LD_PRELOAD").map(String::as_str),
+            Some("/custom/libgcompat.so.0:/usr/lib/libfoo.so")
+        );
+
+        // 3. User configured other library (with or without trailing separators) -> append gcompat
+        let mut env =
+            BTreeMap::from([("LD_PRELOAD".to_string(), "/usr/lib/libfoo.so".to_string())]);
+        LaunchCommand::inject_gcompat_preload(&mut env, Some("/ignored/inherited.so"), gcompat);
+        assert_eq!(
+            env.get("LD_PRELOAD").map(String::as_str),
+            Some("/usr/lib/libfoo.so:/lib/libgcompat.so.0")
+        );
+
+        let mut env = BTreeMap::from([(
+            "LD_PRELOAD".to_string(),
+            "/usr/lib/libfoo.so:: ".to_string(),
+        )]);
+        LaunchCommand::inject_gcompat_preload(&mut env, None, gcompat);
+        assert_eq!(
+            env.get("LD_PRELOAD").map(String::as_str),
+            Some("/usr/lib/libfoo.so:/lib/libgcompat.so.0")
+        );
+
+        // 4. User configured only colon separators -> replace with gcompat
+        let mut env = BTreeMap::from([("LD_PRELOAD".to_string(), ":::".to_string())]);
+        LaunchCommand::inject_gcompat_preload(&mut env, None, gcompat);
+        assert_eq!(
+            env.get("LD_PRELOAD").map(String::as_str),
+            Some("/lib/libgcompat.so.0")
+        );
+
+        // 5. Inherited LD_PRELOAD already includes gcompat -> leave env_vars untouched
+        let mut env = BTreeMap::new();
+        LaunchCommand::inject_gcompat_preload(
+            &mut env,
+            Some("libfoo.so:/usr/lib/libgcompat.so"),
+            gcompat,
+        );
+        assert!(!env.contains_key("LD_PRELOAD"));
+
+        // 6. Inherited LD_PRELOAD has other libraries -> merge with gcompat
+        let mut env = BTreeMap::new();
+        LaunchCommand::inject_gcompat_preload(&mut env, Some(" :liba.so: "), gcompat);
+        assert_eq!(
+            env.get("LD_PRELOAD").map(String::as_str),
+            Some("liba.so:/lib/libgcompat.so.0")
+        );
+
+        // 7. Neither configured nor inherited (or inherited is blank/separators) -> inject directly
+        for inherited in [None, Some(""), Some(" : \t ")] {
+            let mut env = BTreeMap::new();
+            LaunchCommand::inject_gcompat_preload(&mut env, inherited, gcompat);
+            assert_eq!(
+                env.get("LD_PRELOAD").map(String::as_str),
+                Some("/lib/libgcompat.so.0")
+            );
+        }
+    }
 }

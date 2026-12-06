@@ -349,8 +349,9 @@ mod tests {
         assert!(!config.fullscreen);
         assert!(config.auto_game_language);
         assert!(config.auto_memory);
-        assert!(!config.use_system_native_libs);
-        assert!(!config.use_system_allocator);
+        let is_musl = Libc::current().is_musl();
+        assert_eq!(config.use_system_native_libs, is_musl && !is_flatpak());
+        assert_eq!(config.use_system_allocator, is_musl);
         assert!((16..=64).contains(&config.max_concurrent_downloads));
         if craftport_common::region::is_mainland_china() {
             assert_eq!(config.download_source, DownloadSource::Bmclapi);
