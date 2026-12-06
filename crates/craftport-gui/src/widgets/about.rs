@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use adw::prelude::*;
-use craftport_common::platform::is_flatpak;
+use craftport_common::platform::{Libc, is_flatpak};
 use craftport_core::{LauncherDirs, system::memory_info};
 use relm4::adw;
 
@@ -78,6 +78,7 @@ fn build_debug_info(dirs: &LauncherDirs) -> String {
     format!(
         "Craft Port: {}\n\
              OS: {} ({})\n\
+             Libc: {}\n\
              Flatpak: {}\n\
              Session: {}\n\
              GTK: {}.{}.{}\n\
@@ -86,6 +87,7 @@ fn build_debug_info(dirs: &LauncherDirs) -> String {
              Logs Dir: {}\n",
         env!("CARGO_PKG_VERSION"),
         std::env::consts::OS,
+        Libc::current().as_str(),
         std::env::consts::ARCH,
         is_flatpak(),
         session,

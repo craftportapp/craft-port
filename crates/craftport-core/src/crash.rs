@@ -11,7 +11,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use craftport_common::platform::is_flatpak;
+use craftport_common::platform::{Libc, is_flatpak};
 use zip::ZipWriter;
 
 use crate::{CoreError, ModLoader, mods::list_mods};
@@ -19,6 +19,7 @@ use crate::{Result, system::memory_info};
 use std::fmt::Write as _;
 
 const MAX_LOG_BYTES: u64 = 20 * 1024 * 1024; // 20 MiB
+const HINT_TAIL_BYTES: u64 = 64 * 1024; // 64 KiB
 
 fn add_file_to_zip(
     zip: &mut zip::ZipWriter<fs::File>,
@@ -149,6 +150,35 @@ pub struct CrashContext {
     pub exit_reason: ExitReason,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CrashHint {
+    OutOfMemory,
+    MuslNativeCompat,
+}
+
+fn read_tail_lossy(path: &Path, max_bytes: u64) -> Option<String> {
+    let mut file = fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+
+    if len == 0 {
+        return None;
+    }
+
+    if len > max_bytes {
+        file.seek(io::SeekFrom::Start(len - max_bytes)).ok()?;
+    }
+
+    let mut buf = Vec::with_capacity(len.min(max_bytes) as usize);
+    io::Read::read_to_end(&mut file, &mut buf).ok()?;
+    Some(String::from_utf8_lossy(&buf).into_owned())
+}
+
+fn is_musl_native_compat_error(log: &str) -> bool {
+    log.contains("Error loading shared library ld-linux-")
+        || log.contains("Error loading shared library libc.so.6")
+        || (log.contains("Error relocating ") && log.contains("symbol not found"))
+}
+
 fn is_modified_since(path: &Path, since: SystemTime) -> bool {
     fs::metadata(path)
         .ok()
@@ -200,6 +230,41 @@ impl CrashContext {
         self.spawn_time
             .checked_sub(MTIME_GRACE_PERIOD)
             .unwrap_or(self.spawn_time)
+    }
+
+    fn detect_hint_with(
+        exit_reason: ExitReason,
+        output_log_tail: Option<&str>,
+        is_musl: bool,
+    ) -> Option<CrashHint> {
+        if exit_reason.is_sigkill() {
+            return Some(CrashHint::OutOfMemory);
+        }
+
+        if is_musl && output_log_tail.is_some_and(is_musl_native_compat_error) {
+            return Some(CrashHint::MuslNativeCompat);
+        }
+
+        None
+    }
+
+    pub fn detect_hint(&self) -> Option<CrashHint> {
+        let is_musl = Libc::current().is_musl() && !is_flatpak();
+
+        if self.exit_reason.is_sigkill() {
+            return Some(CrashHint::OutOfMemory);
+        }
+
+        if !is_musl {
+            return None;
+        }
+
+        let output_log = self.game_dir.join("logs").join("game-output.log");
+        let tail = is_modified_since(&output_log, self.mtime_cutoff())
+            .then(|| read_tail_lossy(&output_log, HINT_TAIL_BYTES))
+            .flatten();
+
+        Self::detect_hint_with(self.exit_reason, tail.as_deref(), is_musl)
     }
 
     pub fn primary_log_path(&self) -> PathBuf {
@@ -259,6 +324,7 @@ impl CrashContext {
             std::env::consts::OS,
             std::env::consts::ARCH
         );
+        let _ = writeln!(out, "Libc: {}", Libc::current().as_str());
         let _ = writeln!(out, "Flatpak: {}", is_flatpak());
         let _ = writeln!(out, "Session: {session}");
         let _ = writeln!(out, "System Memory: {total_mem_mib} MiB");

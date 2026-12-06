@@ -3,7 +3,7 @@
 
 use crate::{i18n::LocalizeError, t};
 use adw::prelude::*;
-use craftport_core::crash::{CrashContext, ExitReason};
+use craftport_core::crash::{CrashContext, CrashHint, ExitReason};
 use relm4::adw;
 use tracing::error;
 
@@ -45,17 +45,24 @@ fn build_description(ctx: &CrashContext) -> String {
         "If you need help from others, please export and send the logs instead of sending a screenshot of this window."
     );
 
-    if ctx.exit_reason.is_sigkill() {
-        let sigkill_hint = t!(
+    let hint = match ctx.detect_hint() {
+        Some(CrashHint::OutOfMemory) => Some(t!(
             "crash-dialog-sigkill-hint",
             "The process may have been killed by the system due to running out of memory."
-        );
-        format!(
-            "{} · {reason_text}\n{sigkill_hint}\n\n{notice}",
+        )),
+        Some(CrashHint::MuslNativeCompat) => Some(t!(
+            "crash-dialog-musl-compat-hint",
+            "Failed to load native libraries under musl. Make sure gcompat and system native libraries (GLFW, OpenAL, FreeType, SDL3) are installed."
+        )),
+        None => None,
+    };
+
+    match hint {
+        Some(hint_text) => format!(
+            "{} · {reason_text}\n{hint_text}\n\n{notice}",
             ctx.instance_name
-        )
-    } else {
-        format!("{} · {reason_text}\n\n{notice}", ctx.instance_name)
+        ),
+        None => format!("{} · {reason_text}\n\n{notice}", ctx.instance_name),
     }
 }
 
