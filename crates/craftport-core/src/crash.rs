@@ -5,7 +5,7 @@
 use std::os::unix::process::ExitStatusExt;
 use std::{
     fmt, fs,
-    io::{self, Seek, Write},
+    io::{self, Read, Seek, Write},
     path::{Path, PathBuf},
     process::ExitStatus,
     time::{Duration, SystemTime},
@@ -157,6 +157,10 @@ pub enum CrashHint {
 }
 
 fn read_tail_lossy(path: &Path, max_bytes: u64) -> Option<String> {
+    if max_bytes == 0 {
+        return None;
+    }
+
     let mut file = fs::File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
 
@@ -168,18 +172,24 @@ fn read_tail_lossy(path: &Path, max_bytes: u64) -> Option<String> {
         file.seek(io::SeekFrom::Start(len - max_bytes)).ok()?;
     }
 
-    let mut buf = Vec::with_capacity(len.min(max_bytes) as usize);
-    io::Read::read_to_end(&mut file, &mut buf).ok()?;
+    let cap = usize::try_from(len.min(max_bytes)).ok()?;
+    let mut buf = Vec::with_capacity(cap);
+    file.take(max_bytes).read_to_end(&mut buf).ok()?;
     Some(String::from_utf8_lossy(&buf).into_owned())
 }
 
 fn is_musl_native_compat_error(log: &str) -> bool {
+    let has_musl_relocation_error = log
+        .lines()
+        .any(|line| line.contains("Error relocating ") && line.contains("symbol not found"));
+
     log.contains("Error loading shared library ld-linux-")
         || log.contains("Error loading shared library libc.so.6")
-        || (log.contains("Error relocating ") && log.contains("symbol not found"))
-        // For openal
+        || has_musl_relocation_error
+        // LWJGL native library load failure
         || (log.contains("java.lang.UnsatisfiedLinkError")
-            && log.contains("Failed to dynamically load library:")) 
+            && log.contains("Failed to dynamically load library:"))
+        // Bundled OpenAL Soft C++ runtime failure under musl
         || (log.contains("std::system_error") && log.contains("No error information"))
 }
 

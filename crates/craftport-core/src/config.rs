@@ -94,7 +94,7 @@ impl LauncherConfig {
             DownloadSource::Official
         };
 
-        let is_musl = Libc::current() == Libc::Musl;
+        let is_musl = Libc::current().is_musl();
 
         let threads = match std::thread::available_parallelism() {
             Ok(count) => count.get(),
