@@ -36,8 +36,9 @@ where
         .max()
 }
 
-/// Returns `true` if the Maven coordinate belongs to LWJGL 2 (`org.lwjgl.lwjgl`)
-/// or LWJGL 3 (`org.lwjgl`), including sub-modules and native classifiers.
+/// Returns `true` if the Maven coordinate belongs to LWJGL 2 (`org.lwjgl.lwjgl`),
+/// LWJGL 3 (`org.lwjgl`), or patched LWJGL 2 native packages (`org.glavo.hmcl:lwjgl2-natives`),
+/// including sub-modules and native classifiers.
 pub fn is_lwjgl_coord(coord: &str) -> bool {
     let coord = coord.split_once('@').map_or(coord, |(p, _)| p);
     let mut parts = coord.split(':');
@@ -45,7 +46,14 @@ pub fn is_lwjgl_coord(coord: &str) -> bool {
         return false;
     };
 
-    !artifact.is_empty() && matches!(group, "org.lwjgl" | "org.lwjgl.lwjgl")
+    if artifact.is_empty() {
+        return false;
+    }
+
+    matches!(
+        (group, artifact),
+        ("org.lwjgl" | "org.lwjgl.lwjgl", _) | ("org.glavo.hmcl", "lwjgl2-natives")
+    )
 }
 
 #[cfg(test)]

@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::path::Path;
+use std::sync::OnceLock;
 
 use craftport_common::arch::Arch;
 use craftport_common::fs::is_safe_relative_path;
@@ -25,6 +26,10 @@ use crate::StringOrVec;
 
 pub const SUPPORTED_SCHEMA_VERSION: u32 = 1;
 const DEFAULT_LINUX_CLASSIFIER: &str = "natives-linux";
+
+const COMMON_PATCH_TOML: &str = include_str!("../../../assets/native-patches/common.toml");
+const LINUX_ARM64_PATCH_TOML: &str =
+    include_str!("../../../assets/native-patches/linux-arm64.toml");
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum PatchAction {
@@ -273,10 +278,24 @@ impl NativePatchTable {
 
     /// Return the built-in native patch table for the target Linux architecture, if any.
     pub fn for_arch(arch: Arch) -> Result<Option<&'static Self>> {
+        static LINUX_ARM64_TABLE: OnceLock<std::result::Result<NativePatchTable, String>> =
+            OnceLock::new();
+
         match arch {
             Arch::X64 => Ok(None),
-            // Built-in `linux-arm64.toml` is not bundled yet.
-            Arch::Aarch64 => Ok(None),
+
+            Arch::Aarch64 => {
+                let result = LINUX_ARM64_TABLE.get_or_init(|| {
+                    Self::load(COMMON_PATCH_TOML, LINUX_ARM64_PATCH_TOML).map_err(|e| e.to_string())
+                });
+
+                match result {
+                    Ok(table) => Ok(Some(table)),
+                    Err(reason) => Err(MinecraftError::NativePatchInvalid {
+                        reason: reason.clone(),
+                    }),
+                }
+            }
         }
     }
 
