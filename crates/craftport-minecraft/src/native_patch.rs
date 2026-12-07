@@ -581,10 +581,6 @@ impl NativePatchTable {
         let artifact = self.artifacts.get(id)?;
         let (rel_path, url) = self.resolve_download(artifact)?;
         let coord = MavenCoordinate::parse(&artifact.coord)?;
-        let classifier_key = coord
-            .classifier
-            .unwrap_or(DEFAULT_LINUX_CLASSIFIER)
-            .to_string();
 
         let native_artifact = LibraryArtifact {
             path: Some(rel_path),
@@ -592,6 +588,40 @@ impl NativePatchTable {
             size: artifact.size,
             url,
         };
+
+        let extract = (!artifact.exclude.is_empty()).then(|| ExtractRules {
+            exclude: Some(artifact.exclude.clone()),
+        });
+
+        let is_modern_native = coord.classifier.is_some_and(|classifier| {
+            classifier == DEFAULT_LINUX_CLASSIFIER
+                || classifier
+                    .strip_prefix("natives-linux-")
+                    .is_some_and(|arch| !arch.is_empty())
+        });
+
+        if is_modern_native {
+            // Emit modern 1.19+ artifact layout so LWJGL 3 can also load natives from `-cp`
+            // (required by Minecraft 26.3+, where `-Djava.library.path` points to `${natives_directory}/java`).
+            return Some(Library {
+                name: artifact.coord.clone(),
+                downloads: Some(LibraryDownloads {
+                    artifact: Some(native_artifact),
+                    classifiers: None,
+                }),
+                url: None,
+                sha1: None,
+                size: None,
+                natives: None,
+                rules: None,
+                extract,
+            });
+        }
+
+        let classifier_key = coord
+            .classifier
+            .unwrap_or(DEFAULT_LINUX_CLASSIFIER)
+            .to_string();
 
         let mut classifiers = HashMap::new();
         classifiers.insert(classifier_key.clone(), native_artifact);

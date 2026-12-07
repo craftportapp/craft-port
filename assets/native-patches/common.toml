@@ -17,3 +17,8 @@ native = "remove"
 match = "com.mojang:text2speech"
 versions = ["<1.16.0"]
 native = "remove"
+
+# Tracy profiler native library; Mojang only ships x86_64 Linux binaries.
+[[rules]]
+match = "com.mojang:jtracy"
+native = "remove"

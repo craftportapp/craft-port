@@ -679,7 +679,7 @@ native = "lwjgl-tinyfd-3.4.3-arm64"
 
 [[rules]]
 match = "org.lwjgl:lwjgl-freetype"
-versions = ["3.4.3"]
+versions = [">=3.4.3, <3.4.4"]
 native = "lwjgl-freetype-3.4.3-arm64"
 
 [[rules]]

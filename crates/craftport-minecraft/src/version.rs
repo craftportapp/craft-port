@@ -102,12 +102,16 @@ impl Library {
     }
 
     /// Check whether the Maven coordinate represents a modern Linux native artifact (1.19+).
-    /// For example: `org.lwjgl:lwjgl:3.3.3:natives-linux`
+    /// For example: `org.lwjgl:lwjgl:3.3.3:natives-linux` or `org.lwjgl:lwjgl:3.3.3:natives-linux-arm64`.
     pub fn is_modern_linux_native(&self) -> bool {
-        self.name
-            .split(':')
-            .nth(3)
-            .is_some_and(|classifier| classifier == "natives-linux")
+        MavenCoordinate::parse(&self.name)
+            .and_then(|coord| coord.classifier)
+            .is_some_and(|classifier| {
+                classifier == "natives-linux"
+                    || classifier
+                        .strip_prefix("natives-linux-")
+                        .is_some_and(|arch| !arch.is_empty())
+            })
     }
 
     /// Resolve primary artifact from `downloads.artifact` or flat Maven fields.
