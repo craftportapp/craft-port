@@ -1178,6 +1178,42 @@ mod tests {
         };
         assert!(modern_native.is_modern_linux_native());
 
+        let modern_arm64_native = Library {
+            name: "org.lwjgl:lwjgl:3.4.3:natives-linux-arm64".to_string(),
+            downloads: None,
+            natives: None,
+            rules: None,
+            extract: None,
+            url: None,
+            sha1: None,
+            size: None,
+        };
+        assert!(modern_arm64_native.is_modern_linux_native());
+
+        let modern_arm64_with_ext = Library {
+            name: "org.lwjgl:lwjgl:3.4.3:natives-linux-arm64@jar".to_string(),
+            downloads: None,
+            natives: None,
+            rules: None,
+            extract: None,
+            url: None,
+            sha1: None,
+            size: None,
+        };
+        assert!(modern_arm64_with_ext.is_modern_linux_native());
+
+        let empty_arch_suffix = Library {
+            name: "org.lwjgl:lwjgl:3.4.3:natives-linux-".to_string(),
+            downloads: None,
+            natives: None,
+            rules: None,
+            extract: None,
+            url: None,
+            sha1: None,
+            size: None,
+        };
+        assert!(!empty_arch_suffix.is_modern_linux_native());
+
         let modern_windows = Library {
             name: "org.lwjgl:lwjgl:3.3.3:natives-windows".to_string(),
             downloads: None,
@@ -2440,12 +2476,16 @@ java = "remove"
             "org.lwjgl:lwjgl-freetype:3.3.3-mojang-2.15.0:natives-linux-arm64"
         );
 
-        // Classpath contains patched lwjgl 3.3.4 + client jar (no removed lib, no native-only jar).
+        // Classpath contains patched lwjgl 3.3.4, modern arm64 native jar (for LWJGL 3 / MC 26.3+),
+        // and client jar (without the removed lib).
         let cp = metadata.classpath_entries(libs_dir, "1.21", versions_dir, false);
         assert_eq!(
             cp,
             vec![
                 libs_dir.join("org/lwjgl/lwjgl/3.3.4/lwjgl-3.3.4.jar"),
+                libs_dir.join(
+                    "org/lwjgl/lwjgl-freetype/3.3.3-mojang-2.15.0/lwjgl-freetype-3.3.3-mojang-2.15.0-natives-linux-arm64.jar"
+                ),
                 versions_dir.join("1.21/1.21.jar"),
             ]
         );
