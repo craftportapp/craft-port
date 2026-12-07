@@ -38,6 +38,30 @@ impl JavaProvider {
             Self::Zulu => "Zulu",
         }
     }
+
+    pub fn is_compatible_for(
+        self,
+        version: ManagedJavaVersion,
+        arch: Option<Arch>,
+        libc: Libc,
+    ) -> bool {
+        let Some(arch) = arch else {
+            return false;
+        };
+
+        // There’s no need to use matches here. This way is much clearer and easier to read,
+        // and it’s also easier to extend.
+        #[allow(clippy::match_like_matches_macro)]
+        match (self, version, arch, libc) {
+            (
+                JavaProvider::Temurin,
+                ManagedJavaVersion::Java8 | ManagedJavaVersion::Java17,
+                Arch::Aarch64,
+                Libc::Musl,
+            ) => false,
+            _ => true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

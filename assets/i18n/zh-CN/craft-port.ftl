@@ -259,6 +259,10 @@ download-game-refresh-version = 刷新版本列表
 download-game-search-versions = 搜索版本...
 # Source: Download
 download-java-button-download = 下载
+
+# Source: Unavailable
+# download-java-button-unavailable = Unavailable
+
 # Source: Download and manage LTS Java runtimes for Minecraft
 download-java-group-description = 为 Minecraft 下载并管理 LTS 版本的 Java 运行时
 # Source: Java Runtime
@@ -277,6 +281,8 @@ download-java-subtitle-21 = Minecraft 1.20.5 – 1.21.x
 download-java-subtitle-25 = Minecraft 26.1+
 # Source: Minecraft 1.16.5 and earlier
 download-java-subtitle-8 = Minecraft 1.16.5 及更早版本
+# Source: Not available for this platform
+download-java-unavailable-tooltip = 此平台暂不可用
 # Source: Import
 download-modpack-import = 导入
 # Source: Import Modpack
