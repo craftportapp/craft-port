@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 The Craft Port Authors
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+schema = 1
+
+[repos]
+mojang = "https://libraries.minecraft.net"
+maven_central = "https://repo1.maven.org/maven2"
+
+# Legacy gamepad native library; no upstream non-x64 Linux builds.
+[[rules]]
+match = "net.java.jinput:jinput-platform"
+native = "remove"
+
+# Legacy fliteWrapper native library (<1.16.0); removing it disables narrator cleanly.
+[[rules]]
+match = "com.mojang:text2speech"
+versions = ["<1.16.0"]
+native = "remove"
+
+# Tracy profiler native library; Mojang only ships x86_64 Linux binaries.
+[[rules]]
+match = "com.mojang:jtracy"
+native = "remove"

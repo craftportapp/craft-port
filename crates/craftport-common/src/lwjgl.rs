@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 The Craft Port Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use crate::{maven::MavenCoordinate, version::is_newer_version};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum LwjglMajor {
     V2,
@@ -36,8 +38,9 @@ where
         .max()
 }
 
-/// Returns `true` if the Maven coordinate belongs to LWJGL 2 (`org.lwjgl.lwjgl`)
-/// or LWJGL 3 (`org.lwjgl`), including sub-modules and native classifiers.
+/// Returns `true` if the Maven coordinate belongs to LWJGL 2 (`org.lwjgl.lwjgl`),
+/// LWJGL 3 (`org.lwjgl`), or patched LWJGL 2 native packages (`org.glavo.hmcl:lwjgl2-natives`),
+/// including sub-modules and native classifiers.
 pub fn is_lwjgl_coord(coord: &str) -> bool {
     let coord = coord.split_once('@').map_or(coord, |(p, _)| p);
     let mut parts = coord.split(':');
@@ -45,7 +48,44 @@ pub fn is_lwjgl_coord(coord: &str) -> bool {
         return false;
     };
 
-    !artifact.is_empty() && matches!(group, "org.lwjgl" | "org.lwjgl.lwjgl")
+    if artifact.is_empty() {
+        return false;
+    }
+
+    matches!(
+        (group, artifact),
+        ("org.lwjgl" | "org.lwjgl.lwjgl", _) | ("org.glavo.hmcl", "lwjgl2-natives")
+    )
+}
+
+/// Detect the latest LWJGL 3 core bytecode version from any iterator of Maven coordinates
+/// (matches `org.lwjgl:lwjgl:<version>` without a classifier).
+pub fn detect_lwjgl3_version<I, S>(coords: I) -> Option<String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut latest: Option<String> = None;
+
+    for coord in coords {
+        let Some(parsed) = MavenCoordinate::parse(coord.as_ref()) else {
+            continue;
+        };
+
+        if parsed.group != "org.lwjgl" || parsed.artifact != "lwjgl" || parsed.classifier.is_some()
+        {
+            continue;
+        }
+
+        if latest
+            .as_deref()
+            .is_none_or(|cur| is_newer_version(parsed.version, cur))
+        {
+            latest = Some(parsed.version.to_string());
+        }
+    }
+
+    latest
 }
 
 #[cfg(test)]
@@ -165,6 +205,17 @@ mod tests {
         assert!(is_lwjgl_coord("org.lwjgl:lwjgl-freetype:3.3.3@jar"));
         assert!(is_lwjgl_coord("org.lwjgl:lwjgl-sdl:3.4.0:natives-linux"));
 
+        // Patched LWJGL 2 native packages (ARM64)
+        assert!(is_lwjgl_coord(
+            "org.glavo.hmcl:lwjgl2-natives:2.9.3-linux-arm64"
+        ));
+        assert!(is_lwjgl_coord(
+            "org.glavo.hmcl:lwjgl2-natives:2.9.3-linux-arm64:natives-linux"
+        ));
+        assert!(is_lwjgl_coord(
+            "org.glavo.hmcl:lwjgl2-natives:2.9.3-linux-arm64@jar"
+        ));
+
         // Non-LWJGL coordinates
         assert!(!is_lwjgl_coord("com.mojang:authlib:6.0.55"));
         assert!(!is_lwjgl_coord("com.mojang:lwjgl:1.0.0"));
@@ -172,6 +223,8 @@ mod tests {
             "net.java.jinput:jinput-platform:2.0.5:natives-linux"
         ));
         assert!(!is_lwjgl_coord("org.lwjgl.extra:lwjgl:1.0.0"));
+        assert!(!is_lwjgl_coord("org.glavo.hmcl:other:1.0.0"));
+        assert!(!is_lwjgl_coord("org.glavo.hmcl:"));
 
         // Empty or malformed coordinates
         assert!(!is_lwjgl_coord(""));
@@ -180,5 +233,56 @@ mod tests {
         assert!(!is_lwjgl_coord("org.lwjgl:@jar"));
         assert!(!is_lwjgl_coord("org.lwjgl.lwjgl"));
         assert!(!is_lwjgl_coord("org.lwjgl.lwjgl:"));
+    }
+
+    #[test]
+    fn test_detect_lwjgl3_version() {
+        let empty: [&str; 0] = [];
+        assert_eq!(detect_lwjgl3_version(empty), None);
+
+        // Single LWJGL 3 bytecode artifact and extension suffix
+        assert_eq!(
+            detect_lwjgl3_version(["org.lwjgl:lwjgl:3.3.1"]),
+            Some("3.3.1".to_string())
+        );
+        assert_eq!(
+            detect_lwjgl3_version(["org.lwjgl:lwjgl:3.3.2@jar"]),
+            Some("3.3.2".to_string())
+        );
+
+        // Multiple LWJGL 3 versions resolve to the latest one regardless of order
+        assert_eq!(
+            detect_lwjgl3_version(["org.lwjgl:lwjgl:3.3.1", "org.lwjgl:lwjgl:3.3.2"]),
+            Some("3.3.2".to_string())
+        );
+        assert_eq!(
+            detect_lwjgl3_version(["org.lwjgl:lwjgl:3.4.3", "org.lwjgl:lwjgl:3.3.2"]),
+            Some("3.4.3".to_string())
+        );
+
+        // Ignore native classifiers, LWJGL 3 sub-modules, LWJGL 2, unrelated, and invalid coords
+        assert_eq!(
+            detect_lwjgl3_version([
+                "org.lwjgl:lwjgl:3.4.3:natives-linux",
+                "org.lwjgl:lwjgl:3.4.3:natives-linux-arm64",
+                "org.lwjgl:lwjgl-glfw:3.4.3",
+                "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209",
+                "org.glavo.hmcl:lwjgl2-natives:2.9.3-linux-arm64",
+                "com.mojang:authlib:6.0.55",
+                "invalid-coord",
+                "",
+            ]),
+            None
+        );
+
+        // Mixed list picks only the core bytecode LWJGL 3 version
+        assert_eq!(
+            detect_lwjgl3_version([
+                "org.lwjgl:lwjgl:3.3.3:natives-linux-arm64",
+                "org.lwjgl:lwjgl-glfw:3.3.3",
+                "org.lwjgl:lwjgl:3.3.1",
+            ]),
+            Some("3.3.1".to_string())
+        );
     }
 }

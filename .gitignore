@@ -2,3 +2,5 @@
 .vscode/settings.json
 .cargo/
 packaging/flatpak/cargo-sources.json
+/target-*
+/build-alpine-arm64.sh

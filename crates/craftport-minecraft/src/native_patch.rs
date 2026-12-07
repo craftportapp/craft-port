@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::path::Path;
+use std::sync::OnceLock;
 
 use craftport_common::arch::Arch;
 use craftport_common::fs::is_safe_relative_path;
@@ -25,6 +26,10 @@ use crate::StringOrVec;
 
 pub const SUPPORTED_SCHEMA_VERSION: u32 = 1;
 const DEFAULT_LINUX_CLASSIFIER: &str = "natives-linux";
+
+const COMMON_PATCH_TOML: &str = include_str!("../../../assets/native-patches/common.toml");
+const LINUX_ARM64_PATCH_TOML: &str =
+    include_str!("../../../assets/native-patches/linux-arm64.toml");
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum PatchAction {
@@ -273,10 +278,24 @@ impl NativePatchTable {
 
     /// Return the built-in native patch table for the target Linux architecture, if any.
     pub fn for_arch(arch: Arch) -> Result<Option<&'static Self>> {
+        static LINUX_ARM64_TABLE: OnceLock<std::result::Result<NativePatchTable, String>> =
+            OnceLock::new();
+
         match arch {
             Arch::X64 => Ok(None),
-            // Built-in `linux-arm64.toml` is not bundled yet.
-            Arch::Aarch64 => Ok(None),
+
+            Arch::Aarch64 => {
+                let result = LINUX_ARM64_TABLE.get_or_init(|| {
+                    Self::load(COMMON_PATCH_TOML, LINUX_ARM64_PATCH_TOML).map_err(|e| e.to_string())
+                });
+
+                match result {
+                    Ok(table) => Ok(Some(table)),
+                    Err(reason) => Err(MinecraftError::NativePatchInvalid {
+                        reason: reason.clone(),
+                    }),
+                }
+            }
         }
     }
 
@@ -562,10 +581,6 @@ impl NativePatchTable {
         let artifact = self.artifacts.get(id)?;
         let (rel_path, url) = self.resolve_download(artifact)?;
         let coord = MavenCoordinate::parse(&artifact.coord)?;
-        let classifier_key = coord
-            .classifier
-            .unwrap_or(DEFAULT_LINUX_CLASSIFIER)
-            .to_string();
 
         let native_artifact = LibraryArtifact {
             path: Some(rel_path),
@@ -573,6 +588,47 @@ impl NativePatchTable {
             size: artifact.size,
             url,
         };
+
+        let extract = (!artifact.exclude.is_empty()).then(|| ExtractRules {
+            exclude: Some(artifact.exclude.clone()),
+        });
+
+        let is_modern_native = coord.classifier.is_some_and(|classifier| {
+            classifier == DEFAULT_LINUX_CLASSIFIER
+                || classifier
+                    .strip_prefix("natives-linux-")
+                    .is_some_and(|arch| !arch.is_empty())
+        });
+
+        if is_modern_native {
+            // Emit modern 1.19+ artifact layout so LWJGL 3 can also load natives from `-cp`
+            // (required by Minecraft 26.3+, where `-Djava.library.path` points to `${natives_directory}/java`).
+            // like:
+            // -Djava.library.path=${natives_directory}/java
+            // -Djna.tmpdir=${natives_directory}/jna
+            // -Dorg.lwjgl.system.SharedLibraryExtractPath=${natives_directory}/lwjgl
+            // -Dio.netty.native.workdir=${natives_directory}/netty
+            // Mojang split these into separate directories in newer versions.
+
+            return Some(Library {
+                name: artifact.coord.clone(),
+                downloads: Some(LibraryDownloads {
+                    artifact: Some(native_artifact),
+                    classifiers: None,
+                }),
+                url: None,
+                sha1: None,
+                size: None,
+                natives: None,
+                rules: None,
+                extract,
+            });
+        }
+
+        let classifier_key = coord
+            .classifier
+            .unwrap_or(DEFAULT_LINUX_CLASSIFIER)
+            .to_string();
 
         let mut classifiers = HashMap::new();
         classifiers.insert(classifier_key.clone(), native_artifact);
@@ -1337,28 +1393,23 @@ native = "keep"
         assert_eq!(java_dl.sha1, VALID_SHA1);
         assert_eq!(java_dl.size, 1024);
 
-        // build_native_library with explicit classifier
+        // build_native_library with modern natives-linux-* classifier emits modern artifact layout
         let native_lib = table
             .build_native_library("lwjgl-arm64")
             .expect("build native lib");
-        assert_eq!(native_lib.name, "org.lwjgl:lwjgl:3.3.3");
-        assert_eq!(
-            native_lib
-                .natives
-                .as_ref()
-                .and_then(|n| n.get("linux"))
-                .map(String::as_str),
-            Some("natives-linux-arm64")
-        );
+        assert_eq!(native_lib.name, "org.lwjgl:lwjgl:3.3.3:natives-linux-arm64");
+        assert!(native_lib.natives.is_none());
         assert!(native_lib.extract.is_none());
-        let cls_art = native_lib
+        let modern_art = native_lib
             .downloads
             .as_ref()
-            .and_then(|d| d.classifiers.as_ref())
-            .and_then(|c| c.get("natives-linux-arm64"))
-            .expect("native classifier artifact");
-        assert_eq!(cls_art.path.as_deref(), Some(repo_path.as_str()));
-        assert_eq!(cls_art.url, repo_url);
+            .and_then(|d| {
+                assert!(d.classifiers.is_none());
+                d.artifact.as_ref()
+            })
+            .expect("modern native artifact");
+        assert_eq!(modern_art.path.as_deref(), Some(repo_path.as_str()));
+        assert_eq!(modern_art.url, repo_url);
 
         // build_native_library without classifier falls back to DEFAULT_LINUX_CLASSIFIER and preserves exclude
         let custom_lib = table
@@ -1498,14 +1549,13 @@ native = "keep"
         assert_eq!(patched[2], invalid_coord);
         assert_eq!(patched[3].name, "org.lwjgl:lwjgl:3.3.4");
         assert!(patched[3].natives.is_none());
-        assert_eq!(patched[4].name, "org.lwjgl:lwjgl:3.3.3");
-        assert_eq!(
+        assert_eq!(patched[4].name, "org.lwjgl:lwjgl:3.3.3:natives-linux-arm64");
+        assert!(patched[4].natives.is_none());
+        assert!(
             patched[4]
-                .natives
+                .downloads
                 .as_ref()
-                .and_then(|n| n.get("linux"))
-                .map(String::as_str),
-            Some("natives-linux-arm64")
+                .is_some_and(|d| d.artifact.is_some() && d.classifiers.is_none())
         );
 
         // Mixed split: java-only keeps artifact and drops natives/classifiers/extract
@@ -1519,15 +1569,17 @@ native = "keep"
                 .is_some_and(|d| d.artifact.is_some() && d.classifiers.is_none())
         );
 
-        // Mixed split: native-only replaced with mixed-native-new
-        assert_eq!(patched[6].name, "ca.weblite:java-objc-bridge:1.1");
+        // Mixed split: native-only replaced with mixed-native-new (modern artifact layout)
         assert_eq!(
+            patched[6].name,
+            "ca.weblite:java-objc-bridge:1.1:natives-linux-arm64"
+        );
+        assert!(patched[6].natives.is_none());
+        assert!(
             patched[6]
-                .natives
+                .downloads
                 .as_ref()
-                .and_then(|n| n.get("linux"))
-                .map(String::as_str),
-            Some("natives-linux-arm64")
+                .is_some_and(|d| d.artifact.is_some() && d.classifiers.is_none())
         );
 
         // Unmodified mixed entry stays unsplit
@@ -1560,16 +1612,212 @@ native = "keep"
     }
 
     #[test]
-    fn test_for_arch_returns_none_for_now() {
+    fn test_for_arch_loads_builtin_tables() {
         assert!(
             NativePatchTable::for_arch(Arch::X64)
                 .expect("x64")
                 .is_none()
         );
+
+        let first = NativePatchTable::for_arch(Arch::Aarch64)
+            .expect("aarch64")
+            .expect("built-in linux-arm64 patch table should be present");
+        let second = NativePatchTable::for_arch(Arch::Aarch64)
+            .expect("aarch64")
+            .expect("built-in linux-arm64 patch table should be cached");
+
+        assert!(std::ptr::eq(first, second));
+        assert_eq!(first.schema, SUPPORTED_SCHEMA_VERSION);
+        assert!(!first.artifacts.is_empty());
+        assert!(!first.rules.is_empty());
+
+        for (id, artifact) in &first.artifacts {
+            let (rel_path, url) = first
+                .resolve_download(artifact)
+                .unwrap_or_else(|| panic!("artifact '{id}' should resolve download path and URL"));
+            assert!(!rel_path.is_empty());
+            assert!(
+                url.starts_with("https://"),
+                "artifact '{id}' URL should use HTTPS: {url}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_builtin_linux_arm64_table_rules_and_patching() {
+        let table = NativePatchTable::for_arch(Arch::Aarch64)
+            .expect("aarch64")
+            .expect("built-in linux-arm64 patch table");
+
+        // LWJGL 2 (2.9.x): keep Java, replace native with Glavo's ARM64 package.
+        for ver in ["2.9.0", "2.9.1", "2.9.4-nightly-20150209"] {
+            assert_eq!(
+                table.resolve_actions("org.lwjgl.lwjgl:lwjgl-platform", ver),
+                (
+                    PatchAction::Keep,
+                    PatchAction::Replace("lwjgl2-natives-2.9.3-arm64".to_string()),
+                )
+            );
+        }
+
+        // Legacy LWJGL 3 (<3.3.2): upgrade both Java and native to 3.3.2.
+        for ver in ["3.1.6", "3.2.1", "3.2.2", "3.3.1"] {
+            assert_eq!(
+                table.resolve_actions("org.lwjgl:lwjgl", ver),
+                (
+                    PatchAction::Replace("lwjgl-3.3.2".to_string()),
+                    PatchAction::Replace("lwjgl-3.3.2-arm64".to_string()),
+                )
+            );
+            assert_eq!(
+                table.resolve_actions("org.lwjgl:lwjgl-glfw", ver),
+                (
+                    PatchAction::Replace("lwjgl-glfw-3.3.2".to_string()),
+                    PatchAction::Replace("lwjgl-glfw-3.3.2-arm64".to_string()),
+                )
+            );
+        }
+
+        // Modern LWJGL 3 (3.3.2+): keep Java, replace native with matching ARM64 artifact.
+        assert_eq!(
+            table.resolve_actions("org.lwjgl:lwjgl", "3.3.2"),
+            (
+                PatchAction::Keep,
+                PatchAction::Replace("lwjgl-3.3.2-arm64".to_string()),
+            )
+        );
+        assert_eq!(
+            table.resolve_actions("org.lwjgl:lwjgl-freetype", "3.3.3"),
+            (
+                PatchAction::Keep,
+                PatchAction::Replace("lwjgl-freetype-3.3.3-arm64".to_string()),
+            )
+        );
+        for ver in ["3.4.1", "3.4.2", "3.4.3"] {
+            assert_eq!(
+                table.resolve_actions("org.lwjgl:lwjgl-sdl", ver),
+                (
+                    PatchAction::Keep,
+                    PatchAction::Replace(format!("lwjgl-sdl-{ver}-arm64")),
+                )
+            );
+        }
+
+        // Mojang-patched FreeType 3.4.3-mojang-2.15.0 matches the 3.4.3 ARM64 rule.
+        assert_eq!(
+            table.resolve_actions("org.lwjgl:lwjgl-freetype", "3.4.3-mojang-2.15.0"),
+            (
+                PatchAction::Keep,
+                PatchAction::Replace("lwjgl-freetype-3.4.3-arm64".to_string()),
+            )
+        );
+
+        // Common native removals: jinput-platform, jtracy, and legacy text2speech (<1.16.0).
+        assert_eq!(
+            table.resolve_actions("net.java.jinput:jinput-platform", "2.0.5"),
+            (PatchAction::Keep, PatchAction::Remove)
+        );
+        assert_eq!(
+            table.resolve_actions("com.mojang:jtracy", "1.14.38"),
+            (PatchAction::Keep, PatchAction::Remove)
+        );
+        for ver in ["1.10.3", "1.11.3", "1.12.4", "1.13.9"] {
+            assert_eq!(
+                table.resolve_actions("com.mojang:text2speech", ver),
+                (PatchAction::Keep, PatchAction::Remove)
+            );
+        }
+        assert_eq!(
+            table.resolve_actions("com.mojang:text2speech", "1.16.7"),
+            (PatchAction::Keep, PatchAction::Keep)
+        );
+
+        // End-to-end patching across legacy mixed, modern native, and removed entries.
+        let libs = vec![
+            make_legacy_native_lib(
+                "org.lwjgl.lwjgl:lwjgl-platform:2.9.4-nightly-20150209",
+                "natives-linux",
+            ),
+            make_mixed_lib("org.lwjgl:lwjgl:3.2.2", "natives-linux"),
+            make_java_lib("org.lwjgl:lwjgl-freetype:3.4.3-mojang-2.15.0"),
+            make_modern_native_lib("org.lwjgl:lwjgl-freetype:3.4.3-mojang-2.15.0:natives-linux"),
+            make_legacy_native_lib("net.java.jinput:jinput-platform:2.0.5", "natives-linux"),
+            make_modern_native_lib("com.mojang:jtracy:1.14.38:natives-linux"),
+            make_mixed_lib("com.mojang:text2speech:1.12.4", "natives-linux"),
+        ];
+
+        let patched = table.patch_libraries(&libs);
+        // 1 (lwjgl2 native) + 2 (split lwjgl 3.2.2 -> 3.3.2 java + native)
+        // + 1 (freetype java kept) + 1 (freetype native arm64)
+        // + 0 (jinput removed) + 0 (jtracy removed)
+        // + 1 (text2speech java kept, native removed) = 6
+        assert_eq!(patched.len(), 6);
+
+        // 0: LWJGL 2 native replaced with Glavo's Maven Central artifact (legacy classifiers layout).
+        assert_eq!(
+            patched[0].name,
+            "org.glavo.hmcl:lwjgl2-natives:2.9.3-linux-arm64"
+        );
+        let lwjgl2_art = patched[0]
+            .downloads
+            .as_ref()
+            .and_then(|d| d.classifiers.as_ref())
+            .and_then(|c| c.get("natives-linux"))
+            .expect("lwjgl2 native classifier");
+        assert_eq!(
+            lwjgl2_art.url,
+            "https://repo1.maven.org/maven2/org/glavo/hmcl/lwjgl2-natives/2.9.3-linux-arm64/lwjgl2-natives-2.9.3-linux-arm64.jar"
+        );
+
+        // 1 & 2: Legacy mixed LWJGL 3.2.2 upgraded to 3.3.2 Java + modern ARM64 native artifact.
+        assert_eq!(patched[1].name, "org.lwjgl:lwjgl:3.3.2");
+        assert_eq!(
+            patched[1]
+                .downloads
+                .as_ref()
+                .and_then(|d| d.artifact.as_ref())
+                .map(|a| a.url.as_str()),
+            Some("https://libraries.minecraft.net/org/lwjgl/lwjgl/3.3.2/lwjgl-3.3.2.jar")
+        );
+        assert_eq!(patched[2].name, "org.lwjgl:lwjgl:3.3.2:natives-linux-arm64");
+        assert!(patched[2].natives.is_none());
+        assert_eq!(
+            patched[2]
+                .downloads
+                .as_ref()
+                .and_then(|d| d.artifact.as_ref())
+                .map(|a| a.url.as_str()),
+            Some(
+                "https://repo1.maven.org/maven2/org/lwjgl/lwjgl/3.3.2/lwjgl-3.3.2-natives-linux-arm64.jar"
+            )
+        );
+
+        // 3 & 4: Modern LWJGL 3.4.3-mojang-2.15.0 freetype keeps Java and replaces native with 3.4.3 ARM64 artifact.
+        assert_eq!(
+            patched[3].name,
+            "org.lwjgl:lwjgl-freetype:3.4.3-mojang-2.15.0"
+        );
+        assert_eq!(
+            patched[4].name,
+            "org.lwjgl:lwjgl-freetype:3.4.3:natives-linux-arm64"
+        );
+        assert!(patched[4].natives.is_none());
         assert!(
-            NativePatchTable::for_arch(Arch::Aarch64)
-                .expect("aarch64")
-                .is_none()
+            patched[4]
+                .downloads
+                .as_ref()
+                .is_some_and(|d| d.artifact.is_some() && d.classifiers.is_none())
+        );
+
+        // 5: Legacy mixed text2speech keeps Java artifact and strips Linux native.
+        assert_eq!(patched[5].name, "com.mojang:text2speech:1.12.4");
+        assert!(patched[5].natives.is_none());
+        assert!(
+            patched[5]
+                .downloads
+                .as_ref()
+                .and_then(|d| d.artifact.as_ref())
+                .is_some()
         );
     }
 }

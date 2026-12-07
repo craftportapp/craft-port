@@ -15,6 +15,7 @@ const DEFAULT_EGL_VENDOR_DIRS: &[&str] = &[
     "/usr/lib/x86_64-linux-gnu/GL/glvnd/egl_vendor.d",
     "/usr/lib/aarch64-linux-gnu/GL/glvnd/egl_vendor.d",
     "/usr/lib/x86_64-linux-gnu/glvnd/egl_vendor.d",
+    "/usr/lib/aarch64-linux-gnu/glvnd/egl_vendor.d",
 ];
 
 fn egl_vendor_search_dirs() -> Vec<PathBuf> {

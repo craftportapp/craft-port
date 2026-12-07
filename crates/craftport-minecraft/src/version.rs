@@ -7,7 +7,7 @@ use std::{
 };
 
 use craftport_common::{
-    lwjgl::is_lwjgl_coord,
+    lwjgl::{detect_lwjgl3_version, is_lwjgl_coord},
     maven::{MavenCoordinate, coordinate_to_path},
     version::is_newer_version,
 };
@@ -102,12 +102,16 @@ impl Library {
     }
 
     /// Check whether the Maven coordinate represents a modern Linux native artifact (1.19+).
-    /// For example: `org.lwjgl:lwjgl:3.3.3:natives-linux`
+    /// For example: `org.lwjgl:lwjgl:3.3.3:natives-linux` or `org.lwjgl:lwjgl:3.3.3:natives-linux-arm64`.
     pub fn is_modern_linux_native(&self) -> bool {
-        self.name
-            .split(':')
-            .nth(3)
-            .is_some_and(|classifier| classifier == "natives-linux")
+        MavenCoordinate::parse(&self.name)
+            .and_then(|coord| coord.classifier)
+            .is_some_and(|classifier| {
+                classifier == "natives-linux"
+                    || classifier
+                        .strip_prefix("natives-linux-")
+                        .is_some_and(|arch| !arch.is_empty())
+            })
     }
 
     /// Resolve primary artifact from `downloads.artifact` or flat Maven fields.
@@ -584,8 +588,35 @@ impl VersionMetadata {
             })
     }
 
+    fn lwjgl3_core_version(&self) -> Option<String> {
+        detect_lwjgl3_version(
+            self.active_libraries()
+                .into_iter()
+                .filter(|lib| lib.resolved_artifact().is_some())
+                .map(|lib| lib.name.as_str()),
+        )
+    }
+
     pub fn apply_native_patch(&mut self, table: &NativePatchTable) {
+        let before = self.lwjgl3_core_version();
         self.libraries = table.patch_libraries(&self.libraries);
+        let after = self.lwjgl3_core_version();
+
+        // Bypass Sodium's LWJGL version check (issue #2561) when the patch upgraded LWJGL 3.
+        if before.is_some()
+            && after.is_some()
+            && before != after
+            && let Some(args) = &mut self.arguments
+        {
+            const PROP_PREFIX: &str = "-Dsodium.checks.issue2561=";
+            let already_set = args.jvm.iter().any(
+                |entry| matches!(entry, ArgumentEntry::Simple(arg) if arg.starts_with(PROP_PREFIX)),
+            );
+            if !already_set {
+                args.jvm
+                    .push(ArgumentEntry::Simple(format!("{PROP_PREFIX}false")));
+            }
+        }
     }
 }
 
@@ -1173,6 +1204,42 @@ mod tests {
             size: None,
         };
         assert!(modern_native.is_modern_linux_native());
+
+        let modern_arm64_native = Library {
+            name: "org.lwjgl:lwjgl:3.4.3:natives-linux-arm64".to_string(),
+            downloads: None,
+            natives: None,
+            rules: None,
+            extract: None,
+            url: None,
+            sha1: None,
+            size: None,
+        };
+        assert!(modern_arm64_native.is_modern_linux_native());
+
+        let modern_arm64_with_ext = Library {
+            name: "org.lwjgl:lwjgl:3.4.3:natives-linux-arm64@jar".to_string(),
+            downloads: None,
+            natives: None,
+            rules: None,
+            extract: None,
+            url: None,
+            sha1: None,
+            size: None,
+        };
+        assert!(modern_arm64_with_ext.is_modern_linux_native());
+
+        let empty_arch_suffix = Library {
+            name: "org.lwjgl:lwjgl:3.4.3:natives-linux-".to_string(),
+            downloads: None,
+            natives: None,
+            rules: None,
+            extract: None,
+            url: None,
+            sha1: None,
+            size: None,
+        };
+        assert!(!empty_arch_suffix.is_modern_linux_native());
 
         let modern_windows = Library {
             name: "org.lwjgl:lwjgl:3.3.3:natives-windows".to_string(),
@@ -2436,14 +2503,136 @@ java = "remove"
             "org.lwjgl:lwjgl-freetype:3.3.3-mojang-2.15.0:natives-linux-arm64"
         );
 
-        // Classpath contains patched lwjgl 3.3.4 + client jar (no removed lib, no native-only jar).
+        // Classpath contains patched lwjgl 3.3.4, modern arm64 native jar (for LWJGL 3 / MC 26.3+),
+        // and client jar (without the removed lib).
         let cp = metadata.classpath_entries(libs_dir, "1.21", versions_dir, false);
         assert_eq!(
             cp,
             vec![
                 libs_dir.join("org/lwjgl/lwjgl/3.3.4/lwjgl-3.3.4.jar"),
+                libs_dir.join(
+                    "org/lwjgl/lwjgl-freetype/3.3.3-mojang-2.15.0/lwjgl-freetype-3.3.3-mojang-2.15.0-natives-linux-arm64.jar"
+                ),
                 versions_dir.join("1.21/1.21.jar"),
             ]
         );
+    }
+
+    #[test]
+    fn test_apply_native_patch_sodium_lwjgl_version_check() {
+        let patch_toml = r#"
+schema = 1
+
+[repos]
+maven = "https://repo.example.com/maven"
+
+[artifacts.lwjgl-332-java]
+coord = "org.lwjgl:lwjgl:3.3.2"
+repo = "maven"
+sha1 = "0123456789abcdef0123456789abcdef01234567"
+size = 1024
+
+[artifacts.lwjgl-333-arm64]
+coord = "org.lwjgl:lwjgl:3.3.3:natives-linux-arm64"
+repo = "maven"
+sha1 = "fedcba9876543210fedcba9876543210fedcba98"
+size = 2048
+
+[[rules]]
+match = "org.lwjgl:lwjgl"
+versions = ["3.3.1"]
+java = "lwjgl-332-java"
+
+[[rules]]
+match = "org.lwjgl:lwjgl"
+versions = ["3.3.3"]
+native = "lwjgl-333-arm64"
+"#;
+        let table = NativePatchTable::load("schema = 1\n", patch_toml).expect("load patch table");
+
+        let make_lwjgl_java = |version: &str| Library {
+            name: format!("org.lwjgl:lwjgl:{version}"),
+            downloads: Some(LibraryDownloads {
+                artifact: Some(LibraryArtifact {
+                    path: Some(format!("org/lwjgl/lwjgl/{version}/lwjgl-{version}.jar")),
+                    sha1: "0123456789abcdef0123456789abcdef01234567".to_string(),
+                    size: 100,
+                    url: format!(
+                        "https://libraries.minecraft.net/org/lwjgl/lwjgl/{version}/lwjgl-{version}.jar"
+                    ),
+                }),
+                classifiers: None,
+            }),
+            url: None,
+            sha1: None,
+            size: None,
+            natives: None,
+            rules: None,
+            extract: None,
+        };
+
+        // 1. Upgrading LWJGL 3.3.1 -> 3.3.2 injects `-Dsodium.checks.issue2561=false` once.
+        let mut upgraded = make_test_metadata(vec![make_lwjgl_java("3.3.1")]);
+        upgraded.arguments = Some(Arguments {
+            game: Vec::new(),
+            jvm: vec![ArgumentEntry::Simple("-cp".to_string())],
+        });
+        upgraded.apply_native_patch(&table);
+        assert_eq!(
+            upgraded.resolve_jvm_arguments(),
+            vec![
+                "-cp".to_string(),
+                "-Dsodium.checks.issue2561=false".to_string(),
+            ]
+        );
+
+        // Calling again does not duplicate the property.
+        upgraded.apply_native_patch(&table);
+        assert_eq!(
+            upgraded
+                .resolve_jvm_arguments()
+                .iter()
+                .filter(|arg| arg.starts_with("-Dsodium.checks.issue2561="))
+                .count(),
+            1
+        );
+
+        // 2. Existing `-Dsodium.checks.issue2561=...` entry in arguments.jvm is preserved.
+        let mut preset = make_test_metadata(vec![make_lwjgl_java("3.3.1")]);
+        preset.arguments = Some(Arguments {
+            game: Vec::new(),
+            jvm: vec![ArgumentEntry::Simple(
+                "-Dsodium.checks.issue2561=true".to_string(),
+            )],
+        });
+        preset.apply_native_patch(&table);
+        assert_eq!(
+            preset.resolve_jvm_arguments(),
+            vec!["-Dsodium.checks.issue2561=true".to_string()]
+        );
+
+        // 3. Same-version native-only replacement (3.3.3 -> 3.3.3) does NOT inject the flag.
+        let mut same_version = make_test_metadata(vec![
+            make_lwjgl_java("3.3.3"),
+            make_modern_linux_native(
+                "org.lwjgl:lwjgl:3.3.3:natives-linux",
+                "org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-linux.jar",
+            ),
+        ]);
+        same_version.arguments = Some(Arguments {
+            game: Vec::new(),
+            jvm: vec![ArgumentEntry::Simple("-cp".to_string())],
+        });
+        same_version.apply_native_patch(&table);
+        assert_eq!(
+            same_version.resolve_jvm_arguments(),
+            vec!["-cp".to_string()]
+        );
+
+        // 4. Legacy manifest without `arguments` stays `None` (no synthetic Arguments created).
+        let mut legacy = make_test_metadata(vec![make_lwjgl_java("3.3.1")]);
+        assert!(legacy.arguments.is_none());
+        legacy.apply_native_patch(&table);
+        assert!(legacy.arguments.is_none());
     }
 }

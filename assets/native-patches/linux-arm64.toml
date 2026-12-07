@@ -1,0 +1,703 @@
+# SPDX-FileCopyrightText: 2026 The Craft Port Authors
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+schema = 1
+
+# ==============================================================================
+# LWJGL 2 (Minecraft 1.6 - 1.12.2)
+# Upstream LWJGL 2 never released official Linux ARM64 native binaries.
+# Uses the community-built package compiled by Glavo (HMCL) and published to
+# Maven Central (`org.glavo.hmcl:lwjgl2-natives`). Note that `2.9.3-linux-arm64`
+# is published as the Maven version itself rather than a classifier.
+# ==============================================================================
+
+[artifacts."lwjgl2-natives-2.9.3-arm64"]
+coord = "org.glavo.hmcl:lwjgl2-natives:2.9.3-linux-arm64"
+repo = "maven_central"
+sha1 = "c47df34b6a0414b2d9972f602d0c85191129d69c"
+size = 7346768
+
+# ==============================================================================
+# LWJGL 3.3.2 Java bytecode JARs (upgrade target for LWJGL 3.1.6 - 3.3.1)
+# ==============================================================================
+
+[artifacts."lwjgl-3.3.2"]
+coord = "org.lwjgl:lwjgl:3.3.2"
+repo = "mojang"
+sha1 = "4421d94af68e35dcaa31737a6fc59136a1e61b94"
+size = 786196
+
+[artifacts."lwjgl-jemalloc-3.3.2"]
+coord = "org.lwjgl:lwjgl-jemalloc:3.3.2"
+repo = "mojang"
+sha1 = "877e17e39ebcd58a9c956dc3b5b777813de0873a"
+size = 43233
+
+[artifacts."lwjgl-openal-3.3.2"]
+coord = "org.lwjgl:lwjgl-openal:3.3.2"
+repo = "mojang"
+sha1 = "ae5357ed6d934546d3533993ea84c0cfb75eed95"
+size = 108230
+
+[artifacts."lwjgl-opengl-3.3.2"]
+coord = "org.lwjgl:lwjgl-opengl:3.3.2"
+repo = "mojang"
+sha1 = "ee8e95be0b438602038bc1f02dc5e3d011b1b216"
+size = 928871
+
+[artifacts."lwjgl-glfw-3.3.2"]
+coord = "org.lwjgl:lwjgl-glfw:3.3.2"
+repo = "mojang"
+sha1 = "757920418805fb90bfebb3d46b1d9e7669fca2eb"
+size = 135828
+
+[artifacts."lwjgl-stb-3.3.2"]
+coord = "org.lwjgl:lwjgl-stb:3.3.2"
+repo = "mojang"
+sha1 = "a2550795014d622b686e9caac50b14baa87d2c70"
+size = 118874
+
+[artifacts."lwjgl-tinyfd-3.3.2"]
+coord = "org.lwjgl:lwjgl-tinyfd:3.3.2"
+repo = "mojang"
+sha1 = "9f65c248dd77934105274fcf8351abb75b34327c"
+size = 13404
+
+# ==============================================================================
+# LWJGL 3.3.2 Linux ARM64 native JARs
+# ==============================================================================
+
+[artifacts."lwjgl-3.3.2-arm64"]
+coord = "org.lwjgl:lwjgl:3.3.2:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "8bd89332c90a90e6bc4aa997a25c05b7db02c90a"
+size = 90795
+
+[artifacts."lwjgl-jemalloc-3.3.2-arm64"]
+coord = "org.lwjgl:lwjgl-jemalloc:3.3.2:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "5249f18a9ae20ea86c5816bc3107a888ce7a17d2"
+size = 206402
+
+[artifacts."lwjgl-openal-3.3.2-arm64"]
+coord = "org.lwjgl:lwjgl-openal:3.3.2:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "22408980cc579709feaf9acb807992d3ebcf693f"
+size = 590865
+
+[artifacts."lwjgl-opengl-3.3.2-arm64"]
+coord = "org.lwjgl:lwjgl-opengl:3.3.2:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "bb9eb56da6d1d549d6a767218e675e36bc568eb9"
+size = 58627
+
+[artifacts."lwjgl-glfw-3.3.2-arm64"]
+coord = "org.lwjgl:lwjgl-glfw:3.3.2:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "bc49e64bae0f7ff103a312ee8074a34c4eb034c7"
+size = 120168
+
+[artifacts."lwjgl-stb-3.3.2-arm64"]
+coord = "org.lwjgl:lwjgl-stb:3.3.2:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "11a380c37b0f03cb46db235e064528f84d736ff7"
+size = 207419
+
+[artifacts."lwjgl-tinyfd-3.3.2-arm64"]
+coord = "org.lwjgl:lwjgl-tinyfd:3.3.2:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "93f8c5bc1984963cd79109891fb5a9d1e580373e"
+size = 43381
+
+# ==============================================================================
+# LWJGL 3.3.3 Linux ARM64 native JARs
+# ==============================================================================
+
+[artifacts."lwjgl-3.3.3-arm64"]
+coord = "org.lwjgl:lwjgl:3.3.3:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "f35d8b6ffe1ac1e3a5eb1d4e33de80f044ad5fd8"
+size = 91294
+
+[artifacts."lwjgl-jemalloc-3.3.3-arm64"]
+coord = "org.lwjgl:lwjgl-jemalloc:3.3.3:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "eff8b86798191192fe2cba2dc2776109f30c239d"
+size = 209315
+
+[artifacts."lwjgl-openal-3.3.3-arm64"]
+coord = "org.lwjgl:lwjgl-openal:3.3.3:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "ad8f302118a65bb8d615f8a2a680db58fb8f835e"
+size = 592963
+
+[artifacts."lwjgl-opengl-3.3.3-arm64"]
+coord = "org.lwjgl:lwjgl-opengl:3.3.3:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "2096f6b94b2d68745d858fbfe53aacf5f0c8074c"
+size = 58625
+
+[artifacts."lwjgl-glfw-3.3.3-arm64"]
+coord = "org.lwjgl:lwjgl-glfw:3.3.3:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "492a0f11f85b85899a6568f07511160c1b87cd38"
+size = 122159
+
+[artifacts."lwjgl-stb-3.3.3-arm64"]
+coord = "org.lwjgl:lwjgl-stb:3.3.3:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "ddc177afc2be1ee8d93684b11363b80589a13fe1"
+size = 207418
+
+[artifacts."lwjgl-tinyfd-3.3.3-arm64"]
+coord = "org.lwjgl:lwjgl-tinyfd:3.3.3:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "2823a8c955c758d0954d282888075019ef99cec7"
+size = 43864
+
+[artifacts."lwjgl-freetype-3.3.3-arm64"]
+coord = "org.lwjgl:lwjgl-freetype:3.3.3:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "498965aac06c4a0d42df1fbef6bacd05bde7f974"
+size = 1093516
+
+# ==============================================================================
+# LWJGL 3.4.1 Linux ARM64 native JARs
+# ==============================================================================
+
+[artifacts."lwjgl-3.4.1-arm64"]
+coord = "org.lwjgl:lwjgl:3.4.1:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "46883f3b622d8b4d7f27b627ca3360cda3db0e0e"
+size = 120615
+
+[artifacts."lwjgl-jemalloc-3.4.1-arm64"]
+coord = "org.lwjgl:lwjgl-jemalloc:3.4.1:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "7891964dfb723209c6d02b0401432348fb707cc0"
+size = 238730
+
+[artifacts."lwjgl-openal-3.4.1-arm64"]
+coord = "org.lwjgl:lwjgl-openal:3.4.1:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "3729b70cdd42df5571b075e051fa2fc8586dc538"
+size = 839895
+
+[artifacts."lwjgl-opengl-3.4.1-arm64"]
+coord = "org.lwjgl:lwjgl-opengl:3.4.1:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "61a4103e56bbaeb74ad3f19ec14299fd6891c4b0"
+size = 79752
+
+[artifacts."lwjgl-glfw-3.4.1-arm64"]
+coord = "org.lwjgl:lwjgl-glfw:3.4.1:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "e5e87034c47118960746077dba46280e8de864b3"
+size = 141530
+
+[artifacts."lwjgl-stb-3.4.1-arm64"]
+coord = "org.lwjgl:lwjgl-stb:3.4.1:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "3bc107f901f931fea07cb0d80b1d74a34b806a2b"
+size = 259116
+
+[artifacts."lwjgl-tinyfd-3.4.1-arm64"]
+coord = "org.lwjgl:lwjgl-tinyfd:3.4.1:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "20771d2b4e01f5295156912ab62e170508aef618"
+size = 45433
+
+[artifacts."lwjgl-freetype-3.4.1-arm64"]
+coord = "org.lwjgl:lwjgl-freetype:3.4.1:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "8f37d0da3386ff602ec54cd06626881895711041"
+size = 1309568
+
+[artifacts."lwjgl-shaderc-3.4.1-arm64"]
+coord = "org.lwjgl:lwjgl-shaderc:3.4.1:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "bc5c99b2eb7e2109c6db21cfced15a6851f8111b"
+size = 3397476
+
+[artifacts."lwjgl-spvc-3.4.1-arm64"]
+coord = "org.lwjgl:lwjgl-spvc:3.4.1:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "e2eaa8f516d43fe11b8253e6243b3d8e1315c9c8"
+size = 1139919
+
+[artifacts."lwjgl-vma-3.4.1-arm64"]
+coord = "org.lwjgl:lwjgl-vma:3.4.1:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "de40d43c5947c4a4f91376af8f2c00e5396cc109"
+size = 59715
+
+[artifacts."lwjgl-sdl-3.4.1-arm64"]
+coord = "org.lwjgl:lwjgl-sdl:3.4.1:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "b5a62eb82113b0227077fb270128487a80a20299"
+size = 1434288
+
+# ==============================================================================
+# LWJGL 3.4.2 Linux ARM64 native JARs
+# ==============================================================================
+
+[artifacts."lwjgl-3.4.2-arm64"]
+coord = "org.lwjgl:lwjgl:3.4.2:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "a2229c542e410157bc79aead90243bd50dbcd79c"
+size = 125841
+
+[artifacts."lwjgl-jemalloc-3.4.2-arm64"]
+coord = "org.lwjgl:lwjgl-jemalloc:3.4.2:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "8e51830cf9077fb0a89a6f43fa09df55c8c0e8ef"
+size = 235933
+
+[artifacts."lwjgl-openal-3.4.2-arm64"]
+coord = "org.lwjgl:lwjgl-openal:3.4.2:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "a3c98570beeffd241263e9bc63d8650147b33c4c"
+size = 866040
+
+[artifacts."lwjgl-opengl-3.4.2-arm64"]
+coord = "org.lwjgl:lwjgl-opengl:3.4.2:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "52f6e847226e41f60773a62314cfada4f82b578c"
+size = 80853
+
+[artifacts."lwjgl-glfw-3.4.2-arm64"]
+coord = "org.lwjgl:lwjgl-glfw:3.4.2:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "943ec4651c874e9e0a59724976923c7bd8fceb9f"
+size = 144523
+
+[artifacts."lwjgl-stb-3.4.2-arm64"]
+coord = "org.lwjgl:lwjgl-stb:3.4.2:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "30a261559033e22e7eb7f9a4ac1f2ea96d76f4d8"
+size = 258999
+
+[artifacts."lwjgl-tinyfd-3.4.2-arm64"]
+coord = "org.lwjgl:lwjgl-tinyfd:3.4.2:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "03b72a19851c1e4fa0ad51a03f78d08f664afc91"
+size = 45348
+
+[artifacts."lwjgl-freetype-3.4.2-arm64"]
+coord = "org.lwjgl:lwjgl-freetype:3.4.2:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "b5fb3db06d1ecb15f54fabda6a4914ae933525ee"
+size = 1319451
+
+[artifacts."lwjgl-shaderc-3.4.2-arm64"]
+coord = "org.lwjgl:lwjgl-shaderc:3.4.2:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "23403f5c295d946d1d2f7785c551f48be2b2fe9b"
+size = 3463790
+
+[artifacts."lwjgl-spvc-3.4.2-arm64"]
+coord = "org.lwjgl:lwjgl-spvc:3.4.2:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "8d7b46d68788d217143eee402126ea286d100683"
+size = 1166742
+
+[artifacts."lwjgl-vma-3.4.2-arm64"]
+coord = "org.lwjgl:lwjgl-vma:3.4.2:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "c6fb35dd852aedf2266d462c9b7142c41a860298"
+size = 60868
+
+[artifacts."lwjgl-sdl-3.4.2-arm64"]
+coord = "org.lwjgl:lwjgl-sdl:3.4.2:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "e723c33b467c5ff2af02942a1459db4e3686ce57"
+size = 1455063
+
+# ==============================================================================
+# LWJGL 3.4.3 Linux ARM64 native JARs
+# ==============================================================================
+
+[artifacts."lwjgl-3.4.3-arm64"]
+coord = "org.lwjgl:lwjgl:3.4.3:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "101c753b129dbdeed565798d259b2b9544ef3878"
+size = 126343
+
+[artifacts."lwjgl-jemalloc-3.4.3-arm64"]
+coord = "org.lwjgl:lwjgl-jemalloc:3.4.3:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "b558d38d8eaa32831bb66835aae163428fe69646"
+size = 235928
+
+[artifacts."lwjgl-openal-3.4.3-arm64"]
+coord = "org.lwjgl:lwjgl-openal:3.4.3:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "f2083556a7d8a02e4abeb2b933642250ef06c61d"
+size = 866036
+
+[artifacts."lwjgl-opengl-3.4.3-arm64"]
+coord = "org.lwjgl:lwjgl-opengl:3.4.3:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "84f229d793388be57ae5555b0cfee09b5990fa20"
+size = 80850
+
+[artifacts."lwjgl-glfw-3.4.3-arm64"]
+coord = "org.lwjgl:lwjgl-glfw:3.4.3:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "e2f84903e71f7f2c5fe11a0f6de9576da270c503"
+size = 144552
+
+[artifacts."lwjgl-stb-3.4.3-arm64"]
+coord = "org.lwjgl:lwjgl-stb:3.4.3:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "74f1cd22ccf4fd7432b982372b8a34c93cd9aacf"
+size = 258996
+
+[artifacts."lwjgl-tinyfd-3.4.3-arm64"]
+coord = "org.lwjgl:lwjgl-tinyfd:3.4.3:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "97296e394d3d7dfebcc68754ab8273d44d8e9602"
+size = 45345
+
+[artifacts."lwjgl-freetype-3.4.3-arm64"]
+coord = "org.lwjgl:lwjgl-freetype:3.4.3:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "6babd5ddf9b4850e91a952d494cfd22b895ce200"
+size = 1300898
+
+[artifacts."lwjgl-shaderc-3.4.3-arm64"]
+coord = "org.lwjgl:lwjgl-shaderc:3.4.3:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "f17eb9b12086809a31e61734dabc1dea80f6b7b2"
+size = 3540777
+
+[artifacts."lwjgl-spvc-3.4.3-arm64"]
+coord = "org.lwjgl:lwjgl-spvc:3.4.3:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "85d2636eb1368a3864fb10faec02a4269020b31e"
+size = 1166740
+
+[artifacts."lwjgl-vma-3.4.3-arm64"]
+coord = "org.lwjgl:lwjgl-vma:3.4.3:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "0a9e20e7d8ae4d0106cd23ae58a1b72ca151c49f"
+size = 60863
+
+[artifacts."lwjgl-sdl-3.4.3-arm64"]
+coord = "org.lwjgl:lwjgl-sdl:3.4.3:natives-linux-arm64"
+repo = "maven_central"
+sha1 = "577e41b6d0006f3d3f841c14abe19736e695a760"
+size = 1460461
+
+# ==============================================================================
+# Replacement rules
+# ==============================================================================
+
+# LWJGL 2 (2.9.x): replace native library with ARM64 build.
+[[rules]]
+match = "org.lwjgl.lwjgl:lwjgl-platform"
+versions = [">=2.9.0, <3.0.0"]
+native = "lwjgl2-natives-2.9.3-arm64"
+
+# LWJGL 3 (<3.3.2): upgrade both Java and native JARs to 3.3.2.
+[[rules]]
+match = "org.lwjgl:lwjgl"
+versions = [">=3.1.6, <3.3.2"]
+java = "lwjgl-3.3.2"
+native = "lwjgl-3.3.2-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-jemalloc"
+versions = [">=3.1.6, <3.3.2"]
+java = "lwjgl-jemalloc-3.3.2"
+native = "lwjgl-jemalloc-3.3.2-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-openal"
+versions = [">=3.1.6, <3.3.2"]
+java = "lwjgl-openal-3.3.2"
+native = "lwjgl-openal-3.3.2-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-opengl"
+versions = [">=3.1.6, <3.3.2"]
+java = "lwjgl-opengl-3.3.2"
+native = "lwjgl-opengl-3.3.2-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-glfw"
+versions = [">=3.1.6, <3.3.2"]
+java = "lwjgl-glfw-3.3.2"
+native = "lwjgl-glfw-3.3.2-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-stb"
+versions = [">=3.1.6, <3.3.2"]
+java = "lwjgl-stb-3.3.2"
+native = "lwjgl-stb-3.3.2-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-tinyfd"
+versions = [">=3.1.6, <3.3.2"]
+java = "lwjgl-tinyfd-3.3.2"
+native = "lwjgl-tinyfd-3.3.2-arm64"
+
+# LWJGL 3.3.2: keep Java JAR, replace native JAR with ARM64 build.
+[[rules]]
+match = "org.lwjgl:lwjgl"
+versions = ["3.3.2"]
+native = "lwjgl-3.3.2-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-jemalloc"
+versions = ["3.3.2"]
+native = "lwjgl-jemalloc-3.3.2-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-openal"
+versions = ["3.3.2"]
+native = "lwjgl-openal-3.3.2-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-opengl"
+versions = ["3.3.2"]
+native = "lwjgl-opengl-3.3.2-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-glfw"
+versions = ["3.3.2"]
+native = "lwjgl-glfw-3.3.2-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-stb"
+versions = ["3.3.2"]
+native = "lwjgl-stb-3.3.2-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-tinyfd"
+versions = ["3.3.2"]
+native = "lwjgl-tinyfd-3.3.2-arm64"
+
+# LWJGL 3.3.3: keep Java JAR, replace native JAR with ARM64 build.
+[[rules]]
+match = "org.lwjgl:lwjgl"
+versions = ["3.3.3"]
+native = "lwjgl-3.3.3-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-jemalloc"
+versions = ["3.3.3"]
+native = "lwjgl-jemalloc-3.3.3-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-openal"
+versions = ["3.3.3"]
+native = "lwjgl-openal-3.3.3-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-opengl"
+versions = ["3.3.3"]
+native = "lwjgl-opengl-3.3.3-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-glfw"
+versions = ["3.3.3"]
+native = "lwjgl-glfw-3.3.3-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-stb"
+versions = ["3.3.3"]
+native = "lwjgl-stb-3.3.3-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-tinyfd"
+versions = ["3.3.3"]
+native = "lwjgl-tinyfd-3.3.3-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-freetype"
+versions = ["3.3.3"]
+native = "lwjgl-freetype-3.3.3-arm64"
+
+# LWJGL 3.4.1: keep Java JAR, replace native JAR with ARM64 build.
+[[rules]]
+match = "org.lwjgl:lwjgl"
+versions = ["3.4.1"]
+native = "lwjgl-3.4.1-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-jemalloc"
+versions = ["3.4.1"]
+native = "lwjgl-jemalloc-3.4.1-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-openal"
+versions = ["3.4.1"]
+native = "lwjgl-openal-3.4.1-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-opengl"
+versions = ["3.4.1"]
+native = "lwjgl-opengl-3.4.1-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-glfw"
+versions = ["3.4.1"]
+native = "lwjgl-glfw-3.4.1-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-stb"
+versions = ["3.4.1"]
+native = "lwjgl-stb-3.4.1-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-tinyfd"
+versions = ["3.4.1"]
+native = "lwjgl-tinyfd-3.4.1-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-freetype"
+versions = ["3.4.1"]
+native = "lwjgl-freetype-3.4.1-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-shaderc"
+versions = ["3.4.1"]
+native = "lwjgl-shaderc-3.4.1-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-spvc"
+versions = ["3.4.1"]
+native = "lwjgl-spvc-3.4.1-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-vma"
+versions = ["3.4.1"]
+native = "lwjgl-vma-3.4.1-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-sdl"
+versions = ["3.4.1"]
+native = "lwjgl-sdl-3.4.1-arm64"
+
+# LWJGL 3.4.2: keep Java JAR, replace native JAR with ARM64 build.
+[[rules]]
+match = "org.lwjgl:lwjgl"
+versions = ["3.4.2"]
+native = "lwjgl-3.4.2-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-jemalloc"
+versions = ["3.4.2"]
+native = "lwjgl-jemalloc-3.4.2-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-openal"
+versions = ["3.4.2"]
+native = "lwjgl-openal-3.4.2-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-opengl"
+versions = ["3.4.2"]
+native = "lwjgl-opengl-3.4.2-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-glfw"
+versions = ["3.4.2"]
+native = "lwjgl-glfw-3.4.2-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-stb"
+versions = ["3.4.2"]
+native = "lwjgl-stb-3.4.2-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-tinyfd"
+versions = ["3.4.2"]
+native = "lwjgl-tinyfd-3.4.2-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-freetype"
+versions = ["3.4.2"]
+native = "lwjgl-freetype-3.4.2-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-shaderc"
+versions = ["3.4.2"]
+native = "lwjgl-shaderc-3.4.2-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-spvc"
+versions = ["3.4.2"]
+native = "lwjgl-spvc-3.4.2-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-vma"
+versions = ["3.4.2"]
+native = "lwjgl-vma-3.4.2-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-sdl"
+versions = ["3.4.2"]
+native = "lwjgl-sdl-3.4.2-arm64"
+
+# LWJGL 3.4.3: keep Java JAR, replace native JAR with ARM64 build.
+[[rules]]
+match = "org.lwjgl:lwjgl"
+versions = ["3.4.3"]
+native = "lwjgl-3.4.3-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-jemalloc"
+versions = ["3.4.3"]
+native = "lwjgl-jemalloc-3.4.3-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-openal"
+versions = ["3.4.3"]
+native = "lwjgl-openal-3.4.3-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-opengl"
+versions = ["3.4.3"]
+native = "lwjgl-opengl-3.4.3-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-glfw"
+versions = ["3.4.3"]
+native = "lwjgl-glfw-3.4.3-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-stb"
+versions = ["3.4.3"]
+native = "lwjgl-stb-3.4.3-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-tinyfd"
+versions = ["3.4.3"]
+native = "lwjgl-tinyfd-3.4.3-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-freetype"
+versions = [">=3.4.3, <3.4.4"]
+native = "lwjgl-freetype-3.4.3-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-shaderc"
+versions = ["3.4.3"]
+native = "lwjgl-shaderc-3.4.3-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-spvc"
+versions = ["3.4.3"]
+native = "lwjgl-spvc-3.4.3-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-vma"
+versions = ["3.4.3"]
+native = "lwjgl-vma-3.4.3-arm64"
+
+[[rules]]
+match = "org.lwjgl:lwjgl-sdl"
+versions = ["3.4.3"]
+native = "lwjgl-sdl-3.4.3-arm64"
