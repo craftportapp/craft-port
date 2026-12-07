@@ -7,6 +7,10 @@ use std::{
 };
 
 use crate::t;
+use craftport_common::{
+    arch::Arch,
+    platform::{Libc, is_flatpak},
+};
 use craftport_core::{
     LauncherConfig,
     java::{JavaInstallation, JavaSource, ManagedJavaVersion, download::JavaProvider},
@@ -153,6 +157,7 @@ impl JavaPage {
             let status =
                 JavaVersionStatus::detect(&cfg.java_list, &self.runtimes_dir, item.version);
             let installed_current = status.has_provider(self.provider);
+            let compatible = Self::is_compatible(item.version, self.provider);
 
             item.row.set_subtitle(&Self::version_subtitle(item.version));
 
@@ -178,8 +183,35 @@ impl JavaPage {
             )));
 
             item.download_button.set_visible(!installed_current);
-            item.download_button
-                .set_label(&t!("download-java-button-download", "Download"));
+
+            item.download_button.set_sensitive(compatible);
+            if compatible {
+                item.download_button
+                    .set_label(&t!("download-java-button-download", "Download"));
+                item.row.set_tooltip_text(None);
+            } else {
+                item.download_button
+                    .set_label(&t!("download-java-button-unavailable", "Unavailable"));
+                item.row.set_tooltip_text(Some(&t!(
+                    "download-java-unavailable-tooltip",
+                    "Not available for this platform"
+                )));
+            }
+        }
+    }
+
+    fn is_compatible(version: ManagedJavaVersion, provider: JavaProvider) -> bool {
+        provider.is_compatible_for(version, Arch::current(), Libc::current())
+    }
+
+    fn default_provider() -> JavaProvider {
+        if Libc::current().is_musl()
+            && Arch::current().is_some_and(|c| c == Arch::Aarch64)
+            && !is_flatpak()
+        {
+            JavaProvider::Zulu
+        } else {
+            JavaProvider::Temurin
         }
     }
 }
@@ -226,7 +258,7 @@ impl SimpleComponent for JavaPage {
                         set_label: Some(JavaProvider::Zulu.title()),
                     },
 
-                    set_active_name: Some(JavaProvider::Temurin.as_str()),
+                    set_active_name: Some(Self::default_provider().as_str()),
 
                 }
             },
@@ -245,7 +277,7 @@ impl SimpleComponent for JavaPage {
         let mut model = JavaPage {
             config: init.config,
             runtimes_dir: std::fs::canonicalize(&init.runtimes_dir).unwrap_or(init.runtimes_dir),
-            provider: JavaProvider::Temurin,
+            provider: Self::default_provider(),
             rows: Vec::with_capacity(DISPLAY_ORDER.len()),
         };
 
@@ -300,10 +332,12 @@ impl SimpleComponent for JavaPage {
                 self.refresh_rows();
             }
             JavaInput::Install(version) => {
-                let _ = sender.output(JavaOutput::InstallJava {
-                    version,
-                    provider: self.provider,
-                });
+                if Self::is_compatible(version, self.provider) {
+                    let _ = sender.output(JavaOutput::InstallJava {
+                        version,
+                        provider: self.provider,
+                    });
+                }
             }
 
             JavaInput::Refresh => {

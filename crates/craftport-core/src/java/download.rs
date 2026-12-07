@@ -38,6 +38,30 @@ impl JavaProvider {
             Self::Zulu => "Zulu",
         }
     }
+
+    pub const fn is_compatible_for(
+        self,
+        version: ManagedJavaVersion,
+        arch: Option<Arch>,
+        libc: Libc,
+    ) -> bool {
+        let Some(arch) = arch else {
+            return false;
+        };
+
+        // There's no need to use matches here. This way is much clearer and easier to read,
+        // and it's also easier to extend.
+        #[allow(clippy::match_like_matches_macro)]
+        match (self, version, arch, libc) {
+            (
+                JavaProvider::Temurin,
+                ManagedJavaVersion::Java8 | ManagedJavaVersion::Java17,
+                Arch::Aarch64,
+                Libc::Musl,
+            ) => false,
+            _ => true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -499,6 +523,71 @@ mod tests {
         assert_eq!(JavaProvider::Zulu.as_str(), "zulu");
         assert_eq!(JavaProvider::Temurin.title(), "Temurin");
         assert_eq!(JavaProvider::Zulu.title(), "Zulu");
+    }
+
+    #[test]
+    fn test_java_provider_is_compatible_for_unsupported_arch() {
+        for provider in JavaProvider::ALL {
+            for version in ManagedJavaVersion::ALL {
+                for libc in [Libc::Glibc, Libc::Musl] {
+                    assert!(
+                        !provider.is_compatible_for(version, None, libc),
+                        "expected {provider:?} {version:?} on {libc:?} without arch to be incompatible"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_java_provider_is_compatible_for_supported_platforms() {
+        // Temurin does not provide Java 8/17 builds for aarch64 musl, but provides Java 21/25.
+        assert!(!JavaProvider::Temurin.is_compatible_for(
+            ManagedJavaVersion::Java8,
+            Some(Arch::Aarch64),
+            Libc::Musl,
+        ));
+        assert!(!JavaProvider::Temurin.is_compatible_for(
+            ManagedJavaVersion::Java17,
+            Some(Arch::Aarch64),
+            Libc::Musl,
+        ));
+        assert!(JavaProvider::Temurin.is_compatible_for(
+            ManagedJavaVersion::Java21,
+            Some(Arch::Aarch64),
+            Libc::Musl,
+        ));
+        assert!(JavaProvider::Temurin.is_compatible_for(
+            ManagedJavaVersion::Java25,
+            Some(Arch::Aarch64),
+            Libc::Musl,
+        ));
+
+        // Temurin supports all managed LTS versions on x64 (glibc/musl) and aarch64 glibc.
+        for (arch, libc) in [
+            (Arch::X64, Libc::Glibc),
+            (Arch::X64, Libc::Musl),
+            (Arch::Aarch64, Libc::Glibc),
+        ] {
+            for version in ManagedJavaVersion::ALL {
+                assert!(
+                    JavaProvider::Temurin.is_compatible_for(version, Some(arch), libc),
+                    "expected Temurin {version:?} on {arch:?}/{libc:?} to be compatible"
+                );
+            }
+        }
+
+        // Zulu supports all managed LTS versions across supported architectures and libcs.
+        for arch in [Arch::X64, Arch::Aarch64] {
+            for libc in [Libc::Glibc, Libc::Musl] {
+                for version in ManagedJavaVersion::ALL {
+                    assert!(
+                        JavaProvider::Zulu.is_compatible_for(version, Some(arch), libc),
+                        "expected Zulu {version:?} on {arch:?}/{libc:?} to be compatible"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
