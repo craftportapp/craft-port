@@ -1579,16 +1579,189 @@ native = "keep"
     }
 
     #[test]
-    fn test_for_arch_returns_none_for_now() {
+    fn test_for_arch_loads_builtin_tables() {
         assert!(
             NativePatchTable::for_arch(Arch::X64)
                 .expect("x64")
                 .is_none()
         );
+
+        let first = NativePatchTable::for_arch(Arch::Aarch64)
+            .expect("aarch64")
+            .expect("built-in linux-arm64 patch table should be present");
+        let second = NativePatchTable::for_arch(Arch::Aarch64)
+            .expect("aarch64")
+            .expect("built-in linux-arm64 patch table should be cached");
+
+        assert!(std::ptr::eq(first, second));
+        assert_eq!(first.schema, SUPPORTED_SCHEMA_VERSION);
+        assert!(!first.artifacts.is_empty());
+        assert!(!first.rules.is_empty());
+
+        for (id, artifact) in &first.artifacts {
+            let (rel_path, url) = first
+                .resolve_download(artifact)
+                .unwrap_or_else(|| panic!("artifact '{id}' should resolve download path and URL"));
+            assert!(!rel_path.is_empty());
+            assert!(
+                url.starts_with("https://"),
+                "artifact '{id}' URL should use HTTPS: {url}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_builtin_linux_arm64_table_rules_and_patching() {
+        let table = NativePatchTable::for_arch(Arch::Aarch64)
+            .expect("aarch64")
+            .expect("built-in linux-arm64 patch table");
+
+        // LWJGL 2 (2.9.x): keep Java, replace native with Glavo's ARM64 package.
+        for ver in ["2.9.0", "2.9.1", "2.9.4-nightly-20150209"] {
+            assert_eq!(
+                table.resolve_actions("org.lwjgl.lwjgl:lwjgl-platform", ver),
+                (
+                    PatchAction::Keep,
+                    PatchAction::Replace("lwjgl2-natives-2.9.3-arm64".to_string()),
+                )
+            );
+        }
+
+        // Legacy LWJGL 3 (<3.3.2): upgrade both Java and native to 3.3.2.
+        for ver in ["3.1.6", "3.2.1", "3.2.2", "3.3.1"] {
+            assert_eq!(
+                table.resolve_actions("org.lwjgl:lwjgl", ver),
+                (
+                    PatchAction::Replace("lwjgl-3.3.2".to_string()),
+                    PatchAction::Replace("lwjgl-3.3.2-arm64".to_string()),
+                )
+            );
+            assert_eq!(
+                table.resolve_actions("org.lwjgl:lwjgl-glfw", ver),
+                (
+                    PatchAction::Replace("lwjgl-glfw-3.3.2".to_string()),
+                    PatchAction::Replace("lwjgl-glfw-3.3.2-arm64".to_string()),
+                )
+            );
+        }
+
+        // Modern LWJGL 3 (3.3.2+): keep Java, replace native with matching ARM64 artifact.
+        assert_eq!(
+            table.resolve_actions("org.lwjgl:lwjgl", "3.3.2"),
+            (
+                PatchAction::Keep,
+                PatchAction::Replace("lwjgl-3.3.2-arm64".to_string()),
+            )
+        );
+        assert_eq!(
+            table.resolve_actions("org.lwjgl:lwjgl-freetype", "3.3.3"),
+            (
+                PatchAction::Keep,
+                PatchAction::Replace("lwjgl-freetype-3.3.3-arm64".to_string()),
+            )
+        );
+        for ver in ["3.4.1", "3.4.2", "3.4.3"] {
+            assert_eq!(
+                table.resolve_actions("org.lwjgl:lwjgl-sdl", ver),
+                (
+                    PatchAction::Keep,
+                    PatchAction::Replace(format!("lwjgl-sdl-{ver}-arm64")),
+                )
+            );
+        }
+
+        // Common native removals: jinput-platform and legacy text2speech (<1.16.0).
+        assert_eq!(
+            table.resolve_actions("net.java.jinput:jinput-platform", "2.0.5"),
+            (PatchAction::Keep, PatchAction::Remove)
+        );
+        for ver in ["1.10.3", "1.11.3", "1.12.4", "1.13.9"] {
+            assert_eq!(
+                table.resolve_actions("com.mojang:text2speech", ver),
+                (PatchAction::Keep, PatchAction::Remove)
+            );
+        }
+        assert_eq!(
+            table.resolve_actions("com.mojang:text2speech", "1.16.7"),
+            (PatchAction::Keep, PatchAction::Keep)
+        );
+
+        // End-to-end patching across legacy mixed, modern native, and removed entries.
+        let libs = vec![
+            make_legacy_native_lib(
+                "org.lwjgl.lwjgl:lwjgl-platform:2.9.4-nightly-20150209",
+                "natives-linux",
+            ),
+            make_mixed_lib("org.lwjgl:lwjgl:3.2.2", "natives-linux"),
+            make_java_lib("org.lwjgl:lwjgl-freetype:3.3.3"),
+            make_modern_native_lib("org.lwjgl:lwjgl-freetype:3.3.3:natives-linux"),
+            make_legacy_native_lib("net.java.jinput:jinput-platform:2.0.5", "natives-linux"),
+            make_mixed_lib("com.mojang:text2speech:1.12.4", "natives-linux"),
+        ];
+
+        let patched = table.patch_libraries(&libs);
+        // 1 (lwjgl2 native) + 2 (split lwjgl 3.2.2 -> 3.3.2 java + native)
+        // + 1 (freetype java kept) + 1 (freetype native arm64)
+        // + 0 (jinput removed) + 1 (text2speech java kept, native removed) = 6
+        assert_eq!(patched.len(), 6);
+
+        // 0: LWJGL 2 native replaced with Glavo's Maven Central artifact.
+        assert_eq!(
+            patched[0].name,
+            "org.glavo.hmcl:lwjgl2-natives:2.9.3-linux-arm64"
+        );
+        let lwjgl2_art = patched[0]
+            .downloads
+            .as_ref()
+            .and_then(|d| d.classifiers.as_ref())
+            .and_then(|c| c.get("natives-linux"))
+            .expect("lwjgl2 native classifier");
+        assert_eq!(
+            lwjgl2_art.url,
+            "https://repo1.maven.org/maven2/org/glavo/hmcl/lwjgl2-natives/2.9.3-linux-arm64/lwjgl2-natives-2.9.3-linux-arm64.jar"
+        );
+
+        // 1 & 2: Legacy mixed LWJGL 3.2.2 upgraded to 3.3.2 Java + ARM64 native.
+        assert_eq!(patched[1].name, "org.lwjgl:lwjgl:3.3.2");
+        assert_eq!(
+            patched[1]
+                .downloads
+                .as_ref()
+                .and_then(|d| d.artifact.as_ref())
+                .map(|a| a.url.as_str()),
+            Some("https://libraries.minecraft.net/org/lwjgl/lwjgl/3.3.2/lwjgl-3.3.2.jar")
+        );
+        assert_eq!(patched[2].name, "org.lwjgl:lwjgl:3.3.2");
+        assert_eq!(
+            patched[2]
+                .natives
+                .as_ref()
+                .and_then(|n| n.get("linux"))
+                .map(String::as_str),
+            Some("natives-linux-arm64")
+        );
+
+        // 3 & 4: Modern LWJGL 3.3.3 freetype keeps Java and replaces native with ARM64.
+        assert_eq!(patched[3].name, "org.lwjgl:lwjgl-freetype:3.3.3");
+        assert_eq!(patched[4].name, "org.lwjgl:lwjgl-freetype:3.3.3");
+        assert_eq!(
+            patched[4]
+                .natives
+                .as_ref()
+                .and_then(|n| n.get("linux"))
+                .map(String::as_str),
+            Some("natives-linux-arm64")
+        );
+
+        // 5: Legacy mixed text2speech keeps Java artifact and strips Linux native.
+        assert_eq!(patched[5].name, "com.mojang:text2speech:1.12.4");
+        assert!(patched[5].natives.is_none());
         assert!(
-            NativePatchTable::for_arch(Arch::Aarch64)
-                .expect("aarch64")
-                .is_none()
+            patched[5]
+                .downloads
+                .as_ref()
+                .and_then(|d| d.artifact.as_ref())
+                .is_some()
         );
     }
 }

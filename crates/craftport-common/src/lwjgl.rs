@@ -173,6 +173,17 @@ mod tests {
         assert!(is_lwjgl_coord("org.lwjgl:lwjgl-freetype:3.3.3@jar"));
         assert!(is_lwjgl_coord("org.lwjgl:lwjgl-sdl:3.4.0:natives-linux"));
 
+        // Patched LWJGL 2 native packages (ARM64)
+        assert!(is_lwjgl_coord(
+            "org.glavo.hmcl:lwjgl2-natives:2.9.3-linux-arm64"
+        ));
+        assert!(is_lwjgl_coord(
+            "org.glavo.hmcl:lwjgl2-natives:2.9.3-linux-arm64:natives-linux"
+        ));
+        assert!(is_lwjgl_coord(
+            "org.glavo.hmcl:lwjgl2-natives:2.9.3-linux-arm64@jar"
+        ));
+
         // Non-LWJGL coordinates
         assert!(!is_lwjgl_coord("com.mojang:authlib:6.0.55"));
         assert!(!is_lwjgl_coord("com.mojang:lwjgl:1.0.0"));
@@ -180,6 +191,8 @@ mod tests {
             "net.java.jinput:jinput-platform:2.0.5:natives-linux"
         ));
         assert!(!is_lwjgl_coord("org.lwjgl.extra:lwjgl:1.0.0"));
+        assert!(!is_lwjgl_coord("org.glavo.hmcl:other:1.0.0"));
+        assert!(!is_lwjgl_coord("org.glavo.hmcl:"));
 
         // Empty or malformed coordinates
         assert!(!is_lwjgl_coord(""));
