@@ -234,4 +234,55 @@ mod tests {
         assert!(!is_lwjgl_coord("org.lwjgl.lwjgl"));
         assert!(!is_lwjgl_coord("org.lwjgl.lwjgl:"));
     }
+
+    #[test]
+    fn test_detect_lwjgl3_version() {
+        let empty: [&str; 0] = [];
+        assert_eq!(detect_lwjgl3_version(empty), None);
+
+        // Single LWJGL 3 bytecode artifact and extension suffix
+        assert_eq!(
+            detect_lwjgl3_version(["org.lwjgl:lwjgl:3.3.1"]),
+            Some("3.3.1".to_string())
+        );
+        assert_eq!(
+            detect_lwjgl3_version(["org.lwjgl:lwjgl:3.3.2@jar"]),
+            Some("3.3.2".to_string())
+        );
+
+        // Multiple LWJGL 3 versions resolve to the latest one regardless of order
+        assert_eq!(
+            detect_lwjgl3_version(["org.lwjgl:lwjgl:3.3.1", "org.lwjgl:lwjgl:3.3.2"]),
+            Some("3.3.2".to_string())
+        );
+        assert_eq!(
+            detect_lwjgl3_version(["org.lwjgl:lwjgl:3.4.3", "org.lwjgl:lwjgl:3.3.2"]),
+            Some("3.4.3".to_string())
+        );
+
+        // Ignore native classifiers, LWJGL 3 sub-modules, LWJGL 2, unrelated, and invalid coords
+        assert_eq!(
+            detect_lwjgl3_version([
+                "org.lwjgl:lwjgl:3.4.3:natives-linux",
+                "org.lwjgl:lwjgl:3.4.3:natives-linux-arm64",
+                "org.lwjgl:lwjgl-glfw:3.4.3",
+                "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209",
+                "org.glavo.hmcl:lwjgl2-natives:2.9.3-linux-arm64",
+                "com.mojang:authlib:6.0.55",
+                "invalid-coord",
+                "",
+            ]),
+            None
+        );
+
+        // Mixed list picks only the core bytecode LWJGL 3 version
+        assert_eq!(
+            detect_lwjgl3_version([
+                "org.lwjgl:lwjgl:3.3.3:natives-linux-arm64",
+                "org.lwjgl:lwjgl-glfw:3.3.3",
+                "org.lwjgl:lwjgl:3.3.1",
+            ]),
+            Some("3.3.1".to_string())
+        );
+    }
 }
