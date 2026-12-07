@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 The Craft Port Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use crate::{maven::MavenCoordinate, version::is_newer_version};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum LwjglMajor {
     V2,
@@ -54,6 +56,36 @@ pub fn is_lwjgl_coord(coord: &str) -> bool {
         (group, artifact),
         ("org.lwjgl" | "org.lwjgl.lwjgl", _) | ("org.glavo.hmcl", "lwjgl2-natives")
     )
+}
+
+/// Detect the latest LWJGL 3 core bytecode version from any iterator of Maven coordinates
+/// (matches `org.lwjgl:lwjgl:<version>` without a classifier).
+pub fn detect_lwjgl3_version<I, S>(coords: I) -> Option<String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut latest: Option<String> = None;
+
+    for coord in coords {
+        let Some(parsed) = MavenCoordinate::parse(coord.as_ref()) else {
+            continue;
+        };
+
+        if parsed.group != "org.lwjgl" || parsed.artifact != "lwjgl" || parsed.classifier.is_some()
+        {
+            continue;
+        }
+
+        if latest
+            .as_deref()
+            .is_none_or(|cur| is_newer_version(parsed.version, cur))
+        {
+            latest = Some(parsed.version.to_string());
+        }
+    }
+
+    latest
 }
 
 #[cfg(test)]

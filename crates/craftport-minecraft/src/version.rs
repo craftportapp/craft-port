@@ -7,7 +7,7 @@ use std::{
 };
 
 use craftport_common::{
-    lwjgl::is_lwjgl_coord,
+    lwjgl::{detect_lwjgl3_version, is_lwjgl_coord},
     maven::{MavenCoordinate, coordinate_to_path},
     version::is_newer_version,
 };
@@ -588,8 +588,35 @@ impl VersionMetadata {
             })
     }
 
+    fn lwjgl3_core_version(&self) -> Option<String> {
+        detect_lwjgl3_version(
+            self.active_libraries()
+                .into_iter()
+                .filter(|lib| lib.resolved_artifact().is_some())
+                .map(|lib| lib.name.as_str()),
+        )
+    }
+
     pub fn apply_native_patch(&mut self, table: &NativePatchTable) {
+        let before = self.lwjgl3_core_version();
         self.libraries = table.patch_libraries(&self.libraries);
+        let after = self.lwjgl3_core_version();
+
+        // Bypass Sodium's LWJGL version check (issue #2561) when the patch upgraded LWJGL 3.
+        if before.is_some()
+            && after.is_some()
+            && before != after
+            && let Some(args) = &mut self.arguments
+        {
+            const PROP_PREFIX: &str = "-Dsodium.checks.issue2561=";
+            let already_set = args.jvm.iter().any(
+                |entry| matches!(entry, ArgumentEntry::Simple(arg) if arg.starts_with(PROP_PREFIX)),
+            );
+            if !already_set {
+                args.jvm
+                    .push(ArgumentEntry::Simple(format!("{PROP_PREFIX}false")));
+            }
+        }
     }
 }
 
