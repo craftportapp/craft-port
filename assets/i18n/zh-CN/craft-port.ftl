@@ -259,10 +259,8 @@ download-game-refresh-version = 刷新版本列表
 download-game-search-versions = 搜索版本...
 # Source: Download
 download-java-button-download = 下载
-
 # Source: Unavailable
-# download-java-button-unavailable = Unavailable
-
+download-java-button-unavailable = 不可用
 # Source: Download and manage LTS Java runtimes for Minecraft
 download-java-group-description = 为 Minecraft 下载并管理 LTS 版本的 Java 运行时
 # Source: Java Runtime

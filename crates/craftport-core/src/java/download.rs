@@ -39,7 +39,7 @@ impl JavaProvider {
         }
     }
 
-    pub fn is_compatible_for(
+    pub const fn is_compatible_for(
         self,
         version: ManagedJavaVersion,
         arch: Option<Arch>,
@@ -49,8 +49,8 @@ impl JavaProvider {
             return false;
         };
 
-        // There’s no need to use matches here. This way is much clearer and easier to read,
-        // and it’s also easier to extend.
+        // There's no need to use matches here. This way is much clearer and easier to read,
+        // and it's also easier to extend.
         #[allow(clippy::match_like_matches_macro)]
         match (self, version, arch, libc) {
             (

@@ -157,6 +157,7 @@ impl JavaPage {
             let status =
                 JavaVersionStatus::detect(&cfg.java_list, &self.runtimes_dir, item.version);
             let installed_current = status.has_provider(self.provider);
+            let compatible = Self::is_compatible(item.version, self.provider);
 
             item.row.set_subtitle(&Self::version_subtitle(item.version));
 
@@ -183,7 +184,6 @@ impl JavaPage {
 
             item.download_button.set_visible(!installed_current);
 
-            let compatible = Self::is_compatible(item.version, self.provider);
             item.download_button.set_sensitive(compatible);
             if compatible {
                 item.download_button
@@ -204,14 +204,14 @@ impl JavaPage {
         provider.is_compatible_for(version, Arch::current(), Libc::current())
     }
 
-    fn default_group() -> &'static str {
+    fn default_provider() -> JavaProvider {
         if Libc::current().is_musl()
             && Arch::current().is_some_and(|c| c == Arch::Aarch64)
             && !is_flatpak()
         {
-            JavaProvider::Zulu.as_str()
+            JavaProvider::Zulu
         } else {
-            JavaProvider::Temurin.as_str()
+            JavaProvider::Temurin
         }
     }
 }
@@ -258,7 +258,7 @@ impl SimpleComponent for JavaPage {
                         set_label: Some(JavaProvider::Zulu.title()),
                     },
 
-                    set_active_name: Some(Self::default_group()),
+                    set_active_name: Some(Self::default_provider().as_str()),
 
                 }
             },
@@ -277,7 +277,7 @@ impl SimpleComponent for JavaPage {
         let mut model = JavaPage {
             config: init.config,
             runtimes_dir: std::fs::canonicalize(&init.runtimes_dir).unwrap_or(init.runtimes_dir),
-            provider: JavaProvider::Temurin,
+            provider: Self::default_provider(),
             rows: Vec::with_capacity(DISPLAY_ORDER.len()),
         };
 
