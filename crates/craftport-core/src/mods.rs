@@ -486,12 +486,13 @@ mod tests {
         }
 
         let entries = list_mods(&mods_dir).expect("list_mods should succeed");
-        let summary: Vec<(&str, &str, bool, u64)> = entries
+        let summary: Vec<(&str, &str, &str, bool, u64)> = entries
             .iter()
             .map(|e| {
                 (
                     e.file_name.as_str(),
                     e.display_name.as_str(),
+                    e.jar_name.as_str(),
                     e.enabled,
                     e.size,
                 )
@@ -501,10 +502,10 @@ mod tests {
         assert_eq!(
             summary,
             vec![
-                ("Alpha.jar.disabled", "Alpha", false, 2),
-                ("alpha.jar", "alpha", true, 6),
-                ("Beta.JAR", "Beta", true, 3),
-                ("zebra.jar", "zebra", true, 4),
+                ("Alpha.jar.disabled", "Alpha", "Alpha.jar", false, 2),
+                ("alpha.jar", "alpha", "alpha.jar", true, 6),
+                ("Beta.JAR", "Beta", "Beta.JAR", true, 3),
+                ("zebra.jar", "zebra", "zebra.jar", true, 4),
             ]
         );
         for entry in &entries {
@@ -523,6 +524,7 @@ mod tests {
         let noop = set_mod_enabled(mods_dir, "Sodium.JAR", true).expect("noop should succeed");
         assert_eq!(noop.file_name, "Sodium.JAR");
         assert_eq!(noop.display_name, "Sodium");
+        assert_eq!(noop.jar_name, "Sodium.JAR");
         assert!(noop.enabled);
         assert_eq!(noop.size, 9);
 
@@ -531,6 +533,7 @@ mod tests {
             set_mod_enabled(mods_dir, "Sodium.JAR", false).expect("disable should succeed");
         assert_eq!(disabled.file_name, "Sodium.JAR.disabled");
         assert_eq!(disabled.display_name, "Sodium");
+        assert_eq!(disabled.jar_name, "Sodium.JAR");
         assert!(!disabled.enabled);
         assert_eq!(disabled.path, mods_dir.join("Sodium.JAR.disabled"));
         assert!(!mods_dir.join("Sodium.JAR").exists());
@@ -540,6 +543,7 @@ mod tests {
         let reenabled = set_mod_enabled(mods_dir, "Sodium.JAR.disabled", true)
             .expect("re-enable should succeed");
         assert_eq!(reenabled.file_name, "Sodium.JAR");
+        assert_eq!(reenabled.jar_name, "Sodium.JAR");
         assert!(reenabled.enabled);
         assert!(mods_dir.join("Sodium.JAR").is_file());
         assert!(!mods_dir.join("Sodium.JAR.disabled").exists());
@@ -645,6 +649,7 @@ mod tests {
         let entry = import_mod(&mods_dir, &jar_src).expect("import_mod should succeed");
         assert_eq!(entry.file_name, "sodium.jar");
         assert_eq!(entry.display_name, "sodium");
+        assert_eq!(entry.jar_name, "sodium.jar");
         assert!(entry.enabled);
         assert_eq!(entry.size, 14);
         assert_eq!(entry.path, mods_dir.join("sodium.jar"));
@@ -678,6 +683,7 @@ mod tests {
         let iris_entry =
             import_mod(&mods_dir, &iris_disabled).expect("import disabled mod should succeed");
         assert!(!iris_entry.enabled);
+        assert_eq!(iris_entry.jar_name, "iris.jar");
 
         let iris_enabled = src_dir.join("iris.jar");
         fs::write(&iris_enabled, b"iris").expect("write iris.jar");

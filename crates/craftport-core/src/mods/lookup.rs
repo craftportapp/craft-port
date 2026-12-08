@@ -410,3 +410,232 @@ pub async fn resolve_mods_metadata(
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use craftport_common::{fs::TempDirGuard, hash::sha1_hex};
+
+    use super::*;
+
+    fn sample_info(host: ProjectHost, project_id: &str, title: &str) -> ModRemoteInfo {
+        ModRemoteInfo {
+            host,
+            project_id: project_id.to_string(),
+            version_id: format!("ver-{project_id}"),
+            title: title.to_string(),
+            description: Some(format!("Description for {title}")),
+            version_number: Some("1.0.0".to_string()),
+            icon_url: Some("https://example.com/icon.png".to_string()),
+            website_url: Some(format!("https://example.com/{project_id}")),
+        }
+    }
+
+    fn write_expired_cache(cache_dir: &Path, sha1: &str, data: Option<ModRemoteInfo>) {
+        let entry = Cached {
+            cached_at: 1,
+            ttl_secs: 60,
+            data,
+        };
+        entry
+            .save_to_file(&cache_path(cache_dir, sha1))
+            .expect("save expired cache entry");
+    }
+
+    #[test]
+    fn test_cache_roundtrip_found_not_found_and_corrupt() {
+        let temp = TempDirGuard::create_in_temp("lookup_cache").expect("create temp dir");
+        let sha1_found = sha1_hex(b"found-mod");
+        let sha1_missing = sha1_hex(b"missing-mod");
+        let sha1_corrupt = sha1_hex(b"corrupt-mod");
+
+        assert_eq!(
+            cache_path(temp.path(), &sha1_found),
+            temp.path()
+                .join(MOD_METADATA_CACHE_DIR)
+                .join(format!("{sha1_found}.json"))
+        );
+
+        let info = sample_info(ProjectHost::Modrinth, "AANobbMI", "Sodium");
+        save_cached(
+            temp.path(),
+            &sha1_found,
+            Some(info.clone()),
+            FOUND_CACHE_TTL,
+        );
+        let loaded_found = load_cached(temp.path(), &sha1_found).expect("load found cache");
+        assert!(loaded_found.is_fresh().expect("check freshness"));
+        assert_eq!(loaded_found.data, Some(info));
+
+        save_cached(temp.path(), &sha1_missing, None, NOT_FOUND_CACHE_TTL);
+        let loaded_missing = load_cached(temp.path(), &sha1_missing).expect("load none cache");
+        assert!(loaded_missing.is_fresh().expect("check freshness"));
+        assert_eq!(loaded_missing.data, None);
+
+        let corrupt_path = cache_path(temp.path(), &sha1_corrupt);
+        fs::write(&corrupt_path, "{not valid json").expect("write corrupt cache");
+        assert!(load_cached(temp.path(), &sha1_corrupt).is_none());
+    }
+
+    #[test]
+    fn test_local_scan_cache_states_force_refresh_dedup_and_missing() {
+        let temp = TempDirGuard::create_in_temp("lookup_scan").expect("create temp dir");
+        let mods_dir = temp.path().join("mods");
+        let cache_dir = temp.path().join("cache");
+        fs::create_dir_all(&mods_dir).expect("create mods dir");
+
+        let fresh_found_path = mods_dir.join("fresh_found.jar");
+        let fresh_none_path = mods_dir.join("fresh_none.jar");
+        let expired_found_path = mods_dir.join("expired_found.jar");
+        let uncached_a_path = mods_dir.join("uncached_a.jar");
+        let uncached_b_path = mods_dir.join("uncached_b.jar");
+        let missing_path = mods_dir.join("missing.jar");
+
+        fs::write(&fresh_found_path, b"fresh-found-bytes").expect("write fresh_found");
+        fs::write(&fresh_none_path, b"fresh-none-bytes").expect("write fresh_none");
+        fs::write(&expired_found_path, b"expired-found-bytes").expect("write expired_found");
+        // Identical contents for two different JAR files to test SHA-1 deduplication
+        fs::write(&uncached_a_path, b"same-uncached-bytes").expect("write uncached_a");
+        fs::write(&uncached_b_path, b"same-uncached-bytes").expect("write uncached_b");
+
+        let sha1_fresh_found = sha1_hex(b"fresh-found-bytes");
+        let sha1_fresh_none = sha1_hex(b"fresh-none-bytes");
+        let sha1_expired = sha1_hex(b"expired-found-bytes");
+        let sha1_uncached = sha1_hex(b"same-uncached-bytes");
+
+        let fresh_info = sample_info(ProjectHost::Modrinth, "proj-fresh", "Fresh Mod");
+        let expired_info = sample_info(ProjectHost::CurseForge, "12345", "Expired Mod");
+
+        save_cached(
+            &cache_dir,
+            &sha1_fresh_found,
+            Some(fresh_info.clone()),
+            FOUND_CACHE_TTL,
+        );
+        save_cached(&cache_dir, &sha1_fresh_none, None, NOT_FOUND_CACHE_TTL);
+        write_expired_cache(&cache_dir, &sha1_expired, Some(expired_info.clone()));
+
+        let make_targets = || {
+            vec![
+                ("fresh_found.jar".to_string(), fresh_found_path.clone()),
+                ("fresh_none.jar".to_string(), fresh_none_path.clone()),
+                ("expired_found.jar".to_string(), expired_found_path.clone()),
+                ("uncached_a.jar".to_string(), uncached_a_path.clone()),
+                ("uncached_b.jar".to_string(), uncached_b_path.clone()),
+                ("missing.jar".to_string(), missing_path.clone()),
+            ]
+        };
+
+        // Normal scan (force_refresh = false)
+        let scan = LocalScan::scan(make_targets(), &cache_dir, false);
+        assert_eq!(scan.jar_to_sha1.len(), 5);
+        assert_eq!(scan.resolved.len(), 1);
+        assert_eq!(scan.resolved.get(&sha1_fresh_found), Some(&fresh_info));
+        assert_eq!(scan.stale_fallback.len(), 1);
+        assert_eq!(scan.stale_fallback.get(&sha1_expired), Some(&expired_info));
+        let pending_sha1s: Vec<&str> = scan.pending.iter().map(|(s, _)| s.as_str()).collect();
+        assert_eq!(
+            pending_sha1s,
+            vec![sha1_expired.as_str(), sha1_uncached.as_str()]
+        );
+
+        // Forced refresh (force_refresh = true): fresh caches are moved to pending,
+        // and fresh positive cache is preserved in stale_fallback.
+        let forced = LocalScan::scan(make_targets(), &cache_dir, true);
+        assert!(forced.resolved.is_empty());
+        assert_eq!(forced.stale_fallback.len(), 2);
+        assert_eq!(
+            forced.stale_fallback.get(&sha1_fresh_found),
+            Some(&fresh_info)
+        );
+        assert_eq!(
+            forced.stale_fallback.get(&sha1_expired),
+            Some(&expired_info)
+        );
+        let forced_pending: Vec<&str> = forced.pending.iter().map(|(s, _)| s.as_str()).collect();
+        assert_eq!(
+            forced_pending,
+            vec![
+                sha1_fresh_found.as_str(),
+                sha1_fresh_none.as_str(),
+                sha1_expired.as_str(),
+                sha1_uncached.as_str(),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn test_resolve_mods_metadata_empty_and_all_cached_offline() {
+        let temp = TempDirGuard::create_in_temp("lookup_resolve").expect("create temp dir");
+        let mods_dir = temp.path().join("mods");
+        let cache_dir = temp.path().join("cache");
+        fs::create_dir_all(&mods_dir).expect("create mods dir");
+        let client = reqwest::Client::new();
+
+        // Empty entries returns empty map immediately.
+        let empty =
+            resolve_mods_metadata(&client, &[], &cache_dir, DownloadSource::Official, false).await;
+        assert!(empty.is_empty());
+
+        let mod_a_path = mods_dir.join("sodium.jar");
+        let mod_b_path = mods_dir.join("sodium-copy.jar.disabled");
+        let mod_none_path = mods_dir.join("custom.jar");
+        fs::write(&mod_a_path, b"sodium-jar-data").expect("write mod_a");
+        fs::write(&mod_b_path, b"sodium-jar-data").expect("write mod_b");
+        fs::write(&mod_none_path, b"custom-mod-data").expect("write mod_none");
+
+        let sha1_sodium = sha1_hex(b"sodium-jar-data");
+        let sha1_custom = sha1_hex(b"custom-mod-data");
+        let sodium_info = sample_info(ProjectHost::Modrinth, "AANobbMI", "Sodium");
+
+        save_cached(
+            &cache_dir,
+            &sha1_sodium,
+            Some(sodium_info.clone()),
+            FOUND_CACHE_TTL,
+        );
+        save_cached(&cache_dir, &sha1_custom, None, NOT_FOUND_CACHE_TTL);
+
+        let entries = vec![
+            ModEntry {
+                file_name: "sodium.jar".to_string(),
+                display_name: "sodium".to_string(),
+                path: mod_a_path,
+                enabled: true,
+                size: 15,
+                jar_name: "sodium.jar".to_string(),
+            },
+            ModEntry {
+                file_name: "sodium-copy.jar.disabled".to_string(),
+                display_name: "sodium-copy".to_string(),
+                path: mod_b_path,
+                enabled: false,
+                size: 15,
+                jar_name: "sodium-copy.jar".to_string(),
+            },
+            ModEntry {
+                file_name: "custom.jar".to_string(),
+                display_name: "custom".to_string(),
+                path: mod_none_path,
+                enabled: true,
+                size: 15,
+                jar_name: "custom.jar".to_string(),
+            },
+        ];
+
+        let resolved = resolve_mods_metadata(
+            &client,
+            &entries,
+            &cache_dir,
+            DownloadSource::Official,
+            false,
+        )
+        .await;
+
+        assert_eq!(resolved.len(), 2);
+        assert_eq!(resolved.get("sodium.jar"), Some(&sodium_info));
+        assert_eq!(resolved.get("sodium-copy.jar"), Some(&sodium_info));
+        assert!(!resolved.contains_key("custom.jar"));
+    }
+}

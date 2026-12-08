@@ -122,8 +122,42 @@ pub fn curseforge_fingerprint_file(path: &Path) -> io::Result<u32> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
 
     use super::*;
+    use crate::fs::TempDirGuard;
+
+    fn reference_murmur2_cf(bytes: &[u8]) -> u32 {
+        let normalized: Vec<u8> = bytes
+            .iter()
+            .copied()
+            .filter(|&b| !matches!(b, b'\t' | b'\n' | b'\r' | b' '))
+            .collect();
+        let len = u32::try_from(normalized.len()).expect("test payload fits in u32");
+        let mut h = 1_u32 ^ len;
+        let (chunks, rem) = normalized.as_chunks::<4>();
+        for &chunk in chunks {
+            let mut k = u32::from_le_bytes(chunk);
+            k = k.wrapping_mul(0x5bd1_e995);
+            k ^= k >> 24;
+            k = k.wrapping_mul(0x5bd1_e995);
+            h = h.wrapping_mul(0x5bd1_e995) ^ k;
+        }
+        if !rem.is_empty() {
+            if rem.len() >= 3 {
+                h ^= u32::from(rem[2]) << 16;
+            }
+            if rem.len() >= 2 {
+                h ^= u32::from(rem[1]) << 8;
+            }
+            h ^= u32::from(rem[0]);
+            h = h.wrapping_mul(0x5bd1_e995);
+        }
+        h ^= h >> 13;
+        h = h.wrapping_mul(0x5bd1_e995);
+        h ^= h >> 15;
+        h
+    }
 
     #[test]
     fn test_sha256_hex_deterministic_and_known_vector() {
@@ -183,6 +217,115 @@ mod tests {
             "aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434 ", // trailing whitespace
         ] {
             assert!(!is_valid_sha1(invalid), "expected invalid: '{invalid}'");
+        }
+    }
+
+    #[test]
+    fn test_sha1_file_empty_known_vector_large_and_missing() {
+        let temp = TempDirGuard::create_in_temp("hash_sha1_file").expect("create temp dir");
+
+        let empty_path = temp.path().join("empty.bin");
+        fs::write(&empty_path, b"").expect("write empty file");
+        assert_eq!(
+            sha1_file(&empty_path).expect("sha1 empty file"),
+            "da39a3ee5e6b4b0d3255bfef95601890afd80709"
+        );
+
+        let hello_path = temp.path().join("hello.bin");
+        fs::write(&hello_path, b"hello").expect("write hello file");
+        assert_eq!(
+            sha1_file(&hello_path).expect("sha1 hello file"),
+            "aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d"
+        );
+
+        // Multi-chunk payload larger than HASH_BUFFER_SIZE (64 KiB)
+        let large_payload: Vec<u8> = (0..(HASH_BUFFER_SIZE * 2 + 123))
+            .map(|i| (i % 251) as u8)
+            .collect();
+        let large_path = temp.path().join("large.bin");
+        fs::write(&large_path, &large_payload).expect("write large file");
+        assert_eq!(
+            sha1_file(&large_path).expect("sha1 large file"),
+            sha1_hex(&large_payload)
+        );
+
+        let missing_err = sha1_file(&temp.path().join("missing.bin"))
+            .expect_err("missing file should return error");
+        assert_eq!(missing_err.kind(), io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn test_curseforge_fingerprint_file_known_vectors_and_whitespace() {
+        let temp = TempDirGuard::create_in_temp("hash_cf_fp").expect("create temp dir");
+
+        // Known Austin Appleby MurmurHash2 (seed = 1) vectors covering 0/1/2/3/4/5+ byte tails
+        let cases: &[(&[u8], u32)] = &[
+            (b"", 0x5bd1_5e36),
+            (b" \t\r\n", 0x5bd1_5e36),
+            (b"a", 0x2550_b18c),
+            (b"ab", 0x64e1_50ee),
+            (b"abc", 0x60a4_fcc1),
+            (b"abcd", 0xc93f_7a16),
+            (b"hello", 0xa631_918e),
+            (b"hello\t\r\n world", 0xa85c_bded),
+            (b"helloworld", 0xa85c_bded),
+            // Form feed (0x0C) must NOT be stripped by CurseForge normalization
+            (b"a\x0cb", 0x68ce_00cc),
+        ];
+
+        for (idx, (payload, expected)) in cases.iter().enumerate() {
+            let path = temp.path().join(format!("case_{idx}.bin"));
+            fs::write(&path, payload).expect("write case file");
+            assert_eq!(
+                curseforge_fingerprint_file(&path).expect("compute fingerprint"),
+                *expected,
+                "mismatch for case {idx}"
+            );
+        }
+
+        // Verify form feed (0x0C) produces a different fingerprint than omitting it
+        let ff_path = temp.path().join("with_ff.bin");
+        let no_ff_path = temp.path().join("without_ff.bin");
+        fs::write(&ff_path, b"a\x0cb").expect("write ff");
+        fs::write(&no_ff_path, b"ab").expect("write no_ff");
+        assert_ne!(
+            curseforge_fingerprint_file(&ff_path).expect("fp with ff"),
+            curseforge_fingerprint_file(&no_ff_path).expect("fp without ff")
+        );
+
+        let missing_err = curseforge_fingerprint_file(&temp.path().join("missing.bin"))
+            .expect_err("missing file should return error");
+        assert_eq!(missing_err.kind(), io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn test_curseforge_fingerprint_file_streaming_across_buffer_boundaries() {
+        let temp = TempDirGuard::create_in_temp("hash_cf_stream").expect("create temp dir");
+
+        // Build payload crossing multiple 64 KiB buffer boundaries with whitespace sprinkled across
+        // and right at buffer edges, testing remainder lengths 0, 1, 2, 3.
+        for extra in 0..4 {
+            let mut payload = Vec::with_capacity(HASH_BUFFER_SIZE * 2 + 64);
+            for i in 0..(HASH_BUFFER_SIZE * 2 + 17 + extra) {
+                let b = match i % 29 {
+                    0 => b' ',
+                    7 => b'\t',
+                    13 => b'\n',
+                    19 => b'\r',
+                    23 => 0x0C, // form feed must be preserved
+                    _ => ((i * 31) % 251) as u8,
+                };
+                payload.push(b);
+            }
+
+            let path = temp.path().join(format!("stream_{extra}.bin"));
+            fs::write(&path, &payload).expect("write stream file");
+
+            assert_eq!(
+                curseforge_fingerprint_file(&path).expect("compute streaming fingerprint"),
+                reference_murmur2_cf(&payload),
+                "streaming mismatch for extra={extra}"
+            );
         }
     }
 }

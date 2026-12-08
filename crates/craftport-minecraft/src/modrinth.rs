@@ -1294,4 +1294,279 @@ mod tests {
     fn test_default_search_ttl() {
         assert_eq!(DEFAULT_SEARCH_TTL, Duration::from_secs(900));
     }
+
+    #[test]
+    fn test_project_detail_website_url() {
+        let mut detail = ProjectDetail {
+            id: "AANobbMI".to_string(),
+            project_type: ProjectType::Mod,
+            slug: "sodium".to_string(),
+            title: "Sodium".to_string(),
+            description: "Renderer".to_string(),
+            categories: Vec::new(),
+            icon_url: None,
+            downloads: 100,
+        };
+        assert_eq!(
+            detail.website_url().as_deref(),
+            Some("https://modrinth.com/mod/sodium")
+        );
+
+        detail.slug = "   ".to_string();
+        assert_eq!(
+            detail.website_url().as_deref(),
+            Some("https://modrinth.com/mod/AANobbMI")
+        );
+
+        detail.id = "".to_string();
+        assert_eq!(detail.website_url(), None);
+    }
+
+    #[tokio::test]
+    async fn test_project_detail_fetch_batch_dedup_filter_and_chunking() {
+        let temp =
+            TempDirGuard::create_in_temp("project_detail_chunked").expect("create temp test dir");
+        let client = reqwest::Client::new();
+
+        // Whitespace-only IDs return empty immediately without hitting network.
+        let blank = ProjectDetail::fetch_batch_with_cache(
+            &client,
+            &["  ".to_string(), "\t".to_string()],
+            temp.path(),
+            DownloadSource::Official,
+            false,
+        )
+        .await
+        .expect("blank ids should succeed");
+        assert!(blank.is_empty());
+
+        // 103 unique IDs with duplicates, leading/trailing spaces, and reverse order
+        // should normalize, sort, dedup, and split into chunks of 100 + 3.
+        let sorted_ids: Vec<String> = (1..=103).map(|i| format!("id{i:03}")).collect();
+        let mut input_ids: Vec<String> = sorted_ids.iter().rev().cloned().collect();
+        input_ids.push("  id001  ".to_string());
+        input_ids.push("   ".to_string());
+        input_ids.push("id103".to_string());
+
+        let chunk1 = &sorted_ids[..100];
+        let chunk2 = &sorted_ids[100..];
+
+        let make_detail = |id: &str| ProjectDetail {
+            id: id.to_string(),
+            project_type: ProjectType::Mod,
+            slug: format!("slug-{id}"),
+            title: format!("Mod {id}"),
+            description: "Desc".to_string(),
+            categories: Vec::new(),
+            icon_url: None,
+            downloads: 10,
+        };
+
+        for (chunk, sample_id) in [(chunk1, "id001"), (chunk2, "id103")] {
+            let upstream_url = ProjectDetail::batch_url(MODRINTH_API_BASE_URL, chunk);
+            let cache_file = temp
+                .path()
+                .join(crate::cache::cache_key_for_url(&upstream_url));
+            crate::cache::Cached::new(vec![make_detail(sample_id)], DEFAULT_SEARCH_TTL)
+                .expect("create chunk cache")
+                .save_to_file(&cache_file)
+                .expect("save chunk cache");
+        }
+
+        let loaded = ProjectDetail::fetch_batch_with_cache(
+            &client,
+            &input_ids,
+            temp.path(),
+            DownloadSource::Official,
+            false,
+        )
+        .await
+        .expect("should load chunked project details from cache");
+        let loaded_ids: Vec<&str> = loaded.iter().map(|d| d.id.as_str()).collect();
+        assert_eq!(loaded_ids, vec!["id001", "id103"]);
+    }
+
+    async fn read_http_post(stream: &mut tokio::net::TcpStream) -> (String, Vec<u8>) {
+        use tokio::io::AsyncReadExt;
+
+        let mut buf = Vec::new();
+        let mut tmp = [0u8; 4096];
+        let header_end = loop {
+            let n = stream.read(&mut tmp).await.expect("read http headers");
+            assert!(n > 0, "unexpected EOF before header end");
+            buf.extend_from_slice(&tmp[..n]);
+            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                break pos + 4;
+            }
+        };
+
+        let header_str = String::from_utf8(buf[..header_end].to_vec()).expect("utf8 headers");
+        let mut lines = header_str.split("\r\n");
+        let request_line = lines.next().expect("request line").to_string();
+
+        let mut content_length = 0usize;
+        for line in lines {
+            if let Some((name, value)) = line.split_once(':')
+                && name.trim().eq_ignore_ascii_case("content-length")
+            {
+                content_length = value.trim().parse().expect("valid content-length");
+            }
+        }
+
+        let mut body = buf[header_end..].to_vec();
+        while body.len() < content_length {
+            let n = stream.read(&mut tmp).await.expect("read http body");
+            assert!(n > 0, "unexpected EOF before body end");
+            body.extend_from_slice(&tmp[..n]);
+        }
+        body.truncate(content_length);
+
+        (request_line, body)
+    }
+
+    #[tokio::test]
+    async fn test_fetch_versions_by_sha1_empty_chunking_normalization_and_errors() {
+        use tokio::io::AsyncWriteExt;
+        use tokio::net::TcpListener;
+
+        let client = reqwest::Client::new();
+
+        // Empty and whitespace-only inputs return empty without making HTTP requests.
+        let empty = fetch_versions_by_sha1_with_base_url(&client, &[], "http://127.0.0.1:1")
+            .await
+            .expect("empty hashes should succeed");
+        assert!(empty.is_empty());
+
+        let blank = fetch_versions_by_sha1_with_base_url(
+            &client,
+            &["   ".to_string(), "\n\t".to_string()],
+            "http://127.0.0.1:1",
+        )
+        .await
+        .expect("blank hashes should succeed");
+        assert!(blank.is_empty());
+
+        // 203 unique hashes with uppercase, whitespace, duplicates, and reverse order
+        // should normalize to lowercase, sort, dedup, and chunk into 200 + 3.
+        let sorted_hashes: Vec<String> = (1..=203).map(|i| format!("{i:040x}")).collect();
+        let mut input_hashes: Vec<String> = sorted_hashes.iter().rev().cloned().collect();
+        input_hashes.push(format!("  {}  ", sorted_hashes[0].to_ascii_uppercase()));
+        input_hashes.push("   ".to_string());
+        input_hashes.push(sorted_hashes[202].to_ascii_uppercase());
+
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock modrinth server");
+        let addr = listener.local_addr().expect("get local addr");
+
+        let hash_first = sorted_hashes[0].clone();
+        let hash_last = sorted_hashes[202].clone();
+
+        let server = tokio::spawn(async move {
+            let mut captured = Vec::new();
+            for chunk_idx in 0..2 {
+                let (mut stream, _) = listener.accept().await.expect("accept conn");
+                let (req_line, body) = read_http_post(&mut stream).await;
+                let parsed: serde_json::Value =
+                    serde_json::from_slice(&body).expect("parse request json");
+                captured.push((req_line, parsed));
+
+                let (key, ver_id, proj_id) = if chunk_idx == 0 {
+                    (&hash_first, "ver-1", "proj-1")
+                } else {
+                    (&hash_last, "ver-2", "proj-2")
+                };
+
+                let resp_json = serde_json::json!({
+                    key: {
+                        "id": ver_id,
+                        "project_id": proj_id,
+                        "name": format!("Version {ver_id}"),
+                        "version_number": "1.0.0",
+                        "game_versions": ["1.21.1"],
+                        "version_type": "release",
+                        "loaders": ["fabric"],
+                        "featured": true,
+                        "date_published": "2026-01-01T00:00:00Z",
+                        "downloads": 123,
+                        "files": []
+                    }
+                })
+                .to_string();
+
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    resp_json.len(),
+                    resp_json
+                );
+                stream
+                    .write_all(resp.as_bytes())
+                    .await
+                    .expect("write mock modrinth response");
+            }
+            captured
+        });
+
+        let base_url = format!("http://{addr}/v2/");
+        let versions = fetch_versions_by_sha1_with_base_url(&client, &input_hashes, &base_url)
+            .await
+            .expect("fetch_versions_by_sha1_with_base_url should succeed");
+
+        let captured = server.await.expect("join mock modrinth server");
+        assert_eq!(captured.len(), 2);
+        assert_eq!(captured[0].0, "POST /v2/version_files HTTP/1.1");
+        assert_eq!(
+            captured[0].1,
+            serde_json::json!({
+                "hashes": &sorted_hashes[..200],
+                "algorithm": "sha1",
+            })
+        );
+        assert_eq!(
+            captured[1].1,
+            serde_json::json!({
+                "hashes": &sorted_hashes[200..],
+                "algorithm": "sha1",
+            })
+        );
+
+        assert_eq!(versions.len(), 2);
+        assert_eq!(
+            versions
+                .get(&sorted_hashes[0])
+                .map(|v| (v.id.as_str(), v.project_id.as_str())),
+            Some(("ver-1", "proj-1"))
+        );
+        assert_eq!(
+            versions
+                .get(&sorted_hashes[202])
+                .map(|v| (v.id.as_str(), v.project_id.as_str())),
+            Some(("ver-2", "proj-2"))
+        );
+
+        // Non-2xx HTTP status returns an error.
+        let err_listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind error server");
+        let err_addr = err_listener.local_addr().expect("get error addr");
+        let err_server = tokio::spawn(async move {
+            let (mut stream, _) = err_listener.accept().await.expect("accept error conn");
+            let _ = read_http_post(&mut stream).await;
+            let resp = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            stream
+                .write_all(resp.as_bytes())
+                .await
+                .expect("write 503 response");
+        });
+
+        let err = fetch_versions_by_sha1_with_base_url(
+            &client,
+            &[sorted_hashes[0].clone()],
+            &format!("http://{err_addr}"),
+        )
+        .await
+        .expect_err("503 response should fail");
+        assert!(matches!(err, crate::MinecraftError::Http(_)));
+        err_server.await.expect("join error server");
+    }
 }
