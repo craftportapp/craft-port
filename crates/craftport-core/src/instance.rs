@@ -1121,9 +1121,10 @@ game_version = "1.20.1"
         );
         assert_eq!(instance.logs_dir(), base_dir.join("inst-1").join("logs"));
         let expected_natives = format!(
-            "natives-{}-{}",
+            "natives-{}-{}-{}",
             std::env::consts::OS,
-            std::env::consts::ARCH
+            std::env::consts::ARCH,
+            Libc::current().as_str()
         );
         assert_eq!(
             instance.natives_dir(),
