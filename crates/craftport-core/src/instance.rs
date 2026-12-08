@@ -10,7 +10,7 @@ use std::{
 };
 
 use crate::{CoreError, LauncherDirs, Result};
-use craftport_common::Language;
+use craftport_common::{Language, platform::Libc};
 use craftport_minecraft::{
     AssetIndex, DownloadSource, ProjectType, VERSION_MANIFEST_URL, VersionEntry, VersionManifest,
     VersionMetadata, VersionType, download::DownloadTask, version::VersionPatch,
@@ -297,9 +297,10 @@ impl Instance {
 
     pub fn natives_dir(&self) -> PathBuf {
         self.dir.join(format!(
-            "natives-{}-{}",
+            "natives-{}-{}-{}",
             std::env::consts::OS,
-            std::env::consts::ARCH
+            std::env::consts::ARCH,
+            Libc::current().as_str(),
         ))
     }
 
@@ -1120,9 +1121,10 @@ game_version = "1.20.1"
         );
         assert_eq!(instance.logs_dir(), base_dir.join("inst-1").join("logs"));
         let expected_natives = format!(
-            "natives-{}-{}",
+            "natives-{}-{}-{}",
             std::env::consts::OS,
-            std::env::consts::ARCH
+            std::env::consts::ARCH,
+            Libc::current().as_str()
         );
         assert_eq!(
             instance.natives_dir(),
