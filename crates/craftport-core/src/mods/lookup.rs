@@ -7,7 +7,6 @@ use std::{
     time::Duration,
 };
 
-use craftport_common::hash;
 use craftport_minecraft::{Cached, DownloadSource, ProjectHost, curseforge, modrinth};
 use serde::{Deserialize, Serialize};
 use tracing::warn;
@@ -125,14 +124,31 @@ async fn lookup_modrinth(
     Some(matched)
 }
 
+#[derive(Default)]
+struct CurseForgeLookup {
+    /// Mods that matched and successfully retrieved project details (sha1 -> info)
+    matched: HashMap<String, ModRemoteInfo>,
+    /// SHA-1s confirmed absent on CurseForge after fingerprinting and API lookup succeeded or CurseForge is skipped due to missing API key.
+    not_found: HashSet<String>,
+}
+
 async fn lookup_curseforge(
     client: &reqwest::Client,
     items: &[(String, PathBuf)],
     cache_dir: &Path,
     force_refresh: bool,
-) -> Option<HashMap<String, ModRemoteInfo>> {
-    if items.is_empty() || curseforge::api_key().is_none() {
-        return Some(HashMap::new());
+) -> CurseForgeLookup {
+    if items.is_empty() {
+        return CurseForgeLookup::default();
+    }
+
+    if curseforge::api_key().is_none() {
+        let not_found = items.iter().map(|(sha1, _)| sha1.clone()).collect();
+
+        return CurseForgeLookup {
+            matched: HashMap::new(),
+            not_found,
+        };
     }
 
     let targets = items.to_vec();
@@ -140,11 +156,10 @@ async fn lookup_curseforge(
     let fingerprinted = match tokio::task::spawn_blocking(move || {
         let mut out = Vec::with_capacity(targets.len());
         for (sha1, path) in targets {
-            match hash::curseforge_fingerprint_file(&path) {
+            match craftport_common::hash::curseforge_fingerprint_file(&path) {
                 Ok(fp) => out.push((sha1, fp)),
                 Err(err) => warn!(
-                    "Failed to compute CurseForge fingerprint for {}:
-    			{err}",
+                    "Failed to compute CurseForge fingerprint for {}: {err}",
                     path.display()
                 ),
             }
@@ -157,28 +172,28 @@ async fn lookup_curseforge(
         Ok(list) => list,
         Err(err) => {
             warn!("CurseForge fingerprint task failed: {err}");
-            return None;
+            return CurseForgeLookup::default();
         }
     };
 
     if fingerprinted.is_empty() {
-        return Some(HashMap::new());
+        return CurseForgeLookup::default();
     }
 
     let fingerprints: Vec<u32> = fingerprinted.iter().map(|(_, fp)| *fp).collect();
     let matches = match curseforge::fetch_fingerprints(client, &fingerprints).await {
         Ok(matches) => matches,
         Err(err) => {
-            warn!(
-                "Failed to look up mods on CurseForge by fingerprint:
-                {err}"
-            );
-            return None;
+            warn!("Failed to look up mods on CurseForge by fingerprint: {err}");
+            return CurseForgeLookup::default();
         }
     };
 
     if matches.is_empty() {
-        return Some(HashMap::new());
+        return CurseForgeLookup {
+            matched: HashMap::new(),
+            not_found: fingerprinted.into_iter().map(|(sha1, _)| sha1).collect(),
+        };
     }
 
     let mod_ids: Vec<u64> = matches.values().map(|m| m.id).collect();
@@ -193,15 +208,19 @@ async fn lookup_curseforge(
         Ok(projects) => projects,
         Err(err) => {
             warn!("Failed to fetch CurseForge project details: {err}");
-            return None;
+            return CurseForgeLookup::default();
         }
     };
     let projects_by_id: HashMap<u64, &curseforge::ModInfo> =
         projects.iter().map(|p| (p.id, p)).collect();
 
     let mut matched = HashMap::with_capacity(matches.len());
+    let mut not_found = HashSet::new();
+
     for (sha1, fp) in fingerprinted {
         let Some(entry) = matches.get(&fp) else {
+            // Fingerprint computed and queried; confirmed no match on CurseForge.
+            not_found.insert(sha1);
             continue;
         };
         let Some(info) = projects_by_id.get(&entry.id) else {
@@ -235,7 +254,7 @@ async fn lookup_curseforge(
         );
     }
 
-    Some(matched)
+    CurseForgeLookup { matched, not_found }
 }
 
 struct LocalScan {
@@ -352,12 +371,10 @@ pub async fn resolve_mods_metadata(
             .collect();
 
         let cf_res = lookup_curseforge(client, &cf_pending, cache_dir, force_refresh).await;
-        let cf_ok = cf_res.is_some();
-        if let Some(found) = cf_res {
-            for (sha1, info) in found {
-                to_cache.push((sha1.clone(), Some(info.clone()), FOUND_CACHE_TTL));
-                scan.resolved.insert(sha1, info);
-            }
+
+        for (sha1, info) in cf_res.matched {
+            to_cache.push((sha1.clone(), Some(info.clone()), FOUND_CACHE_TTL));
+            scan.resolved.insert(sha1, info);
         }
 
         // Negative cache only when both platforms succeeded; otherwise fall back to stale cache
@@ -365,7 +382,7 @@ pub async fn resolve_mods_metadata(
             if scan.resolved.contains_key(sha1) {
                 continue;
             }
-            if modrinth_ok && cf_ok {
+            if modrinth_ok && cf_res.not_found.contains(sha1) {
                 to_cache.push((sha1.clone(), None, NOT_FOUND_CACHE_TTL));
             } else if let Some(stale) = scan.stale_fallback.remove(sha1) {
                 scan.resolved.insert(sha1.clone(), stale);
