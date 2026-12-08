@@ -154,7 +154,7 @@ git clone https://github.com/craftportapp/craft-port.git
 cd craft-port
 ```
 
-Debug版本运行：
+运行 Debug 版本：
 
 ```bash
 cargo run

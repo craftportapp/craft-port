@@ -154,7 +154,7 @@ git clone https://github.com/craftportapp/craft-port.git
 cd craft-port
 ```
 
-Run in debug version:
+Run in debug mode:
 
 ```bash
 cargo run
