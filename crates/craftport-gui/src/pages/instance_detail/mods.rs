@@ -3,19 +3,31 @@
 
 // 20 lines of core logic, 200 lines of babysitting the UI. Desktop dev is pure pain.
 
+// I don't want to write Rust anymore. C++ is still better — after writing too much of it, nothing makes sense anymore.
+
+// I'm losing my mind.
+
+// This thing is a total dumpster fire, don't bother reading it—if it works, it works.
+
 use std::{
     cell::{Cell, RefCell},
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     rc::Rc,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use craftport_common::string::format_bytes;
 use craftport_core::{
     LauncherConfig, ModLoader,
     manager::InstanceManager,
-    mods::{BatchModResult, ModEntry},
+    mods::{
+        BatchModResult, ModEntry,
+        lookup::{self, ModRemoteInfo},
+    },
 };
 use gtk::{
     glib::{self},
@@ -26,11 +38,20 @@ use gtk::{
 use libadwaita::prelude::*;
 use relm4::{
     Component, ComponentParts, ComponentSender, SharedState, adw,
+    tokio::sync::Notify,
     typed_view::list::{RelmListItem, TypedListView},
 };
 use tracing::{error, warn};
 
-use crate::{i18n::LocalizeError, pages::LoadState, t};
+use crate::{
+    i18n::LocalizeError,
+    icon_cache::{CacheLookup, IconCache},
+    pages::LoadState,
+    t,
+};
+
+const PLACEHOLDER_ICON: &str = "application-x-addon-symbolic";
+const METADATA_LOOKUP_BATCH_SIZE: usize = 30;
 
 #[derive(Clone)]
 pub struct ModRowItem {
@@ -38,6 +59,9 @@ pub struct ModRowItem {
     sender: ComponentSender<ModsPage>,
     selection_toggle: gtk::ToggleButton,
     selected: Rc<RefCell<HashSet<String>>>,
+    remote: Rc<RefCell<HashMap<String, ModRemoteInfo>>>,
+    icon_cache: Arc<IconCache>,
+    metadata_notify: Rc<Notify>,
 }
 
 pub struct ModRowWidgets {
@@ -59,6 +83,65 @@ pub struct ModRowWidgets {
 
     /// Ensures signals and property bindings are connected only once per widget slot.
     initialized: bool,
+
+    icon: gtk::Image,
+    async_task: Option<glib::JoinHandle<()>>,
+    version_badge: gtk::Label,
+}
+
+async fn load_icon_into(
+    icon_cache: Arc<IconCache>,
+    url: String,
+    icon_weak: glib::WeakRef<gtk::Image>,
+) {
+    let texture = relm4::spawn(async move { icon_cache.load(&url).await })
+        .await
+        .ok()
+        .flatten();
+
+    if let (Some(icon), Some(tex)) = (icon_weak.upgrade(), texture) {
+        icon.set_paintable(Some(&tex));
+    }
+}
+
+/// Applies resolved remote metadata to row widgets.
+/// Returns `Some(url)` when the icon is not cached yet and needs an async download.
+fn apply_remote_ui(
+    info: &ModRemoteInfo,
+    icon_cache: &IconCache,
+    title: &gtk::Label,
+    version_badge: &gtk::Label,
+    icon: &gtk::Image,
+) -> Option<String> {
+    title.set_label(&info.title);
+
+    if let Some(version) = info.version_number.as_deref() {
+        version_badge.set_label(version);
+        version_badge.set_visible(true);
+    } else {
+        version_badge.set_visible(false);
+    }
+
+    // Reset to placeholder when the project has no icon URL so recycled rows do not show stale icons.
+    let Some(url) = info.icon_url.as_deref().filter(|u| !u.is_empty()) else {
+        icon.set_icon_name(Some(PLACEHOLDER_ICON));
+        return None;
+    };
+
+    match icon_cache.get(url) {
+        CacheLookup::Hit(tex) => {
+            icon.set_paintable(Some(&tex));
+            None
+        }
+        CacheLookup::Failed => {
+            icon.set_icon_name(Some(PLACEHOLDER_ICON));
+            None
+        }
+        CacheLookup::Miss => {
+            icon.set_icon_name(Some(PLACEHOLDER_ICON));
+            Some(url.to_string())
+        }
+    }
 }
 
 impl RelmListItem for ModRowItem {
@@ -80,16 +163,42 @@ impl RelmListItem for ModRowItem {
                     set_can_target: false,
                 },
 
+                #[name = "icon"]
+                gtk::Image {
+                    set_icon_name: Some(PLACEHOLDER_ICON),
+                    set_pixel_size: 40,
+                    set_valign: gtk::Align::Center,
+                    set_overflow: gtk::Overflow::Hidden,
+                    add_css_class: "mod-icon",
+                },
+
                 gtk::Box {
                     set_orientation: gtk::Orientation::Vertical,
                     set_spacing: 2,
                     set_hexpand: true,
                     set_valign: gtk::Align::Center,
 
-                    #[name = "title"]
-                    gtk::Label {
-                        set_halign: gtk::Align::Start,
-                        set_ellipsize: pango::EllipsizeMode::End,
+                    gtk::Box {
+                        set_orientation: gtk::Orientation::Horizontal,
+                        set_spacing: 8,
+
+                        #[name = "title"]
+                        gtk::Label {
+                            set_halign: gtk::Align::Start,
+                            set_ellipsize: pango::EllipsizeMode::End,
+                        },
+
+                        #[name = "version_badge"]
+                        gtk::Label {
+                            set_valign: gtk::Align::Center,
+                            set_visible: false,
+                            set_ellipsize: pango::EllipsizeMode::End,
+                            set_max_width_chars: 24,
+                            add_css_class: "mod-version-badge",
+                            add_css_class: "caption",
+                            add_css_class: "numeric",
+                        }
+
                     },
 
                     #[name = "subtitle"]
@@ -127,6 +236,9 @@ impl RelmListItem for ModRowItem {
                 bound_file: Rc::new(RefCell::new(None)),
                 is_binding: Rc::new(Cell::new(false)),
                 initialized: false,
+                icon,
+                async_task: None,
+                version_badge,
             },
         )
     }
@@ -215,14 +327,21 @@ impl RelmListItem for ModRowItem {
             });
         }
 
+        if let Some(handle) = widgets.async_task.take() {
+            handle.abort();
+        }
+
         widgets.is_binding.set(true);
         *widgets.bound_file.borrow_mut() = Some(self.entry.file_name.clone());
 
-        widgets.title.set_label(&self.entry.display_name);
         if self.entry.enabled {
             widgets.title.remove_css_class("dim-label");
+            widgets.version_badge.remove_css_class("dim-label");
+            widgets.icon.set_opacity(1.0);
         } else {
             widgets.title.add_css_class("dim-label");
+            widgets.version_badge.add_css_class("dim-label");
+            widgets.icon.set_opacity(0.5);
         }
 
         widgets.subtitle.set_label(&format!(
@@ -230,6 +349,64 @@ impl RelmListItem for ModRowItem {
             self.entry.file_name,
             format_bytes(self.entry.size)
         ));
+
+        let remote = self.remote.borrow().get(&self.entry.jar_name).cloned();
+
+        if let Some(info) = remote {
+            // Metadata already resolved: apply immediately and fetch the icon if not in cache.
+            if let Some(url) = apply_remote_ui(
+                &info,
+                &self.icon_cache,
+                &widgets.title,
+                &widgets.version_badge,
+                &widgets.icon,
+            ) {
+                let cache = Arc::clone(&self.icon_cache);
+                let icon_weak = widgets.icon.downgrade();
+                widgets.async_task = Some(glib::spawn_future_local(async move {
+                    load_icon_into(cache, url, icon_weak).await;
+                }));
+            }
+        } else {
+            // Metadata not yet resolved: show local filename and wait for background batches to update in place.
+            widgets.title.set_label(&self.entry.display_name);
+            widgets.version_badge.set_visible(false);
+            widgets.icon.set_icon_name(Some(PLACEHOLDER_ICON));
+
+            let notify = Rc::clone(&self.metadata_notify);
+            let remote = Rc::clone(&self.remote);
+            let jar_name = self.entry.jar_name.clone();
+            let cache = Arc::clone(&self.icon_cache);
+            let title_weak = widgets.title.downgrade();
+            let badge_weak = widgets.version_badge.downgrade();
+            let icon_weak = widgets.icon.downgrade();
+
+            // Wait for metadata and update this row in place instead of replacing it, so scrolling won't jump.
+            widgets.async_task = Some(glib::spawn_future_local(async move {
+                loop {
+                    let info = remote.borrow().get(&jar_name).cloned();
+                    if let Some(info) = info {
+                        // Upgrade widgets only for the synchronous update so strong refs are not held across await.
+                        let icon_url = match (
+                            title_weak.upgrade(),
+                            badge_weak.upgrade(),
+                            icon_weak.upgrade(),
+                        ) {
+                            (Some(title), Some(badge), Some(icon)) => {
+                                apply_remote_ui(&info, &cache, &title, &badge, &icon)
+                            }
+                            _ => break,
+                        };
+
+                        if let Some(url) = icon_url {
+                            load_icon_into(cache, url, icon_weak).await;
+                        }
+                        break;
+                    };
+                    notify.notified().await;
+                }
+            }));
+        }
 
         let is_selected = self.selected.borrow().contains(&self.entry.file_name);
         widgets.check.set_active(is_selected);
@@ -245,6 +422,11 @@ impl RelmListItem for ModRowItem {
     }
 
     fn unbind(&mut self, widgets: &mut Self::Widgets, _root: &mut Self::Root) {
+        if let Some(handle) = widgets.async_task.take() {
+            handle.abort();
+        }
+        widgets.icon.set_icon_name(Some(PLACEHOLDER_ICON));
+
         *widgets.bound_file.borrow_mut() = None;
     }
 }
@@ -300,6 +482,9 @@ struct ModFilterState {
 pub struct ModsInit {
     pub config: Arc<SharedState<LauncherConfig>>,
     pub instances: Arc<SharedState<InstanceManager>>,
+    pub client: reqwest::Client,
+    pub cache_dir: PathBuf,
+    pub icon_cache: Arc<IconCache>,
 }
 
 #[derive(Debug)]
@@ -373,6 +558,11 @@ pub enum ModsCmdOutput {
     ShowLoading {
         request_id: u64,
     },
+
+    MetadataLoaded {
+        lookup_request_id: u64,
+        info: HashMap<String, ModRemoteInfo>,
+    },
 }
 
 pub struct ModsPage {
@@ -386,10 +576,30 @@ pub struct ModsPage {
     /// Indicates a file operation is in progress (not loading).
     busy: bool,
     request_id: u64,
+
+    config: Arc<SharedState<LauncherConfig>>,
+    client: reqwest::Client,
+    cache_dir: PathBuf,
+    icon_cache: Arc<IconCache>,
+    // key = jar_name
+    remote_info: Rc<RefCell<HashMap<String, ModRemoteInfo>>>,
+    lookup_request_id: Arc<AtomicU64>,
+    metadata_notify: Rc<Notify>,
 }
 
 impl ModsPage {
-    fn matches_mod_entry(entry: &ModEntry, query: &str, status: ModStatusFilter) -> bool {
+    fn scroll_to_top(&self) {
+        if let Some(adj) = self.mod_list.view.vadjustment() {
+            adj.set_value(0.0);
+        }
+    }
+
+    fn matches_mod_entry(
+        entry: &ModEntry,
+        query: &str,
+        status: ModStatusFilter,
+        remote: Option<&ModRemoteInfo>,
+    ) -> bool {
         if !status.matches(entry.enabled) {
             return false;
         }
@@ -400,8 +610,10 @@ impl ModsPage {
         }
 
         let query = query.to_lowercase();
+
         entry.display_name.to_lowercase().contains(&query)
             || entry.file_name.to_lowercase().contains(&query)
+            || remote.is_some_and(|info| info.title.to_lowercase().contains(&query))
     }
 
     fn is_busy(&self) -> bool {
@@ -444,12 +656,14 @@ impl ModsPage {
 
     fn visible_file_names(&self) -> Vec<String> {
         let state = self.filter_state.borrow();
+        let remote_info = self.remote_info.borrow();
         (0..self.mod_list.len())
             .filter_map(|i| self.mod_list.get(i))
             .filter_map(|item| {
-                let entry = &item.borrow().entry;
-                Self::matches_mod_entry(entry, &state.query, state.status)
-                    .then(|| entry.file_name.clone())
+                let item = item.borrow();
+                let remote = remote_info.get(&item.entry.jar_name);
+                Self::matches_mod_entry(&item.entry, &state.query, state.status, remote)
+                    .then(|| item.entry.file_name.clone())
             })
             .collect()
     }
@@ -501,6 +715,9 @@ impl ModsPage {
                 sender: sender.clone(),
                 selection_toggle: self.selection_toggle.clone(),
                 selected: Rc::clone(&self.selected),
+                remote: Rc::clone(&self.remote_info),
+                icon_cache: Arc::clone(&self.icon_cache),
+                metadata_notify: Rc::clone(&self.metadata_notify),
             });
         }
     }
@@ -768,6 +985,7 @@ impl ModsPage {
 
     fn replace_row(&mut self, pos: u32, entry: ModEntry, sender: &ComponentSender<Self>) {
         self.mod_list.remove(pos);
+
         self.mod_list.insert(
             pos,
             ModRowItem {
@@ -775,6 +993,9 @@ impl ModsPage {
                 sender: sender.clone(),
                 selection_toggle: self.selection_toggle.clone(),
                 selected: Rc::clone(&self.selected),
+                remote: Rc::clone(&self.remote_info),
+                icon_cache: Arc::clone(&self.icon_cache),
+                metadata_notify: Rc::clone(&self.metadata_notify),
             },
         );
     }
@@ -922,6 +1143,62 @@ impl ModsPage {
         self.selected
             .borrow_mut()
             .retain(|name| visible.contains(name));
+    }
+
+    fn spawn_metadata_lookup(
+        &mut self,
+        sender: &ComponentSender<Self>,
+        entries: Vec<ModEntry>,
+        force_refresh: bool,
+    ) {
+        let lookup_request_id = self
+            .lookup_request_id
+            .fetch_add(1, Ordering::AcqRel)
+            .wrapping_add(1);
+        if entries.is_empty() {
+            return;
+        }
+
+        let active_id = Arc::clone(&self.lookup_request_id);
+        let client = self.client.clone();
+        let cache_dir = self.cache_dir.clone();
+        let download_source = self.config.read().download_source;
+
+        sender.command(move |out, shutdown| {
+            shutdown
+                .register(async move {
+                    for batch in entries.chunks(METADATA_LOOKUP_BATCH_SIZE) {
+                        if active_id.load(Ordering::Acquire) != lookup_request_id {
+                            break;
+                        }
+
+                        let info = lookup::resolve_mods_metadata(
+                            &client,
+                            batch,
+                            &cache_dir,
+                            download_source,
+                            force_refresh,
+                        )
+                        .await;
+
+                        if active_id.load(Ordering::Acquire) != lookup_request_id {
+                            break;
+                        }
+
+                        if !info.is_empty()
+                            && out
+                                .send(ModsCmdOutput::MetadataLoaded {
+                                    lookup_request_id,
+                                    info,
+                                })
+                                .is_err()
+                        {
+                            break;
+                        }
+                    }
+                })
+                .drop_on_shutdown()
+        });
     }
 }
 
@@ -1241,7 +1518,14 @@ impl Component for ModsPage {
         mod_list.add_filter({
             let state = Rc::clone(&filter_state);
             move |item| match state.try_borrow() {
-                Ok(state) => Self::matches_mod_entry(&item.entry, &state.query, state.status),
+                Ok(state) => {
+                    let remote_map = item.remote.try_borrow().ok();
+                    let remote = remote_map
+                        .as_deref()
+                        .and_then(|map| map.get(&item.entry.jar_name));
+
+                    Self::matches_mod_entry(&item.entry, &state.query, state.status, remote)
+                }
                 Err(_) => true,
             }
         });
@@ -1259,6 +1543,13 @@ impl Component for ModsPage {
             state: LoadState::Idle,
             busy: false,
             request_id: 0,
+            config: init.config,
+            client: init.client,
+            cache_dir: init.cache_dir,
+            icon_cache: init.icon_cache,
+            remote_info: Rc::new(RefCell::new(HashMap::new())),
+            lookup_request_id: Arc::new(AtomicU64::new(0)),
+            metadata_notify: Rc::new(Notify::new()),
         };
 
         let selection_toggle = &model.selection_toggle;
@@ -1284,6 +1575,9 @@ impl Component for ModsPage {
                 self.busy = false;
                 self.selected.borrow_mut().clear();
                 self.selection_toggle.set_active(false);
+                self.lookup_request_id.fetch_add(1, Ordering::AcqRel);
+                self.remote_info.borrow_mut().clear();
+                self.scroll_to_top();
 
                 if let Ok(mut state) = self.filter_state.try_borrow_mut() {
                     state.query.clear();
@@ -1449,6 +1743,18 @@ impl Component for ModsPage {
                             .borrow_mut()
                             .retain(|name| existing.contains(name.as_str()));
 
+                        let existing_jars: HashSet<&str> =
+                            entries.iter().map(|m| m.jar_name.as_str()).collect();
+
+                        // Keep some items instead of deleting all to prevent flickering
+                        self.remote_info
+                            .borrow_mut()
+                            .retain(|jar, _| existing_jars.contains(jar.as_str()));
+
+                        let lookup_entries = entries.clone();
+
+                        let was_ready = self.state == LoadState::Ready;
+
                         let is_empty = entries.is_empty();
                         self.set_entries(entries, &sender);
 
@@ -1457,11 +1763,19 @@ impl Component for ModsPage {
                         }
 
                         self.state = LoadState::Ready;
+
+                        if !was_ready {
+                            self.scroll_to_top();
+                        }
+
+                        self.spawn_metadata_lookup(&sender, lookup_entries, false);
                     }
                     Err(err) => {
                         self.mod_list.clear();
                         self.selected.borrow_mut().clear();
                         self.selection_toggle.set_active(false);
+                        self.lookup_request_id.fetch_add(1, Ordering::AcqRel);
+                        self.remote_info.borrow_mut().clear();
                         self.state = LoadState::Error(err);
                     }
                 }
@@ -1516,6 +1830,31 @@ impl Component for ModsPage {
             {
                 self.state = LoadState::Loading;
             }
+            ModsCmdOutput::MetadataLoaded {
+                lookup_request_id,
+                info,
+            } if lookup_request_id == self.lookup_request_id.load(Ordering::Acquire) => {
+                let mut changed = false;
+                {
+                    let mut remote_info = self.remote_info.borrow_mut();
+                    for (jar_name, remote) in info {
+                        if remote_info.get(&jar_name) != Some(&remote) {
+                            remote_info.insert(jar_name, remote);
+                            changed = true;
+                        }
+                    }
+                }
+
+                if changed {
+                    // Wake visible rows so they can update themselves in place.
+                    self.metadata_notify.notify_waiters();
+
+                    // Re-run search filter so newly resolved titles can match the current query.
+                    if !self.filter_state.borrow().query.trim().is_empty() {
+                        self.mod_list.notify_filter_changed(0);
+                    }
+                }
+            }
             _ => {} // Silently ignore expired request_id branches
         }
     }
@@ -1525,6 +1864,7 @@ impl Component for ModsPage {
 mod tests {
     use super::*;
     use craftport_core::CoreError;
+    use craftport_minecraft::ProjectHost;
 
     fn strip_bidi_isolates(text: &str) -> String {
         text.chars()
@@ -1545,6 +1885,19 @@ mod tests {
             enabled,
             size: 2048,
             jar_name,
+        }
+    }
+
+    fn sample_remote_info(title: &str) -> ModRemoteInfo {
+        ModRemoteInfo {
+            host: ProjectHost::Modrinth,
+            project_id: "proj-1".to_string(),
+            version_id: "ver-1".to_string(),
+            title: title.to_string(),
+            description: Some("Sample description".to_string()),
+            version_number: Some("1.0.0".to_string()),
+            icon_url: Some("https://example.com/icon.png".to_string()),
+            website_url: Some("https://example.com/mod".to_string()),
         }
     }
 
@@ -1594,49 +1947,124 @@ mod tests {
         assert!(ModsPage::matches_mod_entry(
             &enabled_mod,
             "",
-            ModStatusFilter::All
+            ModStatusFilter::All,
+            None,
         ));
         assert!(ModsPage::matches_mod_entry(
             &enabled_mod,
             "   ",
-            ModStatusFilter::Enabled
+            ModStatusFilter::Enabled,
+            None,
         ));
         assert!(!ModsPage::matches_mod_entry(
             &enabled_mod,
             "",
-            ModStatusFilter::Disabled
+            ModStatusFilter::Disabled,
+            None,
         ));
         assert!(ModsPage::matches_mod_entry(
             &disabled_mod,
             "",
-            ModStatusFilter::Disabled
+            ModStatusFilter::Disabled,
+            None,
         ));
         assert!(!ModsPage::matches_mod_entry(
             &disabled_mod,
             "",
-            ModStatusFilter::Enabled
+            ModStatusFilter::Enabled,
+            None,
         ));
 
         // Case-insensitive match against display_name and file_name
         assert!(ModsPage::matches_mod_entry(
             &enabled_mod,
             "  SODIUM ",
-            ModStatusFilter::All
+            ModStatusFilter::All,
+            None,
         ));
         assert!(ModsPage::matches_mod_entry(
             &enabled_mod,
             "fabric-0.6",
-            ModStatusFilter::Enabled
+            ModStatusFilter::Enabled,
+            None,
         ));
         assert!(ModsPage::matches_mod_entry(
             &disabled_mod,
             "DISABLED",
-            ModStatusFilter::Disabled
+            ModStatusFilter::Disabled,
+            None,
         ));
         assert!(!ModsPage::matches_mod_entry(
             &enabled_mod,
             "lithium",
-            ModStatusFilter::All
+            ModStatusFilter::All,
+            None,
+        ));
+    }
+
+    #[test]
+    fn test_matches_mod_entry_with_remote_info() {
+        let enabled_mod = sample_entry("jei-1.21.1-19.21.0.jar", "jei-1.21.1-19.21.0", true);
+        let disabled_mod = sample_entry("opt-mod-0.6.jar.disabled", "opt-mod-0.6", false);
+        let jei_remote = sample_remote_info("Just Enough Items");
+        let sodium_remote = sample_remote_info("Sodium Extra");
+
+        // Matches resolved remote title case-insensitively with trimmed query
+        assert!(ModsPage::matches_mod_entry(
+            &enabled_mod,
+            "  enough ITEMS ",
+            ModStatusFilter::All,
+            Some(&jei_remote),
+        ));
+        assert!(ModsPage::matches_mod_entry(
+            &disabled_mod,
+            "SODIUM",
+            ModStatusFilter::Disabled,
+            Some(&sodium_remote),
+        ));
+
+        // Non-matching query returns false even with remote metadata
+        assert!(!ModsPage::matches_mod_entry(
+            &enabled_mod,
+            "lithium",
+            ModStatusFilter::All,
+            Some(&jei_remote),
+        ));
+
+        // Local file_name / display_name still match when remote title does not
+        assert!(ModsPage::matches_mod_entry(
+            &enabled_mod,
+            "19.21.0",
+            ModStatusFilter::Enabled,
+            Some(&jei_remote),
+        ));
+
+        // Status filter takes precedence even when remote title matches
+        assert!(!ModsPage::matches_mod_entry(
+            &enabled_mod,
+            "Just Enough",
+            ModStatusFilter::Disabled,
+            Some(&jei_remote),
+        ));
+        assert!(!ModsPage::matches_mod_entry(
+            &disabled_mod,
+            "Sodium Extra",
+            ModStatusFilter::Enabled,
+            Some(&sodium_remote),
+        ));
+
+        // Empty and whitespace queries still respect status filter with remote metadata
+        assert!(ModsPage::matches_mod_entry(
+            &enabled_mod,
+            "   ",
+            ModStatusFilter::Enabled,
+            Some(&jei_remote),
+        ));
+        assert!(!ModsPage::matches_mod_entry(
+            &disabled_mod,
+            "",
+            ModStatusFilter::Enabled,
+            Some(&sodium_remote),
         ));
     }
 

@@ -508,6 +508,9 @@ impl SimpleComponent for AppModel {
             .launch(InstanceDetailInit {
                 config: Arc::clone(&config_state),
                 instances: Arc::clone(&instances_state),
+                client: client.clone(),
+                cache_dir: dirs.cache_dir().to_path_buf(),
+                icon_cache: Arc::clone(&icon_cache),
             })
             .forward(sender.input_sender(), |msg| match msg {
                 InstanceDetailOutput::ShowToast(message) => AppMsg::ShowToast(message),

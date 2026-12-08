@@ -23,7 +23,8 @@ image.project-icon {
 image.account-avatar {
     border-radius: 0px;
 }
- /* Keep ModRow click targets covering the entire list row highlight area. */
+
+/* Keep ModRow click targets covering the entire list row highlight area. */
 listview.mod-list > row {
     padding: 0;
 }
@@ -32,3 +33,21 @@ box.mod-row {
     padding: 8px 12px;
 }
 
+/* Rounded corners for mod icons in the instance mod list. */
+image.mod-icon {
+    border-radius: 8px;
+}
+
+/* Pill-shaped badge for displaying resolved mod version numbers. */
+label.mod-version-badge {
+    padding: 1px 8px;
+    border-radius: 9999px;
+    background-color: color-mix(in srgb, var(--accent-bg-color) 18%, transparent);
+    color: var(--accent-color);
+}
+
+/* Neutral gray style for version badges on disabled mods. */
+label.mod-version-badge.dim-label {
+    background-color: color-mix(in srgb, var(--window-fg-color) 18%, transparent);
+    color: var(--window-fg-color);
+}
