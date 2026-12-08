@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 The Craft Port Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pub mod lookup;
+
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -78,6 +80,8 @@ pub struct ModEntry {
     pub enabled: bool,
     /// Size of the file
     pub size: u64,
+    /// Original JAR name without the `.disabled` extension
+    pub jar_name: String,
 }
 
 #[derive(Debug)]
@@ -132,6 +136,7 @@ pub fn list_mods(path: &Path) -> Result<Vec<ModEntry>> {
             path,
             enabled: parsed.enabled,
             size,
+            jar_name: parsed.jar_name,
         });
     }
 
@@ -172,11 +177,12 @@ pub fn set_mod_enabled(mods_dir: &Path, file_name: &str, enabled: bool) -> Resul
             path: dist,
             enabled,
             size: metadata.len(),
+            jar_name: parsed.jar_name,
         });
     }
 
     let target_name = if enabled {
-        parsed.jar_name
+        parsed.jar_name.clone()
     } else {
         parsed.disabled_name()
     };
@@ -203,6 +209,7 @@ pub fn set_mod_enabled(mods_dir: &Path, file_name: &str, enabled: bool) -> Resul
         path: target,
         enabled,
         size: metadata.len(),
+        jar_name: parsed.jar_name,
     })
 }
 
@@ -353,6 +360,7 @@ pub fn import_mod(mods_dir: &Path, source: &Path) -> Result<ModEntry> {
         path: target,
         enabled: parsed.enabled,
         size: metadata.len(),
+        jar_name: parsed.jar_name,
     })
 }
 

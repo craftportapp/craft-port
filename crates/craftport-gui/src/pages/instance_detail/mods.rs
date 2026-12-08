@@ -1539,6 +1539,7 @@ mod tests {
             path: PathBuf::from(format!("/mods/{file_name}")),
             enabled,
             size: 2048,
+            jar_name: "a.jar".to_string(),
         }
     }
 
