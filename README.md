@@ -42,15 +42,19 @@
 
 ## Features
 
-- **Native GTK 4 / libadwaita Interface**: Follows GNOME design conventions with automatic light/dark theme support and English / Simplified Chinese localization.
-- **Non-Blocking Downloads**: Game versions, mod loaders, mods, modpacks, and Java runtimes are downloaded asynchronously in the **Tasks** view, without blocking progress dialogs.
-- **Single-Window Design**: Dialogs are kept minimal and presented strictly in-window via libadwaita dialogs and navigation views, without spawning external top-level popup windows.
-- **Wayland and Tiling WM Friendly**: Native GTK 4 Wayland support combined with the single-window design prevents stray floating popups on Wayland and tiling window managers (such as Hyprland, Sway, and Niri).
-- **No Plaintext Credentials on Disk**: Microsoft OAuth tokens are stored exclusively in the system keyring (Secret Service) with automatic token refresh. If the keyring is unavailable, Craft Port returns an error rather than falling back to plaintext storage.
-- **Mod Loaders & Modpacks**: Supports Vanilla, Fabric, Quilt, Forge, and NeoForge, as well as Modrinth and CurseForge modpack installation.
-- **Integrated Download Center**: Browse and install Mods, Modpacks, Resource Packs, and Shaders from Modrinth and CurseForge, with manual download fallback and BMCLAPI mirror support.
-- **Built-in Java Management**: Detects local Java installations and downloads Adoptium or Azul Zulu runtimes directly inside the launcher.
-- **Isolated Instances**: Per-instance game directories with configurable memory limits, JVM arguments, environment variables, discrete GPU selection, and daily file logging.
+- Native GTK 4 and libadwaita UI with automatic light/dark themes and English / Simplified Chinese localization
+- Non-blocking downloads in the Tasks view (game versions, loaders, mods, modpacks, Java) with no blocking progress dialogs
+- Single-window design using in-window dialogs and navigation views, without spawning external top-level popups
+- Wayland and tiling WM friendly (Hyprland, Sway, Niri) with native Wayland support and no stray floating windows
+- No plaintext credentials on disk
+  - Stores Microsoft OAuth tokens exclusively in the system keyring (Secret Service) with automatic refresh
+  - Returns an error if the keyring is unavailable instead of falling back to plaintext
+- Supports Vanilla, Fabric, Quilt, Forge, NeoForge, as well as Modrinth and CurseForge modpacks 
+- Integrated download center for Modrinth and CurseForge
+  - Browse and install mods, modpacks, resource packs, and shaders
+  - Manual download fallback and BMCLAPI mirror support
+- Built-in Java management: detects local installs and downloads Adoptium or Azul Zulu runtimes
+- Isolated per-instance directories with configurable memory limits, JVM arguments, environment variables, discrete GPU selection, and daily log files
 
 ## Installation
 
@@ -150,7 +154,7 @@ git clone https://github.com/craftportapp/craft-port.git
 cd craft-port
 ```
 
-Run in development mode:
+Run in debug version:
 
 ```bash
 cargo run
