@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 The Craft Port Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Arc;
 
@@ -13,6 +13,7 @@ use relm4::prelude::*;
 use relm4::{SharedState, SimpleComponent};
 use tracing::error;
 
+use crate::icon_cache::IconCache;
 use crate::pages::instance_detail::mods::{ModsInit, ModsInput, ModsOutput, ModsPage};
 use crate::pages::instance_detail::settings::{
     InstanceSettings, InstanceSettingsInit, InstanceSettingsInput, InstanceSettingsOutput,
@@ -148,6 +149,10 @@ pub enum InstanceDetailOutput {
 pub struct InstanceDetailInit {
     pub config: Arc<SharedState<LauncherConfig>>,
     pub instances: Arc<SharedState<InstanceManager>>,
+
+    pub client: reqwest::Client,
+    pub cache_dir: PathBuf,
+    pub icon_cache: Arc<IconCache>,
 }
 
 #[relm4::component(pub)]
@@ -379,6 +384,9 @@ impl SimpleComponent for InstanceDetail {
             .launch(ModsInit {
                 config: init.config,
                 instances: Arc::clone(&init.instances),
+                client: init.client,
+                cache_dir: init.cache_dir,
+                icon_cache: init.icon_cache,
             })
             .forward(sender.input_sender(), |msg| match msg {
                 ModsOutput::ShowToast(message) => InstanceDetailInput::ShowToast(message),

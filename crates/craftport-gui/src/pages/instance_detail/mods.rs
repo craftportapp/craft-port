@@ -5,7 +5,7 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     rc::Rc,
     sync::Arc,
@@ -15,7 +15,10 @@ use craftport_common::string::format_bytes;
 use craftport_core::{
     LauncherConfig, ModLoader,
     manager::InstanceManager,
-    mods::{BatchModResult, ModEntry},
+    mods::{
+        BatchModResult, ModEntry,
+        lookup::{self, ModRemoteInfo},
+    },
 };
 use gtk::{
     glib::{self},
@@ -30,7 +33,14 @@ use relm4::{
 };
 use tracing::{error, warn};
 
-use crate::{i18n::LocalizeError, pages::LoadState, t};
+use crate::{
+    i18n::LocalizeError,
+    icon_cache::{CacheLookup, IconCache},
+    pages::LoadState,
+    t,
+};
+
+const PLACEHOLDER_ICON: &str = "application-x-addon-symbolic";
 
 #[derive(Clone)]
 pub struct ModRowItem {
@@ -38,6 +48,8 @@ pub struct ModRowItem {
     sender: ComponentSender<ModsPage>,
     selection_toggle: gtk::ToggleButton,
     selected: Rc<RefCell<HashSet<String>>>,
+    remote: Option<ModRemoteInfo>,
+    icon_cache: Arc<IconCache>,
 }
 
 pub struct ModRowWidgets {
@@ -59,6 +71,10 @@ pub struct ModRowWidgets {
 
     /// Ensures signals and property bindings are connected only once per widget slot.
     initialized: bool,
+
+    icon: gtk::Image,
+    icon_task: Option<glib::JoinHandle<()>>,
+    version_badge: gtk::Label,
 }
 
 impl RelmListItem for ModRowItem {
@@ -80,16 +96,42 @@ impl RelmListItem for ModRowItem {
                     set_can_target: false,
                 },
 
+                #[name = "icon"]
+                gtk::Image {
+                    set_icon_name: Some(PLACEHOLDER_ICON),
+                    set_pixel_size: 40,
+                    set_valign: gtk::Align::Center,
+                    set_overflow: gtk::Overflow::Hidden,
+                    add_css_class: "mod-icon",
+                },
+
                 gtk::Box {
                     set_orientation: gtk::Orientation::Vertical,
                     set_spacing: 2,
                     set_hexpand: true,
                     set_valign: gtk::Align::Center,
 
-                    #[name = "title"]
-                    gtk::Label {
-                        set_halign: gtk::Align::Start,
-                        set_ellipsize: pango::EllipsizeMode::End,
+                    gtk::Box {
+                        set_orientation: gtk::Orientation::Horizontal,
+                        set_spacing: 8,
+
+                        #[name = "title"]
+                        gtk::Label {
+                            set_halign: gtk::Align::Start,
+                            set_ellipsize: pango::EllipsizeMode::End,
+                        },
+
+                        #[name = "version_badge"]
+                        gtk::Label {
+                            set_valign: gtk::Align::Center,
+                            set_visible: false,
+                            set_ellipsize: pango::EllipsizeMode::End,
+                            set_max_width_chars: 24,
+                            add_css_class: "mod-version-badge",
+                            add_css_class: "caption",
+                            add_css_class: "numeric",
+                        }
+
                     },
 
                     #[name = "subtitle"]
@@ -127,6 +169,9 @@ impl RelmListItem for ModRowItem {
                 bound_file: Rc::new(RefCell::new(None)),
                 is_binding: Rc::new(Cell::new(false)),
                 initialized: false,
+                icon,
+                icon_task: None,
+                version_badge,
             },
         )
     }
@@ -215,14 +260,39 @@ impl RelmListItem for ModRowItem {
             });
         }
 
+        if let Some(handle) = widgets.icon_task.take() {
+            handle.abort();
+        }
+
         widgets.is_binding.set(true);
         *widgets.bound_file.borrow_mut() = Some(self.entry.file_name.clone());
 
-        widgets.title.set_label(&self.entry.display_name);
+        let display_title = self
+            .remote
+            .as_ref()
+            .map(|r| r.title.as_str())
+            .unwrap_or(&self.entry.display_name);
+        widgets.title.set_label(display_title);
+
         if self.entry.enabled {
             widgets.title.remove_css_class("dim-label");
+            widgets.version_badge.remove_css_class("dim-label");
+            widgets.icon.set_opacity(1.0);
         } else {
             widgets.title.add_css_class("dim-label");
+            widgets.version_badge.add_css_class("dim-label");
+            widgets.icon.set_opacity(0.5);
+        }
+
+        if let Some(version) = self
+            .remote
+            .as_ref()
+            .and_then(|r| r.version_number.as_deref())
+        {
+            widgets.version_badge.set_label(version);
+            widgets.version_badge.set_visible(true);
+        } else {
+            widgets.version_badge.set_visible(false);
         }
 
         widgets.subtitle.set_label(&format!(
@@ -230,6 +300,37 @@ impl RelmListItem for ModRowItem {
             self.entry.file_name,
             format_bytes(self.entry.size)
         ));
+
+        if let Some(url) = self
+            .remote
+            .as_ref()
+            .and_then(|r| r.icon_url.as_deref())
+            .filter(|u| !u.is_empty())
+        {
+            match self.icon_cache.get(url) {
+                CacheLookup::Hit(tex) => widgets.icon.set_paintable(Some(&tex)),
+                CacheLookup::Failed => widgets.icon.set_icon_name(Some(PLACEHOLDER_ICON)),
+                CacheLookup::Miss => {
+                    widgets.icon.set_icon_name(Some(PLACEHOLDER_ICON));
+                    let cache = Arc::clone(&self.icon_cache);
+                    let url = url.to_string();
+                    let icon_weak = widgets.icon.downgrade();
+
+                    widgets.icon_task = Some(glib::spawn_future_local(async move {
+                        let texture = relm4::spawn(async move { cache.load(&url).await })
+                            .await
+                            .ok()
+                            .flatten();
+
+                        if let (Some(icon), Some(tex)) = (icon_weak.upgrade(), texture) {
+                            icon.set_paintable(Some(&tex));
+                        }
+                    }));
+                }
+            }
+        } else {
+            widgets.icon.set_icon_name(Some(PLACEHOLDER_ICON));
+        }
 
         let is_selected = self.selected.borrow().contains(&self.entry.file_name);
         widgets.check.set_active(is_selected);
@@ -245,6 +346,11 @@ impl RelmListItem for ModRowItem {
     }
 
     fn unbind(&mut self, widgets: &mut Self::Widgets, _root: &mut Self::Root) {
+        if let Some(handle) = widgets.icon_task.take() {
+            handle.abort();
+        }
+        widgets.icon.set_icon_name(Some(PLACEHOLDER_ICON));
+
         *widgets.bound_file.borrow_mut() = None;
     }
 }
@@ -300,6 +406,9 @@ struct ModFilterState {
 pub struct ModsInit {
     pub config: Arc<SharedState<LauncherConfig>>,
     pub instances: Arc<SharedState<InstanceManager>>,
+    pub client: reqwest::Client,
+    pub cache_dir: PathBuf,
+    pub icon_cache: Arc<IconCache>,
 }
 
 #[derive(Debug)]
@@ -373,6 +482,11 @@ pub enum ModsCmdOutput {
     ShowLoading {
         request_id: u64,
     },
+
+    MetadataLoaded {
+        lookup_request_id: u64,
+        info: HashMap<String, ModRemoteInfo>,
+    },
 }
 
 pub struct ModsPage {
@@ -386,10 +500,23 @@ pub struct ModsPage {
     /// Indicates a file operation is in progress (not loading).
     busy: bool,
     request_id: u64,
+
+    config: Arc<SharedState<LauncherConfig>>,
+    client: reqwest::Client,
+    cache_dir: PathBuf,
+    icon_cache: Arc<IconCache>,
+    // key = jar_name
+    remote_info: HashMap<String, ModRemoteInfo>,
+    lookup_request_id: u64,
 }
 
 impl ModsPage {
-    fn matches_mod_entry(entry: &ModEntry, query: &str, status: ModStatusFilter) -> bool {
+    fn matches_mod_entry(
+        entry: &ModEntry,
+        query: &str,
+        status: ModStatusFilter,
+        remote: Option<&ModRemoteInfo>,
+    ) -> bool {
         if !status.matches(entry.enabled) {
             return false;
         }
@@ -400,8 +527,10 @@ impl ModsPage {
         }
 
         let query = query.to_lowercase();
+
         entry.display_name.to_lowercase().contains(&query)
             || entry.file_name.to_lowercase().contains(&query)
+            || remote.is_some_and(|info| info.title.to_lowercase().contains(&query))
     }
 
     fn is_busy(&self) -> bool {
@@ -447,9 +576,14 @@ impl ModsPage {
         (0..self.mod_list.len())
             .filter_map(|i| self.mod_list.get(i))
             .filter_map(|item| {
-                let entry = &item.borrow().entry;
-                Self::matches_mod_entry(entry, &state.query, state.status)
-                    .then(|| entry.file_name.clone())
+                let item = item.borrow();
+                Self::matches_mod_entry(
+                    &item.entry,
+                    &state.query,
+                    state.status,
+                    item.remote.as_ref(),
+                )
+                .then(|| item.entry.file_name.clone())
             })
             .collect()
     }
@@ -496,11 +630,14 @@ impl ModsPage {
     fn set_entries(&mut self, entries: Vec<ModEntry>, sender: &ComponentSender<Self>) {
         self.mod_list.clear();
         for entry in entries {
+            let remote = self.remote_info.get(&entry.jar_name).cloned();
             self.mod_list.append(ModRowItem {
                 entry,
                 sender: sender.clone(),
                 selection_toggle: self.selection_toggle.clone(),
                 selected: Rc::clone(&self.selected),
+                remote,
+                icon_cache: Arc::clone(&self.icon_cache),
             });
         }
     }
@@ -768,6 +905,7 @@ impl ModsPage {
 
     fn replace_row(&mut self, pos: u32, entry: ModEntry, sender: &ComponentSender<Self>) {
         self.mod_list.remove(pos);
+        let remote = self.remote_info.get(&entry.jar_name).cloned();
         self.mod_list.insert(
             pos,
             ModRowItem {
@@ -775,6 +913,8 @@ impl ModsPage {
                 sender: sender.clone(),
                 selection_toggle: self.selection_toggle.clone(),
                 selected: Rc::clone(&self.selected),
+                remote,
+                icon_cache: Arc::clone(&self.icon_cache),
             },
         );
     }
@@ -922,6 +1062,39 @@ impl ModsPage {
         self.selected
             .borrow_mut()
             .retain(|name| visible.contains(name));
+    }
+
+    fn spawn_metadata_lookup(
+        &mut self,
+        sender: &ComponentSender<Self>,
+        entries: Vec<ModEntry>,
+        force_refresh: bool,
+    ) {
+        self.lookup_request_id = self.lookup_request_id.wrapping_add(1);
+        if entries.is_empty() {
+            return;
+        }
+
+        let lookup_request_id = self.lookup_request_id;
+        let client = self.client.clone();
+        let cache_dir = self.cache_dir.clone();
+        let download_source = self.config.read().download_source;
+
+        sender.oneshot_command(async move {
+            let info = lookup::resolve_mods_metadata(
+                &client,
+                &entries,
+                &cache_dir,
+                download_source,
+                force_refresh,
+            )
+            .await;
+
+            ModsCmdOutput::MetadataLoaded {
+                lookup_request_id,
+                info,
+            }
+        });
     }
 }
 
@@ -1241,7 +1414,12 @@ impl Component for ModsPage {
         mod_list.add_filter({
             let state = Rc::clone(&filter_state);
             move |item| match state.try_borrow() {
-                Ok(state) => Self::matches_mod_entry(&item.entry, &state.query, state.status),
+                Ok(state) => Self::matches_mod_entry(
+                    &item.entry,
+                    &state.query,
+                    state.status,
+                    item.remote.as_ref(),
+                ),
                 Err(_) => true,
             }
         });
@@ -1259,6 +1437,12 @@ impl Component for ModsPage {
             state: LoadState::Idle,
             busy: false,
             request_id: 0,
+            config: init.config,
+            client: init.client,
+            cache_dir: init.cache_dir,
+            icon_cache: init.icon_cache,
+            remote_info: HashMap::new(),
+            lookup_request_id: 0,
         };
 
         let selection_toggle = &model.selection_toggle;
@@ -1284,6 +1468,8 @@ impl Component for ModsPage {
                 self.busy = false;
                 self.selected.borrow_mut().clear();
                 self.selection_toggle.set_active(false);
+                self.lookup_request_id = self.lookup_request_id.wrapping_add(1);
+                self.remote_info.clear();
 
                 if let Ok(mut state) = self.filter_state.try_borrow_mut() {
                     state.query.clear();
@@ -1449,6 +1635,15 @@ impl Component for ModsPage {
                             .borrow_mut()
                             .retain(|name| existing.contains(name.as_str()));
 
+                        let existing_jars: HashSet<&str> =
+                            entries.iter().map(|m| m.jar_name.as_str()).collect();
+
+                        // Keep some items instead of deleting all to prevent flickering
+                        self.remote_info
+                            .retain(|jar, _| existing_jars.contains(jar.as_str()));
+
+                        let lookup_entries = entries.clone();
+
                         let is_empty = entries.is_empty();
                         self.set_entries(entries, &sender);
 
@@ -1457,11 +1652,15 @@ impl Component for ModsPage {
                         }
 
                         self.state = LoadState::Ready;
+
+                        self.spawn_metadata_lookup(&sender, lookup_entries, false);
                     }
                     Err(err) => {
                         self.mod_list.clear();
                         self.selected.borrow_mut().clear();
                         self.selection_toggle.set_active(false);
+                        self.lookup_request_id = self.lookup_request_id.wrapping_add(1);
+                        self.remote_info.clear();
                         self.state = LoadState::Error(err);
                     }
                 }
@@ -1515,6 +1714,15 @@ impl Component for ModsPage {
                 if request_id == self.request_id && self.busy =>
             {
                 self.state = LoadState::Loading;
+            }
+            ModsCmdOutput::MetadataLoaded {
+                lookup_request_id,
+                info,
+            } if lookup_request_id == self.lookup_request_id && self.remote_info != info => {
+                self.remote_info = info;
+                self.rebuild_list(&sender);
+                self.mod_list.notify_filter_changed(0);
+                self.prune_hidden_selection();
             }
             _ => {} // Silently ignore expired request_id branches
         }
@@ -1594,49 +1802,58 @@ mod tests {
         assert!(ModsPage::matches_mod_entry(
             &enabled_mod,
             "",
-            ModStatusFilter::All
+            ModStatusFilter::All,
+            None,
         ));
         assert!(ModsPage::matches_mod_entry(
             &enabled_mod,
             "   ",
-            ModStatusFilter::Enabled
+            ModStatusFilter::Enabled,
+            None,
         ));
         assert!(!ModsPage::matches_mod_entry(
             &enabled_mod,
             "",
-            ModStatusFilter::Disabled
+            ModStatusFilter::Disabled,
+            None,
         ));
         assert!(ModsPage::matches_mod_entry(
             &disabled_mod,
             "",
-            ModStatusFilter::Disabled
+            ModStatusFilter::Disabled,
+            None,
         ));
         assert!(!ModsPage::matches_mod_entry(
             &disabled_mod,
             "",
-            ModStatusFilter::Enabled
+            ModStatusFilter::Enabled,
+            None,
         ));
 
         // Case-insensitive match against display_name and file_name
         assert!(ModsPage::matches_mod_entry(
             &enabled_mod,
             "  SODIUM ",
-            ModStatusFilter::All
+            ModStatusFilter::All,
+            None,
         ));
         assert!(ModsPage::matches_mod_entry(
             &enabled_mod,
             "fabric-0.6",
-            ModStatusFilter::Enabled
+            ModStatusFilter::Enabled,
+            None,
         ));
         assert!(ModsPage::matches_mod_entry(
             &disabled_mod,
             "DISABLED",
-            ModStatusFilter::Disabled
+            ModStatusFilter::Disabled,
+            None,
         ));
         assert!(!ModsPage::matches_mod_entry(
             &enabled_mod,
             "lithium",
-            ModStatusFilter::All
+            ModStatusFilter::All,
+            None,
         ));
     }
 
