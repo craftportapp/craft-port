@@ -5,6 +5,10 @@
 
 // I don't want to write Rust anymore. C++ is still better — after writing too much of it, nothing makes sense anymore.
 
+// I'm losing my mind.
+
+// This thing is a total dumpster fire, don't bother reading it—if it works, it works.
+
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
@@ -1860,6 +1864,7 @@ impl Component for ModsPage {
 mod tests {
     use super::*;
     use craftport_core::CoreError;
+    use craftport_minecraft::ProjectHost;
 
     fn strip_bidi_isolates(text: &str) -> String {
         text.chars()
@@ -1880,6 +1885,19 @@ mod tests {
             enabled,
             size: 2048,
             jar_name,
+        }
+    }
+
+    fn sample_remote_info(title: &str) -> ModRemoteInfo {
+        ModRemoteInfo {
+            host: ProjectHost::Modrinth,
+            project_id: "proj-1".to_string(),
+            version_id: "ver-1".to_string(),
+            title: title.to_string(),
+            description: Some("Sample description".to_string()),
+            version_number: Some("1.0.0".to_string()),
+            icon_url: Some("https://example.com/icon.png".to_string()),
+            website_url: Some("https://example.com/mod".to_string()),
         }
     }
 
@@ -1981,6 +1999,72 @@ mod tests {
             "lithium",
             ModStatusFilter::All,
             None,
+        ));
+    }
+
+    #[test]
+    fn test_matches_mod_entry_with_remote_info() {
+        let enabled_mod = sample_entry("jei-1.21.1-19.21.0.jar", "jei-1.21.1-19.21.0", true);
+        let disabled_mod = sample_entry("opt-mod-0.6.jar.disabled", "opt-mod-0.6", false);
+        let jei_remote = sample_remote_info("Just Enough Items");
+        let sodium_remote = sample_remote_info("Sodium Extra");
+
+        // Matches resolved remote title case-insensitively with trimmed query
+        assert!(ModsPage::matches_mod_entry(
+            &enabled_mod,
+            "  enough ITEMS ",
+            ModStatusFilter::All,
+            Some(&jei_remote),
+        ));
+        assert!(ModsPage::matches_mod_entry(
+            &disabled_mod,
+            "SODIUM",
+            ModStatusFilter::Disabled,
+            Some(&sodium_remote),
+        ));
+
+        // Non-matching query returns false even with remote metadata
+        assert!(!ModsPage::matches_mod_entry(
+            &enabled_mod,
+            "lithium",
+            ModStatusFilter::All,
+            Some(&jei_remote),
+        ));
+
+        // Local file_name / display_name still match when remote title does not
+        assert!(ModsPage::matches_mod_entry(
+            &enabled_mod,
+            "19.21.0",
+            ModStatusFilter::Enabled,
+            Some(&jei_remote),
+        ));
+
+        // Status filter takes precedence even when remote title matches
+        assert!(!ModsPage::matches_mod_entry(
+            &enabled_mod,
+            "Just Enough",
+            ModStatusFilter::Disabled,
+            Some(&jei_remote),
+        ));
+        assert!(!ModsPage::matches_mod_entry(
+            &disabled_mod,
+            "Sodium Extra",
+            ModStatusFilter::Enabled,
+            Some(&sodium_remote),
+        ));
+
+        // Empty and whitespace queries still respect status filter with remote metadata
+        assert!(ModsPage::matches_mod_entry(
+            &enabled_mod,
+            "   ",
+            ModStatusFilter::Enabled,
+            Some(&jei_remote),
+        ));
+        assert!(!ModsPage::matches_mod_entry(
+            &disabled_mod,
+            "",
+            ModStatusFilter::Enabled,
+            Some(&sodium_remote),
         ));
     }
 
