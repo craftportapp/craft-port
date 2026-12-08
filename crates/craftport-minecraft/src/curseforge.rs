@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 The Craft Port Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::{path::Path, time::Duration};
+use std::{collections::HashMap, path::Path, time::Duration};
 
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
@@ -425,6 +425,8 @@ pub struct ModFile {
     pub hashes: Vec<FileHash>,
     #[serde(default)]
     pub dependencies: Vec<FileDependency>,
+    #[serde(default)]
+    pub file_fingerprint: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -743,6 +745,69 @@ pub async fn fetch_files_batch_with_cache(
     Ok(results)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FingerprintMatch {
+    pub id: u64,
+    pub file: ModFile,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FingerprintsData {
+    #[serde(default)]
+    exact_matches: Vec<FingerprintMatch>,
+}
+
+pub async fn fetch_fingerprints(
+    client: &reqwest::Client,
+    fingerprints: &[u32],
+) -> Result<HashMap<u32, FingerprintMatch>> {
+    fetch_fingerprints_with_base_url(client, fingerprints, CURSEFORGE_API_BASE_URL).await
+}
+
+pub async fn fetch_fingerprints_with_base_url(
+    client: &reqwest::Client,
+    fingerprints: &[u32],
+    base_url: &str,
+) -> Result<HashMap<u32, FingerprintMatch>> {
+    if fingerprints.is_empty() {
+        return Ok(HashMap::new());
+    }
+
+    let api_key = require_api_key()?;
+    let mut unique = fingerprints.to_vec();
+    unique.sort_unstable();
+    unique.dedup();
+
+    let url = format!(
+        "{}/fingerprints/{MINECRAFT_GAME_ID}",
+        base_url.trim_end_matches('/')
+    );
+    let mut results = HashMap::new();
+
+    for chunk in unique.chunks(BATCH_CHUNK_SIZE) {
+        let body = serde_json::json!({ "fingerprints": chunk });
+
+        let resp: DataResponse<FingerprintsData> = client
+            .post(&url)
+            .header("x-api-key", &api_key)
+            .header(reqwest::header::ACCEPT, "application/json")
+            .json(&body)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+
+        for m in resp.data.exact_matches {
+            results.insert(m.file.file_fingerprint, m);
+        }
+    }
+
+    Ok(results)
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -837,6 +902,7 @@ pub(crate) mod tests {
                 algo: 1,
             }],
             dependencies: Vec::new(),
+            file_fingerprint: 0,
         }
     }
 

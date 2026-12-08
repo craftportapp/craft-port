@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 The Craft Port Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::{path::Path, time::Duration};
+use std::{collections::HashMap, path::Path, time::Duration};
 
 use serde::{Deserialize, Serialize};
 
@@ -288,6 +288,57 @@ impl ProjectVersion {
     }
 }
 
+const VERSION_FILES_BATCH_SIZE: usize = 200;
+
+pub async fn fetch_versions_by_sha1(
+    client: &reqwest::Client,
+    hashes: &[String],
+) -> Result<HashMap<String, ProjectVersion>> {
+    fetch_versions_by_sha1_with_base_url(client, hashes, MODRINTH_API_BASE_URL).await
+}
+
+pub async fn fetch_versions_by_sha1_with_base_url(
+    client: &reqwest::Client,
+    hashes: &[String],
+    base_url: &str,
+) -> Result<HashMap<String, ProjectVersion>> {
+    if hashes.is_empty() {
+        return Ok(HashMap::new());
+    }
+
+    let mut unique: Vec<String> = hashes
+        .iter()
+        .map(|h| h.trim().to_ascii_lowercase())
+        .filter(|h| !h.is_empty())
+        .collect();
+    unique.sort_unstable();
+    unique.dedup();
+
+    let url = format!("{}/version_files", base_url.trim_end_matches('/'));
+
+    let mut results = HashMap::new();
+
+    for chunk in unique.chunks(VERSION_FILES_BATCH_SIZE) {
+        let body = serde_json::json!({
+            "hashes": chunk,
+            "algorithm": "sha1",
+        });
+
+        let batch: HashMap<String, ProjectVersion> = client
+            .post(&url)
+            .json(&body)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+
+        results.extend(batch);
+    }
+
+    Ok(results)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectDetail {
     pub id: String,
@@ -315,6 +366,8 @@ impl ProjectDetail {
         )
     }
 
+    const PROJECTS_BATCH_SIZE: usize = 100;
+
     pub async fn fetch_batch_with_cache(
         client: &reqwest::Client,
         ids: &[String],
@@ -326,16 +379,34 @@ impl ProjectDetail {
             return Ok(Vec::new());
         }
 
-        let upstream_url = Self::batch_url(MODRINTH_API_BASE_URL, ids);
-        fetch_cached_json(
-            client,
-            &upstream_url,
-            cache_dir,
-            DEFAULT_SEARCH_TTL,
-            download_source,
-            force_refresh,
-        )
-        .await
+        let mut unique_ids: Vec<String> = ids
+            .iter()
+            .map(|id| id.trim().to_string())
+            .filter(|id| !id.is_empty())
+            .collect();
+        unique_ids.sort_unstable();
+        unique_ids.dedup();
+
+        let mut results = Vec::with_capacity(unique_ids.len());
+        for chunk in unique_ids.chunks(Self::PROJECTS_BATCH_SIZE) {
+            let upstream_url = Self::batch_url(MODRINTH_API_BASE_URL, chunk);
+            let batch: Vec<Self> = fetch_cached_json(
+                client,
+                &upstream_url,
+                cache_dir,
+                DEFAULT_SEARCH_TTL,
+                download_source,
+                force_refresh,
+            )
+            .await?;
+            results.extend(batch);
+        }
+
+        Ok(results)
+    }
+
+    pub fn website_url(&self) -> Option<String> {
+        modrinth_website_url(self.project_type, &self.slug, &self.id)
     }
 }
 
