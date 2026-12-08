@@ -1,6 +1,12 @@
 // SPDX-FileCopyrightText: 2026 The Craft Port Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use std::{
+    fs::File,
+    io::{self, BufReader, Read, Seek, SeekFrom},
+    path::Path,
+};
+
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
 
@@ -20,6 +26,98 @@ pub fn sha1_hex(input: impl AsRef<[u8]>) -> String {
 
 pub fn is_valid_sha1(sha1: &str) -> bool {
     sha1.len() == 40 && sha1.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+const HASH_BUFFER_SIZE: usize = 64 * 1024;
+
+// Standard 32-bit MurmurHash2 constants; CurseForge fixes the seed to 1.
+const MURMUR2_M: u32 = 0x5bd1_e995;
+const MURMUR2_R: u32 = 24;
+const CURSEFORGE_MURMUR2_SEED: u32 = 1;
+
+/// Streams a file and returns its lowercase hex-encoded SHA-1 digest.
+pub fn sha1_file(path: &Path) -> io::Result<String> {
+    let file = File::open(path)?;
+    let mut reader = BufReader::with_capacity(HASH_BUFFER_SIZE, file);
+    let mut hasher = Sha1::new();
+    io::copy(&mut reader, &mut hasher)?;
+    Ok(hex::encode(hasher.finalize()))
+}
+
+/// Returns `true` for the four whitespace bytes CurseForge strips before hashing.
+/// Note: `u8::is_ascii_whitespace` also strips form feed (`0x0C`), which breaks CurseForge matching.
+fn is_cf_whitespace(b: u8) -> bool {
+    // Purely CurseForge's legacy baggage, and I have to eat shit right along with it.
+    matches!(b, b'\t' | b'\n' | b'\r' | b' ')
+}
+
+/// Counts non-whitespace bytes so MurmurHash2 can initialize `h = seed ^ len`.
+fn count_cf_normalized_len(file: &mut File, buf: &mut [u8]) -> io::Result<u32> {
+    let mut len: u64 = 0;
+    loop {
+        let n = file.read(buf)?;
+        if n == 0 {
+            break;
+        }
+
+        len = len.saturating_add(buf[..n].iter().filter(|&&b| !is_cf_whitespace(b)).count() as u64);
+    }
+
+    u32::try_from(len)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "file too large for MurmurHash2"))
+}
+
+#[inline]
+fn murmur2_mix_block(h: u32, block: [u8; 4]) -> u32 {
+    let mut k = u32::from_le_bytes(block);
+    k = k.wrapping_mul(MURMUR2_M);
+    k ^= k >> MURMUR2_R;
+    k = k.wrapping_mul(MURMUR2_M);
+    h.wrapping_mul(MURMUR2_M) ^ k
+}
+
+/// Streams a file and computes its CurseForge fingerprint
+/// (32-bit MurmurHash2 with seed 1 after stripping whitespace bytes).
+pub fn curseforge_fingerprint_file(path: &Path) -> io::Result<u32> {
+    let mut file = File::open(path)?;
+    let mut buf = vec![0u8; HASH_BUFFER_SIZE];
+
+    let normalized_len = count_cf_normalized_len(&mut file, &mut buf)?;
+
+    file.seek(SeekFrom::Start(0))?;
+    let mut h = CURSEFORGE_MURMUR2_SEED ^ normalized_len;
+    let mut tail = [0u8; 4];
+    let mut tail_len = 0usize;
+
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        for &b in &buf[..n] {
+            if is_cf_whitespace(b) {
+                continue;
+            }
+            tail[tail_len] = b;
+            tail_len += 1;
+            if tail_len == tail.len() {
+                h = murmur2_mix_block(h, tail);
+                tail_len = 0;
+            }
+        }
+    }
+
+    if tail_len > 0 {
+        for (i, &b) in tail[..tail_len].iter().enumerate() {
+            h ^= u32::from(b) << (i * 8);
+        }
+        h = h.wrapping_mul(MURMUR2_M);
+    }
+
+    h ^= h >> 13;
+    h = h.wrapping_mul(MURMUR2_M);
+    h ^= h >> 15;
+    Ok(h)
 }
 
 #[cfg(test)]
