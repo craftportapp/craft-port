@@ -1533,12 +1533,18 @@ mod tests {
     }
 
     fn sample_entry(file_name: &str, display_name: &str, enabled: bool) -> ModEntry {
+        let jar_name = if file_name.to_ascii_lowercase().ends_with(".disabled") {
+            file_name[..file_name.len() - ".disabled".len()].to_string()
+        } else {
+            file_name.to_string()
+        };
         ModEntry {
             file_name: file_name.to_string(),
             display_name: display_name.to_string(),
             path: PathBuf::from(format!("/mods/{file_name}")),
             enabled,
             size: 2048,
+            jar_name,
         }
     }
 

@@ -435,6 +435,7 @@ mod tests {
                 })
                 .unwrap_or_default(),
             dependencies: Vec::new(),
+            file_fingerprint: 0,
         }
     }
 

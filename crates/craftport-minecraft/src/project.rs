@@ -78,7 +78,8 @@ impl SearchIndex {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ProjectHost {
     #[default]
     Modrinth,
@@ -279,8 +280,25 @@ mod tests {
     }
 
     #[test]
-    fn test_project_host_default() {
+    fn test_project_host_default_and_serde() {
         assert_eq!(ProjectHost::default(), ProjectHost::Modrinth);
+
+        let modrinth_json =
+            serde_json::to_string(&ProjectHost::Modrinth).expect("serialize Modrinth");
+        let cf_json =
+            serde_json::to_string(&ProjectHost::CurseForge).expect("serialize CurseForge");
+        assert_eq!(modrinth_json, "\"modrinth\"");
+        assert_eq!(cf_json, "\"curseforge\"");
+
+        assert_eq!(
+            serde_json::from_str::<ProjectHost>("\"modrinth\"").expect("deserialize modrinth"),
+            ProjectHost::Modrinth
+        );
+        assert_eq!(
+            serde_json::from_str::<ProjectHost>("\"curseforge\"").expect("deserialize curseforge"),
+            ProjectHost::CurseForge
+        );
+        assert!(serde_json::from_str::<ProjectHost>("\"CurseForge\"").is_err());
     }
 
     fn sample_version(

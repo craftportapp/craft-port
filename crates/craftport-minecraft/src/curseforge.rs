@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 The Craft Port Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::{path::Path, time::Duration};
+use std::{collections::HashMap, path::Path, time::Duration};
 
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
@@ -425,6 +425,8 @@ pub struct ModFile {
     pub hashes: Vec<FileHash>,
     #[serde(default)]
     pub dependencies: Vec<FileDependency>,
+    #[serde(default)]
+    pub file_fingerprint: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -743,6 +745,69 @@ pub async fn fetch_files_batch_with_cache(
     Ok(results)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FingerprintMatch {
+    pub id: u64,
+    pub file: ModFile,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FingerprintsData {
+    #[serde(default)]
+    exact_matches: Vec<FingerprintMatch>,
+}
+
+pub async fn fetch_fingerprints(
+    client: &reqwest::Client,
+    fingerprints: &[u32],
+) -> Result<HashMap<u32, FingerprintMatch>> {
+    fetch_fingerprints_with_base_url(client, fingerprints, CURSEFORGE_API_BASE_URL).await
+}
+
+pub async fn fetch_fingerprints_with_base_url(
+    client: &reqwest::Client,
+    fingerprints: &[u32],
+    base_url: &str,
+) -> Result<HashMap<u32, FingerprintMatch>> {
+    if fingerprints.is_empty() {
+        return Ok(HashMap::new());
+    }
+
+    let api_key = require_api_key()?;
+    let mut unique = fingerprints.to_vec();
+    unique.sort_unstable();
+    unique.dedup();
+
+    let url = format!(
+        "{}/fingerprints/{MINECRAFT_GAME_ID}",
+        base_url.trim_end_matches('/')
+    );
+    let mut results = HashMap::new();
+
+    for chunk in unique.chunks(BATCH_CHUNK_SIZE) {
+        let body = serde_json::json!({ "fingerprints": chunk });
+
+        let resp: DataResponse<FingerprintsData> = client
+            .post(&url)
+            .header("x-api-key", &api_key)
+            .header(reqwest::header::ACCEPT, "application/json")
+            .json(&body)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+
+        for m in resp.data.exact_matches {
+            results.insert(m.file.file_fingerprint, m);
+        }
+    }
+
+    Ok(results)
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -837,6 +902,7 @@ pub(crate) mod tests {
                 algo: 1,
             }],
             dependencies: Vec::new(),
+            file_fingerprint: 0,
         }
     }
 
@@ -1720,5 +1786,216 @@ pub(crate) mod tests {
     #[test]
     fn test_default_search_ttl() {
         assert_eq!(DEFAULT_SEARCH_TTL, Duration::from_secs(900));
+    }
+
+    #[test]
+    fn test_mod_file_file_fingerprint_deserialization() {
+        let with_fp: ModFile = serde_json::from_str(
+            r#"{
+                "id": 10,
+                "modId": 20,
+                "displayName": "Mod 10",
+                "fileName": "mod-10.jar",
+                "fileFingerprint": 3894756123
+            }"#,
+        )
+        .expect("deserialize ModFile with fileFingerprint");
+        assert_eq!(with_fp.file_fingerprint, 3_894_756_123);
+
+        let without_fp: ModFile = serde_json::from_str(
+            r#"{
+                "id": 11,
+                "modId": 20,
+                "displayName": "Mod 11",
+                "fileName": "mod-11.jar"
+            }"#,
+        )
+        .expect("deserialize ModFile without fileFingerprint");
+        assert_eq!(without_fp.file_fingerprint, 0);
+    }
+
+    async fn read_http_request(
+        stream: &mut tokio::net::TcpStream,
+    ) -> (String, Vec<(String, String)>, Vec<u8>) {
+        use tokio::io::AsyncReadExt;
+
+        let mut buf = Vec::new();
+        let mut tmp = [0u8; 4096];
+        let header_end = loop {
+            let n = stream.read(&mut tmp).await.expect("read http headers");
+            assert!(n > 0, "unexpected EOF before header end");
+            buf.extend_from_slice(&tmp[..n]);
+            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                break pos + 4;
+            }
+        };
+
+        let header_str = String::from_utf8(buf[..header_end].to_vec()).expect("utf8 headers");
+        let mut lines = header_str.split("\r\n");
+        let request_line = lines.next().expect("request line").to_string();
+
+        let mut headers = Vec::new();
+        let mut content_length = 0usize;
+        for line in lines {
+            if let Some((name, value)) = line.split_once(':') {
+                let name_lower = name.trim().to_ascii_lowercase();
+                let value_trimmed = value.trim().to_string();
+                if name_lower == "content-length" {
+                    content_length = value_trimmed.parse().expect("valid content-length");
+                }
+                headers.push((name_lower, value_trimmed));
+            }
+        }
+
+        let mut body = buf[header_end..].to_vec();
+        while body.len() < content_length {
+            let n = stream.read(&mut tmp).await.expect("read http body");
+            assert!(n > 0, "unexpected EOF before body end");
+            body.extend_from_slice(&tmp[..n]);
+        }
+        body.truncate(content_length);
+
+        (request_line, headers, body)
+    }
+
+    #[tokio::test]
+    async fn test_fetch_fingerprints_empty_missing_key_chunking_and_errors() {
+        use tokio::io::AsyncWriteExt;
+        use tokio::net::TcpListener;
+
+        let _lock = ENV_LOCK.lock().await;
+        let client = reqwest::Client::new();
+
+        // Empty slice succeeds immediately without checking API key or network.
+        {
+            let _custom = CustomKeyCacheGuard::new();
+            *CUSTOM_API_KEY.write() = CustomKeyCache::Loaded(None);
+            let _guard = EnvGuard::remove("CURSEFORGE_API_KEY");
+            let empty = fetch_fingerprints_with_base_url(&client, &[], "http://127.0.0.1:1")
+                .await
+                .expect("empty fingerprints should succeed");
+            assert!(empty.is_empty());
+
+            let compile_time_fallback = CURSEFORGE_API_KEY.filter(|k| !k.trim().is_empty());
+            if compile_time_fallback.is_none() {
+                let err = fetch_fingerprints_with_base_url(&client, &[42], "http://127.0.0.1:1")
+                    .await
+                    .expect_err("missing API key should fail for non-empty fingerprints");
+                assert!(matches!(err, MinecraftError::CurseForgeApiKeyMissing));
+            }
+        }
+
+        let _custom = CustomKeyCacheGuard::new();
+        *CUSTOM_API_KEY.write() = CustomKeyCache::Loaded(None);
+        let _guard = EnvGuard::set("CURSEFORGE_API_KEY", "fp-secret-key");
+
+        // 203 unique fingerprints (with duplicates and reverse order) should sort, dedup,
+        // and split into chunks of 200 + 3.
+        let mut input: Vec<u32> = (1001..=1203).rev().collect();
+        input.push(1001);
+        input.push(1203);
+
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock cf server");
+        let addr = listener.local_addr().expect("get local addr");
+
+        let server = tokio::spawn(async move {
+            let mut captured = Vec::new();
+            for chunk_idx in 0..2 {
+                let (mut stream, _) = listener.accept().await.expect("accept connection");
+                let (req_line, headers, body) = read_http_request(&mut stream).await;
+                let api_key = headers
+                    .iter()
+                    .find(|(k, _)| k == "x-api-key")
+                    .map(|(_, v)| v.clone());
+                let parsed_body: serde_json::Value =
+                    serde_json::from_slice(&body).expect("parse request json");
+                captured.push((req_line, api_key, parsed_body));
+
+                let mut matched_file = if chunk_idx == 0 {
+                    sample_mod_file(501, 238_222)
+                } else {
+                    sample_mod_file(502, 306_612)
+                };
+                matched_file.file_fingerprint = if chunk_idx == 0 { 1001 } else { 1203 };
+                let mod_id = matched_file.mod_id;
+
+                let resp_json = serde_json::json!({
+                    "data": {
+                        "exactMatches": [
+                            {
+                                "id": mod_id,
+                                "file": matched_file,
+                            }
+                        ]
+                    }
+                })
+                .to_string();
+
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    resp_json.len(),
+                    resp_json
+                );
+                stream
+                    .write_all(resp.as_bytes())
+                    .await
+                    .expect("write mock response");
+            }
+            captured
+        });
+
+        let base_url = format!("http://{addr}/v1/");
+        let matches = fetch_fingerprints_with_base_url(&client, &input, &base_url)
+            .await
+            .expect("fetch_fingerprints_with_base_url should succeed");
+
+        let captured = server.await.expect("join mock server");
+        assert_eq!(captured.len(), 2);
+        assert_eq!(
+            captured[0].0,
+            format!("POST /v1/fingerprints/{MINECRAFT_GAME_ID} HTTP/1.1")
+        );
+        assert_eq!(captured[0].1.as_deref(), Some("fp-secret-key"));
+        assert_eq!(
+            captured[0].2,
+            serde_json::json!({ "fingerprints": (1001_u32..=1200).collect::<Vec<_>>() })
+        );
+        assert_eq!(
+            captured[1].2,
+            serde_json::json!({ "fingerprints": [1201_u32, 1202, 1203] })
+        );
+
+        assert_eq!(matches.len(), 2);
+        assert_eq!(
+            matches.get(&1001).map(|m| (m.id, m.file.id)),
+            Some((238_222, 501))
+        );
+        assert_eq!(
+            matches.get(&1203).map(|m| (m.id, m.file.id)),
+            Some((306_612, 502))
+        );
+
+        // Non-2xx HTTP response returns an error.
+        let err_listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind error server");
+        let err_addr = err_listener.local_addr().expect("get error addr");
+        let err_server = tokio::spawn(async move {
+            let (mut stream, _) = err_listener.accept().await.expect("accept error conn");
+            let _ = read_http_request(&mut stream).await;
+            let resp = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            stream
+                .write_all(resp.as_bytes())
+                .await
+                .expect("write 500 response");
+        });
+
+        let err = fetch_fingerprints_with_base_url(&client, &[999], &format!("http://{err_addr}"))
+            .await
+            .expect_err("500 response should return error");
+        assert!(matches!(err, MinecraftError::Http(_)));
+        err_server.await.expect("join error server");
     }
 }
