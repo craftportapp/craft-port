@@ -15,10 +15,10 @@ Craft Port is maintained in spare time. Please respect the maintainers' time by 
 
 You are responsible for everything you submit, regardless of the tools you use.
 
-- **Follow `AGENTS.md` without modifying it.** If you use AI coding agents, ensure they strictly follow the repository's `AGENTS.md` rules, and do not modify or bypass `AGENTS.md` in your pull request.
+- **Follow [`AGENTS.md`](AGENTS.md) without modifying it.** If you use AI coding agents, ensure they strictly follow the repository's `AGENTS.md` rules, and do not modify or bypass `AGENTS.md` in your pull request.
 - **Understand your code.** Do not submit code you have not read, tested, and understood. Be prepared to explain your design choices and answer review questions in your own words.
 - **Keep diffs minimal.** Raw, unedited dumps from AI coding agents that touch dozens of files or rewrite unrelated code will be rejected without detailed review.
-- **Verify locally before submitting.** Ensure your changes build cleanly and pass existing checks.
+- **Verify locally before submitting.** Ensure your changes build cleanly and pass all local checks described in [Development and Code Quality](README.md#3-development-and-code-quality).
 
 ## Maintainer Discretion
 
