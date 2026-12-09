@@ -46,7 +46,10 @@ pub fn show_about_dialog(parent: &impl IsA<gtk::Widget>, dirs: &LauncherDirs) {
     );
 
     dialog.add_acknowledgement_section(
-        Some(&t!("about-ack-services", "Services & Mirrors")),
+        Some(&gtk::glib::markup_escape_text(&t!(
+            "about-ack-services",
+            "Services & Mirrors"
+        ))),
         &[
             "BMCLAPI https://bmclapidoc.bangbang93.com",
             "Modrinth https://modrinth.com",
