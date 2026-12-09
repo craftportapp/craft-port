@@ -619,6 +619,83 @@ mod tests {
         }
     }
 
+    fn make_item(id: &str, version_type: VersionType, release_time: &str) -> VersionItem {
+        let mut entry = make_entry(id, version_type);
+        entry.release_time = release_time.to_string();
+        VersionItem { entry }
+    }
+
+    #[test]
+    fn test_version_item_icon_name() {
+        let cases = [
+            (VersionType::Release, "craftport-grass-block"),
+            (VersionType::Snapshot, "craftport-dirt"),
+            (VersionType::OldBeta, "craftport-dirt"),
+            (VersionType::OldAlpha, "craftport-dirt"),
+        ];
+
+        for (version_type, expected_icon) in cases {
+            let item = make_item("1.21.1", version_type, "");
+            assert_eq!(item.version_icon_name(), expected_icon);
+        }
+    }
+
+    #[test]
+    fn test_version_item_badge_label_and_class() {
+        let cases = [
+            (VersionType::Release, "Release", "release"),
+            (VersionType::Snapshot, "Snapshot", "snapshot"),
+            (VersionType::OldBeta, "Beta", "old"),
+            (VersionType::OldAlpha, "Alpha", "old"),
+        ];
+
+        for (version_type, expected_label, expected_class) in cases {
+            let item = make_item("1.21.1", version_type, "");
+            assert_eq!(item.version_badge_label(), expected_label);
+            assert_eq!(item.version_badge_class(), expected_class);
+        }
+    }
+
+    #[test]
+    fn test_version_item_release_time_formatting_and_fallback() {
+        // Equivalent instants expressed with different ISO 8601 timezone offsets.
+        let utc_offset = "2024-08-08T12:24:45+00:00";
+        let utc_z = "2024-08-08T12:24:45Z";
+        let plus_eight = "2024-08-08T20:24:45+08:00";
+
+        let expected = glib::DateTime::from_iso8601(utc_offset, None)
+            .and_then(|dt| dt.to_local())
+            .and_then(|local| local.format("%Y-%m-%d %H:%M"))
+            .expect("valid ISO 8601 timestamp should format in local timezone")
+            .to_string();
+
+        let formatted_utc = make_item("1.21.1", VersionType::Release, utc_offset).release_time();
+        let formatted_z = make_item("1.21.1", VersionType::Release, utc_z).release_time();
+        let formatted_plus_eight =
+            make_item("1.21.1", VersionType::Release, plus_eight).release_time();
+
+        assert_eq!(formatted_utc, expected);
+        assert_eq!(formatted_z, formatted_utc);
+        assert_eq!(formatted_plus_eight, formatted_utc);
+
+        // Verify YYYY-MM-DD HH:MM layout regardless of local timezone.
+        let bytes = formatted_utc.as_bytes();
+        assert_eq!(bytes.len(), 16);
+        assert_eq!(bytes[4], b'-');
+        assert_eq!(bytes[7], b'-');
+        assert_eq!(bytes[10], b' ');
+        assert_eq!(bytes[13], b':');
+        for idx in [0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15] {
+            assert!(bytes[idx].is_ascii_digit());
+        }
+
+        // Invalid or timezone-less timestamps should fall back to the raw string.
+        for raw in ["", "not-a-date", "2024-08-08T12:24:45"] {
+            let item = make_item("1.21.1", VersionType::Release, raw);
+            assert_eq!(item.release_time(), raw);
+        }
+    }
+
     #[test]
     fn test_version_filter_from_toggle_name() {
         assert_eq!(
