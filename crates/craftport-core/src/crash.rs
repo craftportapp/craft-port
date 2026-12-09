@@ -193,12 +193,9 @@ fn is_musl_native_compat_error(log: &str) -> bool {
         || (log.contains("std::system_error") && log.contains("No error information"))
 }
 
-fn is_modified_since(path: &Path, since: SystemTime) -> bool {
+fn is_fresh_log(path: &Path, since: SystemTime) -> bool {
     fs::metadata(path)
-        .ok()
-        .filter(|m| m.is_file())
-        .and_then(|m| m.modified().ok())
-        .is_some_and(|mtime| mtime >= since)
+        .is_ok_and(|m| m.is_file() && m.len() > 0 && m.modified().is_ok_and(|mtime| mtime >= since))
 }
 
 fn find_latest_file(
@@ -274,7 +271,7 @@ impl CrashContext {
         }
 
         let output_log = self.game_dir.join("logs").join("game-output.log");
-        let tail = is_modified_since(&output_log, self.mtime_cutoff())
+        let tail = is_fresh_log(&output_log, self.mtime_cutoff())
             .then(|| read_tail_lossy(&output_log, HINT_TAIL_BYTES))
             .flatten();
 
@@ -287,12 +284,12 @@ impl CrashContext {
         let logs_dir = self.game_dir.join("logs");
 
         let output_log = logs_dir.join("game-output.log");
-        if is_modified_since(&output_log, since) {
+        if is_fresh_log(&output_log, since) {
             return output_log;
         }
 
         let latest_log = logs_dir.join("latest.log");
-        if is_modified_since(&latest_log, since) {
+        if is_fresh_log(&latest_log, since) {
             return latest_log;
         }
 
@@ -394,20 +391,18 @@ impl CrashContext {
 
             // latest.log / debug.log
             let latest_log = logs_dir.join("latest.log");
-            if is_modified_since(&latest_log, since) {
+            if is_fresh_log(&latest_log, since) {
                 add_file_to_zip(&mut zip, "latest.log", &latest_log, options)?;
             }
 
             let debug_log = logs_dir.join("debug.log");
-            if is_modified_since(&debug_log, since) {
+            if is_fresh_log(&debug_log, since) {
                 add_file_to_zip(&mut zip, "debug.log", &debug_log, options)?;
             }
 
             // game-output.log
             let output_log = logs_dir.join("game-output.log");
-            if fs::metadata(&output_log).is_ok_and(|m| {
-                m.is_file() && m.len() > 0 && m.modified().is_ok_and(|mtime| mtime >= since)
-            }) {
+            if is_fresh_log(&output_log, since) {
                 add_file_to_zip(&mut zip, "game-output.log", &output_log, options)?;
             }
 
