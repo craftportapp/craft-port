@@ -286,14 +286,14 @@ impl CrashContext {
 
         let logs_dir = self.game_dir.join("logs");
 
-        let latest_log = logs_dir.join("latest.log");
-        if is_modified_since(&latest_log, since) {
-            return latest_log;
-        }
-
         let output_log = logs_dir.join("game-output.log");
         if is_modified_since(&output_log, since) {
             return output_log;
+        }
+
+        let latest_log = logs_dir.join("latest.log");
+        if is_modified_since(&latest_log, since) {
+            return latest_log;
         }
 
         if logs_dir.is_dir() {
