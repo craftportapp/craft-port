@@ -193,12 +193,9 @@ fn is_musl_native_compat_error(log: &str) -> bool {
         || (log.contains("std::system_error") && log.contains("No error information"))
 }
 
-fn is_modified_since(path: &Path, since: SystemTime) -> bool {
+fn is_fresh_log(path: &Path, since: SystemTime) -> bool {
     fs::metadata(path)
-        .ok()
-        .filter(|m| m.is_file())
-        .and_then(|m| m.modified().ok())
-        .is_some_and(|mtime| mtime >= since)
+        .is_ok_and(|m| m.is_file() && m.len() > 0 && m.modified().is_ok_and(|mtime| mtime >= since))
 }
 
 fn find_latest_file(
@@ -274,7 +271,7 @@ impl CrashContext {
         }
 
         let output_log = self.game_dir.join("logs").join("game-output.log");
-        let tail = is_modified_since(&output_log, self.mtime_cutoff())
+        let tail = is_fresh_log(&output_log, self.mtime_cutoff())
             .then(|| read_tail_lossy(&output_log, HINT_TAIL_BYTES))
             .flatten();
 
@@ -286,14 +283,14 @@ impl CrashContext {
 
         let logs_dir = self.game_dir.join("logs");
 
-        let latest_log = logs_dir.join("latest.log");
-        if is_modified_since(&latest_log, since) {
-            return latest_log;
+        let output_log = logs_dir.join("game-output.log");
+        if is_fresh_log(&output_log, since) {
+            return output_log;
         }
 
-        let output_log = logs_dir.join("game-output.log");
-        if is_modified_since(&output_log, since) {
-            return output_log;
+        let latest_log = logs_dir.join("latest.log");
+        if is_fresh_log(&latest_log, since) {
+            return latest_log;
         }
 
         if logs_dir.is_dir() {
@@ -394,20 +391,18 @@ impl CrashContext {
 
             // latest.log / debug.log
             let latest_log = logs_dir.join("latest.log");
-            if is_modified_since(&latest_log, since) {
+            if is_fresh_log(&latest_log, since) {
                 add_file_to_zip(&mut zip, "latest.log", &latest_log, options)?;
             }
 
             let debug_log = logs_dir.join("debug.log");
-            if is_modified_since(&debug_log, since) {
+            if is_fresh_log(&debug_log, since) {
                 add_file_to_zip(&mut zip, "debug.log", &debug_log, options)?;
             }
 
             // game-output.log
             let output_log = logs_dir.join("game-output.log");
-            if fs::metadata(&output_log).is_ok_and(|m| {
-                m.is_file() && m.len() > 0 && m.modified().is_ok_and(|mtime| mtime >= since)
-            }) {
+            if is_fresh_log(&output_log, since) {
                 add_file_to_zip(&mut zip, "game-output.log", &output_log, options)?;
             }
 
@@ -616,18 +611,23 @@ mod tests {
         write_file_with_mtime(&output_log, b"old output", stale_time);
         assert_eq!(ctx.primary_log_path(), logs_dir);
 
-        // 3. Only game-output.log is within the 1s grace period -> returns game-output.log
+        // 3. Fresh but empty game-output.log with stale latest.log -> fall back to logs dir
         let grace_time = spawn_time - Duration::from_millis(500);
-        write_file_with_mtime(&output_log, b"fresh output", grace_time);
-        assert_eq!(ctx.primary_log_path(), output_log);
+        write_file_with_mtime(&output_log, b"", grace_time);
+        assert_eq!(ctx.primary_log_path(), logs_dir);
 
-        // 4. Both latest.log and game-output.log are fresh -> prefers latest.log
+        // 4. Empty fresh game-output.log with non-empty latest.log within the 1s grace period -> returns latest.log
+        write_file_with_mtime(&latest_log, b"fresh latest", grace_time);
+        assert_eq!(ctx.primary_log_path(), latest_log);
+
+        // 5. Both game-output.log (non-empty) and latest.log are fresh -> prefers game-output.log
+        write_file_with_mtime(&output_log, b"fresh output", grace_time);
         write_file_with_mtime(
             &latest_log,
             b"fresh latest",
             spawn_time + Duration::from_secs(1),
         );
-        assert_eq!(ctx.primary_log_path(), latest_log);
+        assert_eq!(ctx.primary_log_path(), output_log);
     }
 
     #[test]
@@ -826,13 +826,17 @@ mod tests {
             Some(b"latest fresh".as_slice())
         );
 
-        // Stale non-empty game-output.log should also be excluded
+        // Stale non-empty game-output.log and empty fresh latest.log / debug.log should also be excluded
         write_file_with_mtime(&logs_dir.join("game-output.log"), b"old output", stale_time);
-        let dest_zip_2 = temp.path().join("stale-output.zip");
+        write_file_with_mtime(&logs_dir.join("latest.log"), b"", fresh_1);
+        write_file_with_mtime(&logs_dir.join("debug.log"), b"", fresh_1);
+        let dest_zip_2 = temp.path().join("stale-or-empty-logs.zip");
         ctx.export_crash_bundle(&dest_zip_2)
             .expect("export_crash_bundle should succeed");
         let entries_2 = read_zip_entries(&dest_zip_2);
         assert!(!entries_2.contains_key("game-output.log"));
+        assert!(!entries_2.contains_key("latest.log"));
+        assert!(!entries_2.contains_key("debug.log"));
     }
 
     #[test]
