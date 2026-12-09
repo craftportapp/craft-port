@@ -46,6 +46,9 @@
 - Non-blocking downloads in the Tasks view (game versions, loaders, mods, modpacks, Java) with no blocking progress dialogs
 - Single-window design using in-window dialogs and navigation views, without spawning external top-level popups
 - Wayland and tiling WM friendly (Hyprland, Sway, Niri) with native Wayland support and no stray floating windows
+- Supports ARM64 (`aarch64`) and musl distributions
+  - ARM64: bundles LWJGL 2/3 native patches to replace or strip x86_64-only natives and downloads ARM64 Java runtimes
+  - musl (outside Flatpak): enables system native libraries and the system memory allocator by default, injects `gcompat` via `LD_PRELOAD` when installed
 - No plaintext credentials on disk
   - Stores Microsoft OAuth tokens exclusively in the system keyring (Secret Service) with automatic refresh
   - Returns an error if the keyring is unavailable instead of falling back to plaintext
