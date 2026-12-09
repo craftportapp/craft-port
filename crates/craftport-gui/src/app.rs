@@ -229,6 +229,7 @@ pub enum AppMsg {
     OpenLogsFolder,
     ShowAbout,
     GameCrashed(Box<CrashContext>),
+    OpenTasks,
     Refresh,
     Quit,
 }
@@ -800,6 +801,8 @@ impl SimpleComponent for AppModel {
                 version,
                 target,
             } => {
+                let title = item.title.clone();
+
                 // Use the HTTP/1.1 client directly for standalone mods, resource packs, and shaders
                 spawn_asset_download(
                     &self.tasks,
@@ -809,8 +812,26 @@ impl SimpleComponent for AppModel {
                     self.bulk_client.clone(),
                     Arc::clone(&self.config),
                 );
-                self.current_page = NavPage::Tasks;
-                self.current_view = AppView::Main;
+
+                self.current_view = self.installer_return_to;
+
+                let toast = adw::Toast::builder()
+                    .title(t!(
+                        "app-toast-asset-download-started",
+                        "Downloading {name}",
+                        name = title
+                    ))
+                    .use_markup(false)
+                    .button_label(t!("app-toast-view-tasks", "View Tasks"))
+                    .timeout(4)
+                    .build();
+
+                let sender = sender.clone();
+                toast.connect_button_clicked(move |_| {
+                    sender.input(AppMsg::OpenTasks);
+                });
+
+                self.toast_overlay.add_toast(toast);
             }
             AppMsg::InstallModpack { name, source } => {
                 spawn_modpack_install(
@@ -965,6 +986,10 @@ impl SimpleComponent for AppModel {
             }
             AppMsg::GameCrashed(ctx) => {
                 crash_dialog::show_crash_dialog(&self.toast_overlay, *ctx);
+            }
+            AppMsg::OpenTasks => {
+                self.current_page = NavPage::Tasks;
+                self.current_view = AppView::Main;
             }
         }
     }

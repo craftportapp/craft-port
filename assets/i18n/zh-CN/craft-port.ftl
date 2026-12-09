@@ -83,6 +83,10 @@ app-menu-about = 关于
 app-menu-open-logs = 打开日志文件夹
 # Source: Main Menu
 app-menu-tooltip = 主菜单
+# Source: Downloading { $name }
+app-toast-asset-download-started = 正在下载 { $name }
+# Source: View Tasks
+app-toast-view-tasks = 查看任务
 # Source: The account with UUID '{ $uuid }' does not exist
 auth-error-account-not-found = UUID 为 '{ $uuid }' 的账户不存在
 # Source: Failed to find credential
