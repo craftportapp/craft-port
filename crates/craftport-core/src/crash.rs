@@ -611,18 +611,23 @@ mod tests {
         write_file_with_mtime(&output_log, b"old output", stale_time);
         assert_eq!(ctx.primary_log_path(), logs_dir);
 
-        // 3. Only game-output.log is within the 1s grace period -> returns game-output.log
+        // 3. Fresh but empty game-output.log with stale latest.log -> fall back to logs dir
         let grace_time = spawn_time - Duration::from_millis(500);
-        write_file_with_mtime(&output_log, b"fresh output", grace_time);
-        assert_eq!(ctx.primary_log_path(), output_log);
+        write_file_with_mtime(&output_log, b"", grace_time);
+        assert_eq!(ctx.primary_log_path(), logs_dir);
 
-        // 4. Both latest.log and game-output.log are fresh -> prefers latest.log
+        // 4. Empty fresh game-output.log with non-empty latest.log within the 1s grace period -> returns latest.log
+        write_file_with_mtime(&latest_log, b"fresh latest", grace_time);
+        assert_eq!(ctx.primary_log_path(), latest_log);
+
+        // 5. Both game-output.log (non-empty) and latest.log are fresh -> prefers game-output.log
+        write_file_with_mtime(&output_log, b"fresh output", grace_time);
         write_file_with_mtime(
             &latest_log,
             b"fresh latest",
             spawn_time + Duration::from_secs(1),
         );
-        assert_eq!(ctx.primary_log_path(), latest_log);
+        assert_eq!(ctx.primary_log_path(), output_log);
     }
 
     #[test]
@@ -821,13 +826,17 @@ mod tests {
             Some(b"latest fresh".as_slice())
         );
 
-        // Stale non-empty game-output.log should also be excluded
+        // Stale non-empty game-output.log and empty fresh latest.log / debug.log should also be excluded
         write_file_with_mtime(&logs_dir.join("game-output.log"), b"old output", stale_time);
-        let dest_zip_2 = temp.path().join("stale-output.zip");
+        write_file_with_mtime(&logs_dir.join("latest.log"), b"", fresh_1);
+        write_file_with_mtime(&logs_dir.join("debug.log"), b"", fresh_1);
+        let dest_zip_2 = temp.path().join("stale-or-empty-logs.zip");
         ctx.export_crash_bundle(&dest_zip_2)
             .expect("export_crash_bundle should succeed");
         let entries_2 = read_zip_entries(&dest_zip_2);
         assert!(!entries_2.contains_key("game-output.log"));
+        assert!(!entries_2.contains_key("latest.log"));
+        assert!(!entries_2.contains_key("debug.log"));
     }
 
     #[test]
