@@ -506,6 +506,7 @@ impl Component for GamePage {
                 }
             }
         });
+        version_list.view.add_css_class("version-list");
 
         init.config
             .subscribe(sender.input_sender(), |_| GameInput::Refresh);
@@ -556,7 +557,15 @@ impl Component for GamePage {
                     self.spawn_fetch_manifest(&sender, false);
                 }
             }
-            GameInput::Refresh => {}
+            GameInput::Refresh => {
+                if !self.version_list.is_empty() {
+                    let items: Vec<VersionItem> = (0..self.version_list.len())
+                        .filter_map(|i| self.version_list.get(i).map(|item| item.borrow().clone()))
+                        .collect();
+                    self.version_list.clear();
+                    self.version_list.extend_from_iter(items);
+                }
+            }
         }
     }
 
