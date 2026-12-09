@@ -41,7 +41,7 @@ image.mod-icon {
 /* Pill-shaped badge for displaying resolved mod version numbers. */
 label.mod-version-badge {
     padding: 1px 8px;
-    border-radius: 9999px;
+    border-radius: 25565px;
     background-color: color-mix(in srgb, var(--accent-bg-color) 18%, transparent);
     color: var(--accent-color);
 }
@@ -50,4 +50,36 @@ label.mod-version-badge {
 label.mod-version-badge.dim-label {
     background-color: color-mix(in srgb, var(--window-fg-color) 18%, transparent);
     color: var(--window-fg-color);
+}
+
+/* Keep version row padding inside the full row highlight area. */
+listview.version-list > row {
+    padding: 0;
+}
+
+box.version-row {
+    padding: 8px 12px;
+}
+
+
+/* Pill-shaped badge for Minecraft version types. */
+label.version-type-badge {
+    padding: 1px 8px;
+    border-radius: 25565px;
+    font-weight: 600;
+}
+
+label.version-type-badge.release {
+    background-color: color-mix(in srgb, var(--accent-bg-color) 18%, transparent);
+    color: var(--accent-color);
+}
+
+label.version-type-badge.snapshot {
+    background-color: color-mix(in srgb, var(--warning-bg-color) 20%, transparent);
+    color: var(--warning-color);
+}
+
+label.version-type-badge.old {
+    background-color: color-mix(in srgb, var(--window-fg-color) 14%, transparent);
+    color: color-mix(in srgb, var(--window-fg-color) 75%, transparent);
 }

@@ -518,3 +518,7 @@ username-entry-placeholder-text = Username (e.g. Steve)
 version-filter-old = Old
 version-filter-release = Release
 version-filter-snapshot = Snapshot
+version-type-old-alpha = Alpha
+version-type-old-beta = Beta
+version-type-release = Release
+version-type-snapshot = Snapshot

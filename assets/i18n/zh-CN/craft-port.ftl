@@ -1035,3 +1035,11 @@ version-filter-old = 远古版本
 version-filter-release = 正式版
 # Source: Snapshot
 version-filter-snapshot = 快照版
+# Source: Alpha
+version-type-old-alpha = Alpha版
+# Source: Beta
+version-type-old-beta = Beta版
+# Source: Release
+version-type-release = 正式版
+# Source: Snapshot
+version-type-snapshot = 快照版

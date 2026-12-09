@@ -5,10 +5,14 @@ use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc};
 
 use craftport_core::LauncherConfig;
 use craftport_minecraft::{VERSION_MANIFEST_URL, VersionEntry, VersionManifest, VersionType};
-use gtk::{glib::BoxedAnyObject, prelude::*};
+use gtk::{
+    glib::{self, BoxedAnyObject},
+    pango,
+    prelude::*,
+};
 
 use relm4::{
-    Component, ComponentParts, ComponentSender, RelmWidgetExt, SharedState, adw,
+    Component, ComponentParts, ComponentSender, SharedState, adw,
     typed_view::list::{RelmListItem, TypedListView},
 };
 use tracing::error;
@@ -21,8 +25,46 @@ pub struct VersionItem {
     entry: VersionEntry,
 }
 
+impl VersionItem {
+    fn version_icon_name(&self) -> &'static str {
+        match self.entry.version_type {
+            VersionType::Release => "craftport-grass-block",
+            VersionType::Snapshot | VersionType::OldBeta | VersionType::OldAlpha => {
+                "craftport-dirt"
+            }
+        }
+    }
+
+    fn version_badge_label(&self) -> String {
+        match self.entry.version_type {
+            VersionType::Release => t!("version-type-release", "Release"),
+            VersionType::Snapshot => t!("version-type-snapshot", "Snapshot"),
+            VersionType::OldBeta => t!("version-type-old-beta", "Beta"),
+            VersionType::OldAlpha => t!("version-type-old-alpha", "Alpha"),
+        }
+    }
+
+    fn version_badge_class(&self) -> &'static str {
+        match self.entry.version_type {
+            VersionType::Release => "release",
+            VersionType::Snapshot => "snapshot",
+            VersionType::OldBeta | VersionType::OldAlpha => "old",
+        }
+    }
+
+    fn release_time(&self) -> String {
+        glib::DateTime::from_iso8601(&self.entry.release_time, None)
+            .and_then(|dt| dt.to_local())
+            .and_then(|local| local.format("%Y-%m-%d %H:%M"))
+            .map(|s| s.to_string())
+            .unwrap_or_else(|_| self.entry.release_time.to_string())
+    }
+}
+
 pub struct VersionItemWidgets {
+    icon: gtk::Image,
     title: gtk::Label,
+    badge: gtk::Label,
     subtitle: gtk::Label,
 }
 
@@ -33,29 +75,83 @@ impl RelmListItem for VersionItem {
     fn setup(_list_item: &gtk::ListItem) -> (Self::Root, Self::Widgets) {
         relm4::view! {
             root = gtk::Box {
-                set_orientation: gtk::Orientation::Vertical,
-                set_spacing: 2,
-                set_margin_all: 6,
+                set_orientation: gtk::Orientation::Horizontal,
+                set_spacing: 12,
+                add_css_class: "version-row",
 
-                #[name = "title"]
-                gtk::Label {
-                    set_halign: gtk::Align::Start,
+                #[name = "icon"]
+                gtk::Image {
+                    set_pixel_size: 32,
+                    set_valign: gtk::Align::Center,
                 },
 
-                #[name = "subtitle"]
-                gtk::Label {
-                    set_halign: gtk::Align::Start,
+                gtk::Box {
+                    set_orientation: gtk::Orientation::Vertical,
+                    set_spacing: 2,
+                    set_hexpand: true,
+                    set_valign: gtk::Align::Center,
+
+                    gtk::Box {
+                        set_orientation: gtk::Orientation::Horizontal,
+                        set_spacing: 8,
+
+                        #[name = "title"]
+                        gtk::Label {
+                            set_halign: gtk::Align::Start,
+                            set_ellipsize: pango::EllipsizeMode::End,
+                            add_css_class: "heading",
+                        },
+
+                        #[name = "badge"]
+                        gtk::Label {
+                            set_valign: gtk::Align::Center,
+                            add_css_class: "version-type-badge",
+                            add_css_class: "caption",
+                        },
+
+                    },
+
+                    #[name = "subtitle"]
+                    gtk::Label {
+                        set_halign: gtk::Align::Start,
+                        set_ellipsize: pango::EllipsizeMode::End,
+                        add_css_class: "dim-label",
+                        add_css_class: "caption",
+                        add_css_class: "numeric",
+                    }
+
+
+
+                },
+                gtk::Image {
+                    set_icon_name: Some("go-next-symbolic"),
+                    set_valign: gtk::Align::Center,
                     add_css_class: "dim-label",
-                    add_css_class: "caption",
                 },
             }
         }
 
-        (root, VersionItemWidgets { title, subtitle })
+        (
+            root,
+            VersionItemWidgets {
+                icon,
+                title,
+                badge,
+                subtitle,
+            },
+        )
     }
     fn bind(&mut self, widgets: &mut Self::Widgets, _root: &mut Self::Root) {
+        widgets.icon.set_icon_name(Some(self.version_icon_name()));
         widgets.title.set_label(&self.entry.id);
-        widgets.subtitle.set_label(self.entry.version_type.label());
+        widgets.badge.set_label(&self.version_badge_label());
+
+        for class in ["release", "snapshot", "old"] {
+            widgets.badge.remove_css_class(class);
+        }
+        widgets.badge.add_css_class(self.version_badge_class());
+
+        widgets.subtitle.set_label(&self.release_time());
     }
 }
 
