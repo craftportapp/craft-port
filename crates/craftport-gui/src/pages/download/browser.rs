@@ -793,8 +793,16 @@ impl Component for BrowserPage {
                                 icon_cache: Arc::clone(&self.icon_cache),
                             }));
                         // Scroll the list back to the top
-                        if let Some(adj) = self.list_view.view.vadjustment() {
-                            adj.set_value(0.0);
+                        if !self.list_view.is_empty() {
+                            let view = self.list_view.view.clone();
+                            gtk::glib::idle_add_local_once(move || {
+                                if view.model().is_some_and(|m| m.n_items() > 0) {
+                                    view.scroll_to(0, gtk::ListScrollFlags::NONE, None);
+                                }
+                                if let Some(adj) = view.vadjustment() {
+                                    adj.set_value(0.0);
+                                }
+                            });
                         }
                     }
                     Err(err) => {
