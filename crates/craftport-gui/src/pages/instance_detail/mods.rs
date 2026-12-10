@@ -1864,7 +1864,7 @@ impl Component for ModsPage {
 mod tests {
     use super::*;
     use craftport_core::CoreError;
-    use craftport_minecraft::ProjectHost;
+    use craftport_minecraft::{ProjectHost, ReleaseType};
 
     fn strip_bidi_isolates(text: &str) -> String {
         text.chars()
@@ -1898,6 +1898,8 @@ mod tests {
             version_number: Some("1.0.0".to_string()),
             icon_url: Some("https://example.com/icon.png".to_string()),
             website_url: Some("https://example.com/mod".to_string()),
+            release_type: ReleaseType::Release,
+            date_published: "0".to_string(),
         }
     }
 

@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use craftport_minecraft::{Cached, DownloadSource, ProjectHost, curseforge, modrinth};
+use craftport_minecraft::{Cached, DownloadSource, ProjectHost, ReleaseType, curseforge, modrinth};
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
@@ -27,6 +27,8 @@ pub struct ModRemoteInfo {
     pub version_number: Option<String>,
     pub icon_url: Option<String>,
     pub website_url: Option<String>,
+    pub release_type: ReleaseType,
+    pub date_published: String,
 }
 
 fn cache_path(cache_dir: &Path, sha1: &str) -> PathBuf {
@@ -117,6 +119,8 @@ async fn lookup_modrinth(
                 version_number,
                 icon_url,
                 website_url: detail.website_url(),
+                release_type: version.version_type,
+                date_published: version.date_published,
             },
         );
     }
@@ -250,6 +254,8 @@ async fn lookup_curseforge(
                 version_number,
                 icon_url,
                 website_url: info.website_url(),
+                release_type: ReleaseType::from_cf(entry.file.release_type),
+                date_published: entry.file.file_date.clone(),
             },
         );
     }
@@ -429,6 +435,8 @@ mod tests {
             version_number: Some("1.0.0".to_string()),
             icon_url: Some("https://example.com/icon.png".to_string()),
             website_url: Some(format!("https://example.com/{project_id}")),
+            release_type: ReleaseType::Release,
+            date_published: "0".to_string(),
         }
     }
 

@@ -545,13 +545,6 @@ impl ModFile {
     }
 }
 
-fn release_type_from_cf(code: u32) -> ReleaseType {
-    match code {
-        2 => ReleaseType::Beta,
-        3 => ReleaseType::Alpha,
-        _ => ReleaseType::Release,
-    }
-}
 fn dependency_type_from_cf(code: u32) -> Option<DependencyType> {
     match code {
         1 | 6 => Some(DependencyType::Embedded),
@@ -643,7 +636,7 @@ impl From<ModFile> for AssetVersion {
             project_id: file.mod_id.to_string(),
             name: file.display_name,
             version_number: file.file_name,
-            release_type: release_type_from_cf(file.release_type),
+            release_type: ReleaseType::from_cf(file.release_type),
             game_versions,
             loaders,
             date_published: file.file_date,

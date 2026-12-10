@@ -133,6 +133,14 @@ impl ReleaseType {
             Self::Beta => "Beta",
         }
     }
+
+    pub fn from_cf(code: u32) -> Self {
+        match code {
+            2 => Self::Beta,
+            3 => Self::Alpha,
+            _ => Self::Release,
+        }
+    }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
