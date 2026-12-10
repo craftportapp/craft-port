@@ -339,6 +339,73 @@ pub async fn fetch_versions_by_sha1_with_base_url(
     Ok(results)
 }
 
+/// This is limited by the API. The latest version is returned and the ReleaseType cannot be determined.
+/// For non-release, need to manually check the latest release.
+pub async fn fetch_latest_versions(
+    client: &reqwest::Client,
+    hashes: &[String],
+    loaders: &[&str],
+    game_versions: &[&str],
+) -> Result<HashMap<String, ProjectVersion>> {
+    fetch_latest_versions_with_base_url(
+        client,
+        hashes,
+        loaders,
+        game_versions,
+        MODRINTH_API_BASE_URL,
+    )
+    .await
+}
+
+async fn fetch_latest_versions_with_base_url(
+    client: &reqwest::Client,
+    hashes: &[String],
+    loaders: &[&str],
+    game_versions: &[&str],
+    base_url: &str,
+) -> Result<HashMap<String, ProjectVersion>> {
+    if hashes.is_empty() {
+        return Ok(HashMap::new());
+    }
+
+    let mut unique: Vec<String> = hashes
+        .iter()
+        .map(|h| h.trim().to_ascii_lowercase())
+        .filter(|h| !h.is_empty())
+        .collect();
+    unique.sort_unstable();
+    unique.dedup();
+
+    if unique.is_empty() {
+        return Ok(HashMap::new());
+    }
+
+    let url = format!("{}/version_files/update", base_url.trim_end_matches('/'));
+    let mut results = HashMap::new();
+
+    for chunk in unique.chunks(VERSION_FILES_BATCH_SIZE) {
+        let body = serde_json::json!({
+          "hashes": chunk,
+            "algorithm": "sha1",
+            "loaders": loaders,
+            "game_versions": game_versions,
+        });
+
+        let batch: HashMap<String, ProjectVersion> = client
+            .post(&url)
+            .json(&body)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+
+        results.extend(batch);
+    }
+
+    Ok(results)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectDetail {
     pub id: String,

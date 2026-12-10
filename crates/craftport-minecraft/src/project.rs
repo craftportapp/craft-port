@@ -141,6 +141,14 @@ impl ReleaseType {
             _ => Self::Release,
         }
     }
+
+    pub fn allow_update_to(self, candidate: Self) -> bool {
+        match self {
+            Self::Release => matches!(candidate, Self::Release),
+            Self::Beta => matches!(candidate, Self::Release | Self::Beta),
+            Self::Alpha => true,
+        }
+    }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

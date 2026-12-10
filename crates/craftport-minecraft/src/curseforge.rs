@@ -801,6 +801,130 @@ pub async fn fetch_fingerprints_with_base_url(
     Ok(results)
 }
 
+/// Batch-queries the latest release, beta, and alpha versions for the given mod IDs.
+pub async fn fetch_latest_versions(
+    client: &reqwest::Client,
+    mod_ids: &[u64],
+    loaders: &[&str],
+    game_versions: &[&str],
+) -> Result<HashMap<u64, Vec<ModFile>>> {
+    fetch_latest_versions_with_base_url(
+        client,
+        mod_ids,
+        loaders,
+        game_versions,
+        CURSEFORGE_API_BASE_URL,
+    )
+    .await
+}
+
+async fn fetch_latest_versions_with_base_url(
+    client: &reqwest::Client,
+    mod_ids: &[u64],
+    loaders: &[&str],
+    game_versions: &[&str],
+    base_url: &str,
+) -> Result<HashMap<u64, Vec<ModFile>>> {
+    if mod_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+
+    let api_key = require_api_key()?;
+
+    let mut unique: Vec<u64> = mod_ids.to_vec();
+    unique.sort_unstable();
+    unique.dedup();
+
+    let has_loader_filter = loaders.iter().any(|l| !l.trim().is_empty());
+    let mut loader_ids: Vec<u32> = loaders.iter().filter_map(|l| mod_loader_type(l)).collect();
+    loader_ids.sort_unstable();
+    loader_ids.dedup();
+
+    if has_loader_filter && loader_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+
+    let mods_url = format!("{}/mods", base_url.trim_end_matches('/'));
+    let mut projects = Vec::with_capacity(unique.len());
+
+    for chunk in unique.chunks(BATCH_CHUNK_SIZE) {
+        let body = serde_json::json!({ "modIds": chunk });
+        let resp: DataResponse<Vec<ModInfo>> = client
+            .post(&mods_url)
+            .header("x-api-key", &api_key)
+            .header(reqwest::header::ACCEPT, "application/json")
+            .json(&body)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+
+        projects.extend(resp.data);
+    }
+
+    let mut file_ids = Vec::new();
+    for info in &projects {
+        let mut best_by_channel = [None; 3]; // 0 = Release, 1 = Beta, 2 = 	Alpha
+
+        for idx in &info.latest_files_indexes {
+            let mc_ok = game_versions.is_empty()
+                || idx
+                    .game_version
+                    .as_deref()
+                    .is_some_and(|v| game_versions.contains(&v.trim()));
+            let loader_ok =
+                loader_ids.is_empty() || idx.mod_loader.is_some_and(|id| loader_ids.contains(&id));
+
+            if !mc_ok || !loader_ok {
+                continue;
+            }
+
+            let slot = match ReleaseType::from_cf(idx.release_type) {
+                ReleaseType::Release => 0,
+                ReleaseType::Beta => 1,
+                ReleaseType::Alpha => 2,
+            };
+
+            // Directly use the increasing file id to determine whether it is the latest
+            if best_by_channel[slot].is_none_or(|cur| idx.file_id > cur) {
+                best_by_channel[slot] = Some(idx.file_id);
+            }
+        }
+
+        file_ids.extend(best_by_channel.into_iter().flatten());
+    }
+
+    if file_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    file_ids.sort_unstable();
+    file_ids.dedup();
+
+    let files_url = format!("{}/mods/files", base_url.trim_end_matches('/'));
+    let mut results: HashMap<u64, Vec<ModFile>> = HashMap::new();
+
+    for chunk in file_ids.chunks(BATCH_CHUNK_SIZE) {
+        let body = serde_json::json!({ "fileIds": chunk });
+        let resp: DataResponse<Vec<ModFile>> = client
+            .post(&files_url)
+            .header("x-api-key", &api_key)
+            .header(reqwest::header::ACCEPT, "application/json")
+            .json(&body)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+
+        for file in resp.data {
+            results.entry(file.mod_id).or_default().push(file);
+        }
+    }
+
+    Ok(results)
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;

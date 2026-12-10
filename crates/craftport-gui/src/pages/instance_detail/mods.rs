@@ -1900,6 +1900,7 @@ mod tests {
             website_url: Some("https://example.com/mod".to_string()),
             release_type: ReleaseType::Release,
             date_published: "0".to_string(),
+            sha1: "13123".to_string(),
         }
     }
 
