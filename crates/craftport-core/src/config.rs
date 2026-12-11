@@ -63,6 +63,12 @@ pub struct LauncherConfig {
     pub use_system_native_libs: bool,
     /// Uses the system memory allocator.
     pub use_system_allocator: bool,
+    /// The width of the window
+    pub window_width: i32,
+    /// The height of the window
+    pub window_height: i32,
+    /// Whether the window is maximized
+    pub window_maximized: bool,
 }
 
 impl Default for LauncherConfig {
@@ -85,6 +91,9 @@ impl Default for LauncherConfig {
             auto_memory: true,
             use_system_native_libs: false,
             use_system_allocator: false,
+            window_width: 860,
+            window_height: 540,
+            window_maximized: false,
         }
     }
 }
@@ -130,6 +139,9 @@ impl LauncherConfig {
             auto_memory: true,
             use_system_native_libs: is_musl && !is_flatpak(),
             use_system_allocator: is_musl,
+            window_width: 860,
+            window_height: 540,
+            window_maximized: false,
         }
     }
 
@@ -307,6 +319,9 @@ mod tests {
                     auto_memory: !enable_offline,
                     use_system_native_libs: enable_offline,
                     use_system_allocator: enable_offline,
+                    window_width: 860,
+                    window_height: 540,
+                    window_maximized: false,
                 };
 
                 let toml_str = toml::to_string_pretty(&config).expect("failed to serialize config");

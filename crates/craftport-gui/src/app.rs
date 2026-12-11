@@ -1,7 +1,13 @@
 // SPDX-FileCopyrightText: 2026 The Craft Port Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::{collections::HashSet, path::PathBuf, str::FromStr, sync::Arc, time::Duration};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    str::FromStr,
+    sync::Arc,
+    time::Duration,
+};
 
 use crate::{
     i18n::{LocalizeError, apply_language},
@@ -117,6 +123,34 @@ impl FromStr for NavPage {
             "settings" => Ok(Self::Settings),
             "tasks" => Ok(Self::Tasks),
             _ => Err(()),
+        }
+    }
+}
+
+fn save_window_state(
+    config: &SharedState<LauncherConfig>,
+    path: &Path,
+    width: i32,
+    height: i32,
+    maximized: bool,
+) {
+    let changed = {
+        let cfg = config.read();
+        let size_changed =
+            width > 0 && height > 0 && (cfg.window_width != width || cfg.window_height != height);
+        size_changed || cfg.window_maximized != maximized
+    };
+
+    if changed {
+        let mut cfg = config.write();
+        if width > 0 && height > 0 {
+            cfg.window_width = width;
+            cfg.window_height = height;
+        }
+        cfg.window_maximized = maximized;
+
+        if let Err(err) = cfg.save(path) {
+            error!("Failed to save window configuration: {err}");
         }
     }
 }
@@ -680,6 +714,18 @@ impl SimpleComponent for AppModel {
         let stack = &model.stack;
         let widgets = view_output!();
 
+        root.connect_close_request({
+            let config = Arc::clone(&model.config);
+            let config_path = model.dirs.config_file();
+            move |win| {
+                let (width, height) = win.default_size();
+                // Synchronous, ensuring the write succeeds
+                save_window_state(&config, &config_path, width, height, win.is_maximized());
+                // Continue closing
+                gtk::glib::Propagation::Proceed
+            }
+        });
+
         model.stack.connect_visible_child_name_notify({
             let sender = sender.clone();
             let split_view = widgets.split_view.clone();
@@ -743,7 +789,15 @@ impl SimpleComponent for AppModel {
                 self.toast_overlay.add_toast(toast);
             }
             AppMsg::Quit => {
-                relm4::main_application().quit();
+                if let Some(win) = self
+                    .toast_overlay
+                    .root()
+                    .and_then(|r| r.downcast::<gtk::Window>().ok())
+                {
+                    win.close();
+                } else {
+                    relm4::main_application().quit();
+                }
             }
             AppMsg::StartMicrosoftLogin => {
                 self.ms_login.emit(MsLoginInput::Start);
