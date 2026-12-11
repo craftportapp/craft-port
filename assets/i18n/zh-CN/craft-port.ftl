@@ -545,10 +545,24 @@ instance-mods-action-disable = 禁用
 instance-mods-action-enable = 启用
 # Source: Select All
 instance-mods-action-select-all = 全选
+# Source: { $count } mod updates require manual download
+instance-mods-banner-manual-updates = 有 { $count } 个模组更新需要手动下载
+# Source: Update All
+instance-mods-banner-update-all = 全部更新
+# Source: { $count } mod updates available
+instance-mods-banner-updates-available = 有 { $count } 个模组可更新
+# Source: Updating mods ({ $done }/{ $total })...
+instance-mods-banner-updating = 正在更新模组（{ $done }/{ $total }）...
 # Source: Import Mods
 instance-mods-button-import = 导入模组
 # Source: Retry
 instance-mods-button-retry = 重试
+# Source: Check Updates
+instance-mods-check-updates = 检查更新
+# Source: Check for mod updates
+instance-mods-check-updates-tooltip = 检查模组更新
+# Source: Checking...
+instance-mods-checking-updates = 正在检查...
 # Source: Are you sure you want to delete { $count } selected mods?
 instance-mods-delete-dialog-body-multiple = 确定要删除已选中的 { $count } 个模组吗？
 # Source: Are you sure you want to delete "{ $name }"?
@@ -619,8 +633,28 @@ instance-mods-toast-import-skipped = 已跳过 { $count } 个当前实例中已�
 instance-mods-toast-imported-count = 已导入 { $count } 个模组
 # Source: Imported { $succeeded } mods, { $failed } failed
 instance-mods-toast-imported-partial = 已导入 { $succeeded } 个模组，{ $failed } 个失败
+# Source: Opened download page for { $file }. Drop the downloaded .jar here to update.
+instance-mods-toast-manual-update = 已打开 { $file } 的下载页面，请将下载的 .jar 拖入此处以完成更新。
+# Source: Failed to open browser: { $err }
+instance-mods-toast-open-url-failed = 打开浏览器失败：{ $err }
+# Source: All mods are up to date
+instance-mods-toast-up-to-date = 所有模组均已是最新版本
+# Source: Failed to update mods
+instance-mods-toast-update-failed = 更新模组失败
+# Source: { $count } mod updates failed
+instance-mods-toast-update-failed-count = { $count } 个模组更新失败
+# Source: Updated { $count } mods
+instance-mods-toast-updated-count = 已更新 { $count } 个模组
+# Source: Updated { $succeeded } mods, { $failed } failed
+instance-mods-toast-updated-partial = 已更新 { $succeeded } 个模组，{ $failed } 个失败
+# Source: Updated { $name }
+instance-mods-toast-updated-single = 已更新 { $name }
 # Source: Delete mod
 instance-mods-tooltip-delete = 删除模组
+# Source: Open download page ({ $version })
+instance-mods-tooltip-manual-update = 打开下载页面（{ $version }）
+# Source: Update to { $version }
+instance-mods-tooltip-update = 更新到 { $version }
 # Source: Vanilla instances do not support mods. Use Fabric, Quilt, Forge, or NeoForge instead.
 instance-mods-unsupported-description = 原版实例不支持模组，请改用 Fabric、Quilt、Forge 或 NeoForge。
 # Source: Mods Not Supported
@@ -1015,6 +1049,10 @@ tasks-group-running = 进行中
 tasks-install-instance = 安装 { $version }
 # Source: Install Java { $major } ({ $provider })
 tasks-install-java = 安装 Java { $major }（{ $provider }）
+# Source: Downloading mod
+tasks-stage-downloading-mod = 正在下载模组
+# Source: Updating mods
+tasks-stage-updating-mods = 正在更新模组
 # Source: Cancelled
 tasks-subtitle-cancelled = 已取消
 # Source: Completed
@@ -1027,6 +1065,10 @@ tasks-subtitle-failed = 失败
 tasks-subtitle-stage = 阶段 { $current }/{ $total } · { $label }
 # Source: Starting...
 tasks-subtitle-starting = 正在开始...
+# Source: Update { $name }
+tasks-update-mod = 更新 { $name }
+# Source: Update mods ({ $instance })
+tasks-update-mods = 更新模组（{ $instance }）
 # Source: Username (e.g. Steve)
 username-entry-placeholder-text = 用户名（例如 Steve）
 # Source: Old

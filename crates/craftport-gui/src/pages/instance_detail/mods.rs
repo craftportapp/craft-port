@@ -34,11 +34,14 @@ use craftport_core::{
     task::TaskManager,
 };
 
-use gtk::prelude::*;
+use gtk::{gio, prelude::*};
 
 use libadwaita::prelude::*;
 use relm4::{
-    Component, ComponentParts, ComponentSender, SharedState, adw, tokio::sync::Notify,
+    Component, ComponentParts, ComponentSender, SharedState,
+    actions::{RelmAction, RelmActionGroup},
+    adw,
+    tokio::sync::Notify,
     typed_view::list::TypedListView,
 };
 use tracing::{error, warn};
@@ -51,6 +54,9 @@ use crate::{
 };
 
 const METADATA_LOOKUP_BATCH_SIZE: usize = 30;
+
+relm4::new_action_group!(ModsActionGroup, "mods");
+relm4::new_stateless_action!(UpdateAllAction, ModsActionGroup, "update-all");
 
 /// Archive of updated status
 #[derive(Default)]
@@ -259,6 +265,8 @@ pub struct ModsPage {
 
     update_states: Rc<RefCell<HashMap<String, InstanceUpdateState>>>,
     update_notify: Rc<Notify>,
+
+    update_all_action: gio::SimpleAction,
 }
 
 impl ModsPage {
@@ -1397,15 +1405,20 @@ impl Component for ModsPage {
                     },
                 },
 
+                // Update banner
                 adw::Banner {
+                    add_css_class: "update-banner",
+                    set_action_name: Some("mods.update-all"),
                     #[watch]
                     set_revealed: model.banner_revealed(),
                     #[watch]
                     set_title: &model.banner_title(),
                     #[watch]
                     set_button_label: model.banner_button_label().as_deref(),
+                    set_button_style: adw::BannerButtonStyle::Suggested,
                     connect_button_clicked => ModsInput::UpdateAll,
                 },
+
 
                 // Top search, filter, refresh, and selection-mode toolbar
                 adw::Clamp {
@@ -1638,7 +1651,7 @@ impl Component for ModsPage {
                         connect_clicked => ModsInput::SetSelectedEnabled(true),
                     },
 
-                }
+                },
 
             },
 
@@ -1646,6 +1659,12 @@ impl Component for ModsPage {
             set_visible_child_name: if model.is_vanilla() { "unsupported" } else { "supported" },
 
         },
+    }
+
+    fn post_view() {
+        model
+            .update_all_action
+            .set_enabled(!model.is_busy() && !model.is_checking_updates());
     }
 
     fn init(
@@ -1677,6 +1696,17 @@ impl Component for ModsPage {
         init.config
             .subscribe(sender.input_sender(), |_| ModsInput::Refresh);
 
+        let update_all = {
+            let sender = sender.clone();
+            RelmAction::<UpdateAllAction>::new_stateless(move |_| {
+                sender.input(ModsInput::UpdateAll);
+            })
+        };
+        let update_all_action = update_all.gio_action().clone();
+        let mut group = RelmActionGroup::<ModsActionGroup>::new();
+        group.add_action(update_all);
+        group.register_for_widget(&root);
+
         let model = Self {
             instances: init.instances,
             bulk_client: init.bulk_client,
@@ -1698,6 +1728,7 @@ impl Component for ModsPage {
             metadata_notify: Rc::new(Notify::new()),
             update_states: Rc::new(RefCell::new(HashMap::new())),
             update_notify: Rc::new(Notify::new()),
+            update_all_action,
         };
 
         let selection_toggle = &model.selection_toggle;
@@ -1746,7 +1777,11 @@ impl Component for ModsPage {
                 // No need to spawn a list-loading task here, since one already runs on enter.
             }
             ModsInput::Reload => {
-                if !self.is_vanilla() && !self.is_busy() {
+                // Do not call the is busy function directly
+                if !self.is_vanilla()
+                    && !self.busy
+                    && (self.state == LoadState::Idle || !self.is_busy())
+                {
                     self.spawn_load(&sender);
                 }
             }
