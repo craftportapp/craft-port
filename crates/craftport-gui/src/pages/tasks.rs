@@ -592,21 +592,36 @@ mod tests {
     #[test]
     fn test_task_row_actions_and_error_text() {
         let running = make_row(vec![], TaskState::Running, None);
+        assert!(matches!(running.primary_action(), TaskRowOutput::Cancel));
         assert_eq!(running.primary_icon(), "process-stop-symbolic");
         assert_eq!(running.primary_tooltip(), "Cancel");
         assert_eq!(running.error_text(), "");
 
         let failed = make_row(vec![], TaskState::Failed("IO error".to_string()), None);
+        assert!(matches!(failed.primary_action(), TaskRowOutput::Retry));
         assert_eq!(failed.primary_icon(), "view-refresh-symbolic");
         assert_eq!(failed.primary_tooltip(), "Retry");
         assert_eq!(failed.error_text(), "IO error");
 
+        let mut failed_non_retryable =
+            make_row(vec![], TaskState::Failed("IO error".to_string()), None);
+        failed_non_retryable.snap.retryable = false;
+        assert!(matches!(
+            failed_non_retryable.primary_action(),
+            TaskRowOutput::Dismiss
+        ));
+        assert_eq!(failed_non_retryable.primary_icon(), "user-trash-symbolic");
+        assert_eq!(failed_non_retryable.primary_tooltip(), "Remove");
+        assert_eq!(failed_non_retryable.error_text(), "IO error");
+
         let succeeded = make_row(vec![], TaskState::Succeeded, Some(3));
+        assert!(matches!(succeeded.primary_action(), TaskRowOutput::Dismiss));
         assert_eq!(succeeded.primary_icon(), "user-trash-symbolic");
         assert_eq!(succeeded.primary_tooltip(), "Remove");
         assert_eq!(succeeded.error_text(), "");
 
         let cancelled = make_row(vec![], TaskState::Cancelled, Some(3));
+        assert!(matches!(cancelled.primary_action(), TaskRowOutput::Dismiss));
         assert_eq!(cancelled.primary_icon(), "user-trash-symbolic");
         assert_eq!(cancelled.primary_tooltip(), "Remove");
         assert_eq!(cancelled.error_text(), "");

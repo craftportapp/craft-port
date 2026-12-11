@@ -583,3 +583,45 @@ impl RelmListItem for ModRowItem {
         *widgets.bound_jar.borrow_mut() = None;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use craftport_minecraft::{ProjectHost, ReleaseType};
+
+    use super::*;
+
+    fn sample_update(current_version: &str, latest_version: &str) -> ModUpdate {
+        ModUpdate {
+            entry: ModEntry {
+                file_name: "sodium-1.0.jar".to_string(),
+                display_name: "sodium-1.0".to_string(),
+                path: PathBuf::from("/mods/sodium-1.0.jar"),
+                enabled: true,
+                size: 1024,
+                jar_name: "sodium-1.0.jar".to_string(),
+            },
+            host: ProjectHost::Modrinth,
+            project_id: "proj-1".to_string(),
+            title: "Sodium".to_string(),
+            current_version: current_version.to_string(),
+            latest_version: latest_version.to_string(),
+            latest_release_type: ReleaseType::Release,
+            download: ModUpdateDownload::Manual {
+                page_url: "https://example.com".to_string(),
+                filename: "sodium-2.0.jar".to_string(),
+            },
+        }
+    }
+
+    #[test]
+    fn test_format_update_badge() {
+        assert_eq!(
+            format_update_badge(&sample_update("1.0.0", "2.0.0")),
+            "1.0.0 → 2.0.0"
+        );
+        assert_eq!(format_update_badge(&sample_update("", "2.0.0")), "2.0.0");
+        assert_eq!(format_update_badge(&sample_update("   ", "2.0.0")), "2.0.0");
+    }
+}

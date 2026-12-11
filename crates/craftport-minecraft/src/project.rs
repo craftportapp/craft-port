@@ -437,4 +437,25 @@ mod tests {
         let ids_1_19_2: Vec<&str> = groups[2].1.iter().map(|v| v.id.as_str()).collect();
         assert_eq!(ids_1_19_2, vec!["v-old"]);
     }
+
+    #[test]
+    fn test_release_type_from_cf_and_allow_update_to() {
+        assert_eq!(ReleaseType::from_cf(0), ReleaseType::Release);
+        assert_eq!(ReleaseType::from_cf(1), ReleaseType::Release);
+        assert_eq!(ReleaseType::from_cf(2), ReleaseType::Beta);
+        assert_eq!(ReleaseType::from_cf(3), ReleaseType::Alpha);
+        assert_eq!(ReleaseType::from_cf(99), ReleaseType::Release);
+
+        assert!(ReleaseType::Release.allow_update_to(ReleaseType::Release));
+        assert!(!ReleaseType::Release.allow_update_to(ReleaseType::Beta));
+        assert!(!ReleaseType::Release.allow_update_to(ReleaseType::Alpha));
+
+        assert!(ReleaseType::Beta.allow_update_to(ReleaseType::Release));
+        assert!(ReleaseType::Beta.allow_update_to(ReleaseType::Beta));
+        assert!(!ReleaseType::Beta.allow_update_to(ReleaseType::Alpha));
+
+        assert!(ReleaseType::Alpha.allow_update_to(ReleaseType::Release));
+        assert!(ReleaseType::Alpha.allow_update_to(ReleaseType::Beta));
+        assert!(ReleaseType::Alpha.allow_update_to(ReleaseType::Alpha));
+    }
 }

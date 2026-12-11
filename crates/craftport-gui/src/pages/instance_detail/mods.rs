@@ -2606,4 +2606,73 @@ mod tests {
             "Imported 1 mods, 1 failed"
         );
     }
+
+    #[test]
+    fn test_format_batch_update_toast() {
+        let all_ok = BatchModUpdateResult {
+            succeeded: vec![
+                ("a.jar".to_string(), sample_entry("a-2.jar", "a-2", true)),
+                ("b.jar".to_string(), sample_entry("b-2.jar", "b-2", true)),
+            ],
+            manual: Vec::new(),
+            failed: Vec::new(),
+        };
+        assert_eq!(
+            strip_bidi_isolates(&ModsPage::format_batch_update_toast(&all_ok)),
+            "Updated 2 mods"
+        );
+
+        let single_failed = BatchModUpdateResult {
+            succeeded: Vec::new(),
+            manual: Vec::new(),
+            failed: vec![(
+                "missing.jar".to_string(),
+                CoreError::ModNotFound {
+                    name: "missing.jar".to_string(),
+                },
+            )],
+        };
+        assert_eq!(
+            strip_bidi_isolates(&ModsPage::format_batch_update_toast(&single_failed)),
+            "Failed to find mod missing.jar"
+        );
+
+        let multi_failed = BatchModUpdateResult {
+            succeeded: Vec::new(),
+            manual: Vec::new(),
+            failed: vec![
+                (
+                    "a.jar".to_string(),
+                    CoreError::ModNotFound {
+                        name: "a.jar".to_string(),
+                    },
+                ),
+                (
+                    "b.jar".to_string(),
+                    CoreError::ModNotFound {
+                        name: "b.jar".to_string(),
+                    },
+                ),
+            ],
+        };
+        assert_eq!(
+            strip_bidi_isolates(&ModsPage::format_batch_update_toast(&multi_failed)),
+            "2 mod updates failed"
+        );
+
+        let partial = BatchModUpdateResult {
+            succeeded: vec![("a.jar".to_string(), sample_entry("a-2.jar", "a-2", true))],
+            manual: Vec::new(),
+            failed: vec![(
+                "b.jar".to_string(),
+                CoreError::ModNotFound {
+                    name: "b.jar".to_string(),
+                },
+            )],
+        };
+        assert_eq!(
+            strip_bidi_isolates(&ModsPage::format_batch_update_toast(&partial)),
+            "Updated 1 mods, 1 failed"
+        );
+    }
 }
