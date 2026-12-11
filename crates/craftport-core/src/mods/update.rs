@@ -296,7 +296,7 @@ async fn check_curseforge_updates(
     Ok(updates)
 }
 
-/// Check whether the mod has a new version and return the key as the name of the jar (remove the .disable one)
+/// Check whether the mod has a new version and return the key as the name of the jar (remove the .disabled one)
 pub async fn check_mod_updates(
     client: &reqwest::Client,
     entries: &[ModEntry],

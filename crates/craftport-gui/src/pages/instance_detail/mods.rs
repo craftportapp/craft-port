@@ -660,7 +660,7 @@ impl ModsPage {
                 .is_some_and(|item| item.borrow().entry.file_name == file_name)
         })
     }
-    /// Search based on jar name, ignore .disable
+    /// Search based on jar name, ignore .disabled
     fn find_mod_index_by_jar(&self, jar_name: &str) -> Option<u32> {
         (0..self.mod_list.len()).find(|&i| {
             self.mod_list
@@ -1141,7 +1141,7 @@ impl ModsPage {
         }
 
         self.tasks
-            .submit(title, stage_labels, move |task_id, task_mgr| {
+            .submit_once(title, stage_labels, move |task_id, task_mgr| {
                 let client = client.clone();
                 let mods_dir = mods_dir.clone();
                 let updates = updates.clone();
@@ -1239,10 +1239,7 @@ impl ModsPage {
                     &page_url,
                     gtk::gio::AppLaunchContext::NONE,
                 ) {
-                    error!(
-                        "Failed to open CurseForge download page
-    			'{page_url}': {err}"
-                    );
+                    error!("Failed to open CurseForge download page '{page_url}': {err}");
                     let _ = sender.output(ModsOutput::ShowToast(t!(
                         "instance-mods-toast-open-url-failed",
                         "Failed to open browser: {err}",
@@ -1298,7 +1295,7 @@ impl ModsPage {
         let title = t!("tasks-update-mod", "Update {name}", name = update.title);
 
         self.tasks
-            .submit(title, stage_labels, move |task_id, task_mgr| {
+            .submit_once(title, stage_labels, move |task_id, task_mgr| {
                 let client = client.clone();
                 let mods_dir = mods_dir.clone();
                 let entry = update.entry.clone();
@@ -1416,7 +1413,6 @@ impl Component for ModsPage {
                     #[watch]
                     set_button_label: model.banner_button_label().as_deref(),
                     set_button_style: adw::BannerButtonStyle::Suggested,
-                    connect_button_clicked => ModsInput::UpdateAll,
                 },
 
 
@@ -1662,9 +1658,9 @@ impl Component for ModsPage {
     }
 
     fn post_view() {
-        model
-            .update_all_action
-            .set_enabled(!model.is_busy() && !model.is_checking_updates());
+        model.update_all_action.set_enabled(
+            !model.is_busy() && !model.is_checking_updates() && !model.selection_toggle.is_active(),
+        );
     }
 
     fn init(
@@ -1908,18 +1904,18 @@ impl Component for ModsPage {
                 instance_id,
                 progress,
             } => {
-                let mut is_updating_entry = false;
+                let mut has_updated_entry = false;
                 if let Some(state) = self.update_states.borrow_mut().get_mut(&instance_id) {
                     state.updating.remove(&progress.jar_name);
                     state.batch_updating = Some((progress.completed, progress.total));
                     if progress.entry.is_some() {
                         state.updates.remove(&progress.jar_name);
-                        is_updating_entry = true;
+                        has_updated_entry = true;
                     }
                 }
 
                 if self.current.as_deref() == Some(instance_id.as_str()) {
-                    if is_updating_entry
+                    if has_updated_entry
                         && let Some(new_entry) = progress.entry
                         && let Some(pos) = self.find_mod_index_by_jar(&progress.jar_name)
                     {

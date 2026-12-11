@@ -118,7 +118,7 @@ impl InstanceDetail {
         Ok(())
     }
 
-    fn show_is_mods_page(&self) -> bool {
+    fn show_mods_actions(&self) -> bool {
         if self.current_page != NavPage::Mods {
             return false;
         }
@@ -214,7 +214,7 @@ impl SimpleComponent for InstanceDetail {
                     add_top_bar = &adw::HeaderBar {
                         pack_end = &gtk::Button {
                             #[watch]
-                            set_visible: model.show_is_mods_page(),
+                            set_visible: model.show_mods_actions(),
                             #[watch]
                             set_tooltip_text: Some(&t!(
                                 "instance-mods-import-tooltip",
@@ -232,7 +232,7 @@ impl SimpleComponent for InstanceDetail {
 
                         pack_end = &gtk::Button {
                             #[watch]
-                            set_visible: model.show_is_mods_page(),
+                            set_visible: model.show_mods_actions(),
                             #[watch]
                             set_sensitive: !model.checking_updates,
                             #[watch]

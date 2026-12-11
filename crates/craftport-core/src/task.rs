@@ -95,6 +95,8 @@ pub struct TaskSnapshot {
     pub state: TaskState,
     /// The total time spent on this task
     pub elapsed_secs: Option<u64>,
+
+    pub retryable: bool,
 }
 
 /// Point-in-time snapshot of a single stage inside a task.
@@ -232,15 +234,14 @@ impl TaskManager {
         }
     }
 
-    pub fn submit<F, Fut>(
+    fn submit_with_retryable<F, Fut>(
         self: &Arc<Self>,
         title: impl Into<String>,
         stage_labels: Vec<String>,
+        retryable: bool,
         run: F,
     ) -> TaskId
     where
-        // Stereotyped writing
-        // It is no match for concept
         F: Fn(TaskId, Arc<Self>) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<(), String>> + Send + 'static,
     {
@@ -264,6 +265,7 @@ impl TaskManager {
             stages,
             state: TaskState::Running,
             elapsed_secs: None,
+            retryable,
         };
 
         let run = Arc::new(run);
@@ -296,6 +298,36 @@ impl TaskManager {
         );
 
         id
+    }
+
+    pub fn submit<F, Fut>(
+        self: &Arc<Self>,
+        title: impl Into<String>,
+        stage_labels: Vec<String>,
+        run: F,
+    ) -> TaskId
+    where
+        // Stereotyped writing
+        // It is no match for concept
+        F: Fn(TaskId, Arc<Self>) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<(), String>> + Send + 'static,
+    {
+        self.submit_with_retryable(title, stage_labels, true, run)
+    }
+
+    pub fn submit_once<F, Fut>(
+        self: &Arc<Self>,
+        title: impl Into<String>,
+        stage_labels: Vec<String>,
+        run: F,
+    ) -> TaskId
+    where
+        // Stereotyped writing
+        // It is no match for concept
+        F: Fn(TaskId, Arc<Self>) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<(), String>> + Send + 'static,
+    {
+        self.submit_with_retryable(title, stage_labels, false, run)
     }
 
     fn finish(&self, id: TaskId, result: Result<(), String>) {
@@ -363,6 +395,10 @@ impl TaskManager {
         let Some(record) = tasks.get_mut(&id) else {
             return;
         };
+
+        if !record.snapshot.retryable {
+            return;
+        }
 
         if !matches!(
             record.snapshot.state,
