@@ -280,8 +280,6 @@ impl SimpleComponent for AppModel {
         #[root]
         adw::ApplicationWindow {
             set_title: Some("Craft Port"),
-            set_default_width: 860,
-            set_default_height: 540,
 
             add_controller = gtk::DropTarget::new(
                 gtk::glib::Type::INVALID,
@@ -713,6 +711,28 @@ impl SimpleComponent for AppModel {
         let toast_overlay = &model.toast_overlay;
         let stack = &model.stack;
         let widgets = view_output!();
+
+        let (window_width, window_height, window_maximized) = {
+            let cfg = model.config.read();
+            let defaults = LauncherConfig::default();
+            (
+                if cfg.window_width > 0 {
+                    cfg.window_width
+                } else {
+                    defaults.window_width
+                },
+                if cfg.window_height > 0 {
+                    cfg.window_height
+                } else {
+                    defaults.window_height
+                },
+                cfg.window_maximized,
+            )
+        };
+        root.set_default_size(window_width, window_height);
+        if window_maximized {
+            root.maximize();
+        }
 
         root.connect_close_request({
             let config = Arc::clone(&model.config);
