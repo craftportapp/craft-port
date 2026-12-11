@@ -1,7 +1,13 @@
 // SPDX-FileCopyrightText: 2026 The Craft Port Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::{collections::HashSet, path::PathBuf, str::FromStr, sync::Arc, time::Duration};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    str::FromStr,
+    sync::Arc,
+    time::Duration,
+};
 
 use crate::{
     i18n::{LocalizeError, apply_language},
@@ -117,6 +123,34 @@ impl FromStr for NavPage {
             "settings" => Ok(Self::Settings),
             "tasks" => Ok(Self::Tasks),
             _ => Err(()),
+        }
+    }
+}
+
+fn save_window_state(
+    config: &SharedState<LauncherConfig>,
+    path: &Path,
+    width: i32,
+    height: i32,
+    maximized: bool,
+) {
+    let changed = {
+        let cfg = config.read();
+        let size_changed =
+            width > 0 && height > 0 && (cfg.window_width != width || cfg.window_height != height);
+        size_changed || cfg.window_maximized != maximized
+    };
+
+    if changed {
+        let mut cfg = config.write();
+        if width > 0 && height > 0 {
+            cfg.window_width = width;
+            cfg.window_height = height;
+        }
+        cfg.window_maximized = maximized;
+
+        if let Err(err) = cfg.save(path) {
+            error!("Failed to save window configuration: {err}");
         }
     }
 }
@@ -246,8 +280,6 @@ impl SimpleComponent for AppModel {
         #[root]
         adw::ApplicationWindow {
             set_title: Some("Craft Port"),
-            set_default_width: 860,
-            set_default_height: 540,
 
             add_controller = gtk::DropTarget::new(
                 gtk::glib::Type::INVALID,
@@ -680,6 +712,40 @@ impl SimpleComponent for AppModel {
         let stack = &model.stack;
         let widgets = view_output!();
 
+        let (window_width, window_height, window_maximized) = {
+            let cfg = model.config.read();
+            let defaults = LauncherConfig::default();
+            (
+                if cfg.window_width > 0 {
+                    cfg.window_width
+                } else {
+                    defaults.window_width
+                },
+                if cfg.window_height > 0 {
+                    cfg.window_height
+                } else {
+                    defaults.window_height
+                },
+                cfg.window_maximized,
+            )
+        };
+        root.set_default_size(window_width, window_height);
+        if window_maximized {
+            root.maximize();
+        }
+
+        root.connect_close_request({
+            let config = Arc::clone(&model.config);
+            let config_path = model.dirs.config_file();
+            move |win| {
+                let (width, height) = win.default_size();
+                // Synchronous, ensuring the write succeeds
+                save_window_state(&config, &config_path, width, height, win.is_maximized());
+                // Continue closing
+                gtk::glib::Propagation::Proceed
+            }
+        });
+
         model.stack.connect_visible_child_name_notify({
             let sender = sender.clone();
             let split_view = widgets.split_view.clone();
@@ -743,7 +809,15 @@ impl SimpleComponent for AppModel {
                 self.toast_overlay.add_toast(toast);
             }
             AppMsg::Quit => {
-                relm4::main_application().quit();
+                if let Some(win) = self
+                    .toast_overlay
+                    .root()
+                    .and_then(|r| r.downcast::<gtk::Window>().ok())
+                {
+                    win.close();
+                } else {
+                    relm4::main_application().quit();
+                }
             }
             AppMsg::StartMicrosoftLogin => {
                 self.ms_login.emit(MsLoginInput::Start);
@@ -1137,5 +1211,72 @@ mod tests {
             menu_item_string_attr(&app_section, 0, gtk::gio::MENU_ATTRIBUTE_ACTION).as_deref(),
             Some("win.about")
         );
+    }
+
+    #[test]
+    fn test_save_window_state_persists_changed_size_and_maximized() {
+        let temp = craftport_common::fs::TempDirGuard::create_in_temp("window_state_save")
+            .expect("failed to create temp test dir");
+        let config_path = temp.path().join("config.toml");
+
+        let config = SharedState::<LauncherConfig>::new();
+        *config.write() = LauncherConfig::default();
+
+        save_window_state(&config, &config_path, 1280, 720, true);
+
+        let guard = config.read();
+        assert_eq!(guard.window_width, 1280);
+        assert_eq!(guard.window_height, 720);
+        assert!(guard.window_maximized);
+
+        let loaded =
+            LauncherConfig::load_or_recommended(&config_path).expect("failed to load saved config");
+        assert_eq!(loaded.window_width, 1280);
+        assert_eq!(loaded.window_height, 720);
+        assert!(loaded.window_maximized);
+    }
+
+    #[test]
+    fn test_save_window_state_skips_write_when_unchanged() {
+        let temp = craftport_common::fs::TempDirGuard::create_in_temp("window_state_unchanged")
+            .expect("failed to create temp test dir");
+        let config_path = temp.path().join("config.toml");
+
+        let config = SharedState::<LauncherConfig>::new();
+        *config.write() = LauncherConfig::default();
+
+        save_window_state(&config, &config_path, 860, 540, false);
+
+        assert!(!config_path.exists());
+    }
+
+    #[test]
+    fn test_save_window_state_ignores_non_positive_dimensions() {
+        let temp = craftport_common::fs::TempDirGuard::create_in_temp("window_state_non_positive")
+            .expect("failed to create temp test dir");
+        let config_path = temp.path().join("config.toml");
+
+        let config = SharedState::<LauncherConfig>::new();
+        *config.write() = LauncherConfig {
+            window_width: 1024,
+            window_height: 640,
+            window_maximized: false,
+            ..Default::default()
+        };
+
+        // Non-positive dimensions with unchanged maximized state must not overwrite or write.
+        save_window_state(&config, &config_path, 0, 700, false);
+        save_window_state(&config, &config_path, 1200, -1, false);
+        assert!(!config_path.exists());
+        assert_eq!(config.read().window_width, 1024);
+        assert_eq!(config.read().window_height, 640);
+
+        // When maximized changes, persist maximized while preserving previous positive dimensions.
+        save_window_state(&config, &config_path, 0, 0, true);
+        let loaded =
+            LauncherConfig::load_or_recommended(&config_path).expect("failed to load saved config");
+        assert_eq!(loaded.window_width, 1024);
+        assert_eq!(loaded.window_height, 640);
+        assert!(loaded.window_maximized);
     }
 }
