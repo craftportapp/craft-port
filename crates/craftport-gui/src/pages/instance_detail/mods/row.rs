@@ -20,7 +20,7 @@ use relm4::{ComponentSender, tokio::sync::Notify, typed_view::list::RelmListItem
 
 use crate::{
     icon_cache::{CacheLookup, IconCache},
-    pages::instance_detail::mods::{ModsInput, ModsPage},
+    pages::instance_detail::mods::{InstanceUpdateState, ModsInput, ModsPage},
     t,
 };
 
@@ -35,6 +35,10 @@ pub struct ModRowItem {
     pub remote: Rc<RefCell<HashMap<String, ModRemoteInfo>>>,
     pub icon_cache: Arc<IconCache>,
     pub metadata_notify: Rc<Notify>,
+
+    pub instance_id: String,
+    pub update_states: Rc<RefCell<HashMap<String, InstanceUpdateState>>>,
+    pub update_notify: Rc<Notify>,
 }
 
 pub struct ModRowWidgets {

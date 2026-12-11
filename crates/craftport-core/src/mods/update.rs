@@ -4,7 +4,6 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use craftport_common::fs::is_safe_filename;
 use craftport_minecraft::download::{DownloadTask, download_file_with_progress};
@@ -426,9 +425,13 @@ where
         });
     }
 
-    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
-    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp_path = mods_dir.join(format!(".{target_name}.tmp.{}.{seq}", std::process::id()));
+    let tmp_dir = craftport_common::fs::TempDirGuard::create_in(mods_dir, "mod-update").map_err(
+        |source| CoreError::Io {
+            path: mods_dir.to_path_buf(),
+            source,
+        },
+    )?;
+    let tmp_path = tmp_dir.path().join(&target_name);
 
     let task = DownloadTask {
         name: file.filename.clone(),

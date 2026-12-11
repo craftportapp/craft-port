@@ -512,6 +512,8 @@ impl SimpleComponent for AppModel {
                 client: client.clone(),
                 cache_dir: dirs.cache_dir().to_path_buf(),
                 icon_cache: Arc::clone(&icon_cache),
+                bulk_client: bulk_client.clone(),
+                tasks: Arc::clone(&tasks),
             })
             .forward(sender.input_sender(), |msg| match msg {
                 InstanceDetailOutput::ShowToast(message) => AppMsg::ShowToast(message),
