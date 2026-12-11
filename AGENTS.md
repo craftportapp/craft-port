@@ -63,6 +63,6 @@ Any proposed unit test changes must follow the Unit Test Writing Rules above and
 
 The restriction on code modifications applies throughout the entire workflow, including any attempts to resolve formatting, linting, or test failures. Passing the checks does not authorize modifications outside the permitted scope.
 
-Strictly prohibit outputting full-file, copy-paste-ready code for direct replacement (short, targeted snippets are acceptable when changes are minimal), and strictly forbid cluttering persistent directories with junk or temporary files.
+Strictly prohibit outputting full-file, copy-paste-ready code for direct replacement (short, targeted snippets are acceptable when changes are minimal, at most one function), and strictly forbid cluttering persistent directories with junk or temporary files.
 
 Read the `CONTRIBUTING.md` file.
