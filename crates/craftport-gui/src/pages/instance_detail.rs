@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use adw::prelude::*;
 use craftport_core::manager::InstanceManager;
+use craftport_core::task::TaskManager;
 use craftport_core::{LauncherConfig, ModLoader};
 use libadwaita::NavigationPage;
 use relm4::prelude::*;
@@ -77,6 +78,7 @@ pub struct InstanceDetail {
     instances: Arc<SharedState<InstanceManager>>,
     settings: Controller<InstanceSettings>,
     mods: Controller<ModsPage>,
+    checking_updates: bool,
 }
 
 impl InstanceDetail {
@@ -116,7 +118,7 @@ impl InstanceDetail {
         Ok(())
     }
 
-    fn show_import_mods(&self) -> bool {
+    fn show_mods_actions(&self) -> bool {
         if self.current_page != NavPage::Mods {
             return false;
         }
@@ -137,6 +139,8 @@ pub enum InstanceDetailInput {
     OpenFolder(FolderKind),
     Navigate(NavPage),
     ImportMods,
+    CheckModUpdates,
+    SetCheckingUpdates(bool),
     Refresh,
 }
 
@@ -153,6 +157,9 @@ pub struct InstanceDetailInit {
     pub client: reqwest::Client,
     pub cache_dir: PathBuf,
     pub icon_cache: Arc<IconCache>,
+
+    pub bulk_client: reqwest::Client,
+    pub tasks: Arc<TaskManager>,
 }
 
 #[relm4::component(pub)]
@@ -207,7 +214,7 @@ impl SimpleComponent for InstanceDetail {
                     add_top_bar = &adw::HeaderBar {
                         pack_end = &gtk::Button {
                             #[watch]
-                            set_visible: model.show_import_mods(),
+                            set_visible: model.show_mods_actions(),
                             #[watch]
                             set_tooltip_text: Some(&t!(
                                 "instance-mods-import-tooltip",
@@ -222,6 +229,49 @@ impl SimpleComponent for InstanceDetail {
                             },
 
                         },
+
+                        pack_end = &gtk::Button {
+                            #[watch]
+                            set_visible: model.show_mods_actions(),
+                            #[watch]
+                            set_sensitive: !model.checking_updates,
+                            #[watch]
+                            set_tooltip_text: Some(&t!(
+                                "instance-mods-check-updates-tooltip",
+                                "Check for mod updates"
+                            )),
+                            connect_clicked => InstanceDetailInput::CheckModUpdates,
+
+                            gtk::Stack {
+                                set_transition_type: gtk::StackTransitionType::Crossfade,
+                                set_transition_duration: 150,
+
+                                 add_named[Some("idle")] = &adw::ButtonContent {
+                                    set_icon_name: "software-update-available-symbolic",
+                                    #[watch]
+                                    set_label: &t!("instance-mods-check-updates", "Check Updates"),
+                                },
+
+                                add_named[Some("checking")] = &gtk::Box {
+                                    set_halign: gtk::Align::Center,
+                                    set_valign: gtk::Align::Center,
+                                    set_spacing: 6,
+
+                                    adw::Spinner {},
+
+                                    gtk::Label {
+                                        #[watch]
+                                        set_label: &t!("instance-mods-checking-updates", "Checking..."),
+                                    },
+                                },
+
+                                #[watch]
+                                set_visible_child_name: if model.checking_updates { "checking" } else { "idle" },
+
+                            },
+
+                        },
+
                     },
 
                     #[wrap(Some)]
@@ -387,9 +437,14 @@ impl SimpleComponent for InstanceDetail {
                 client: init.client,
                 cache_dir: init.cache_dir,
                 icon_cache: init.icon_cache,
+                bulk_client: init.bulk_client,
+                tasks: init.tasks,
             })
             .forward(sender.input_sender(), |msg| match msg {
                 ModsOutput::ShowToast(message) => InstanceDetailInput::ShowToast(message),
+                ModsOutput::CheckingUpdates(checking) => {
+                    InstanceDetailInput::SetCheckingUpdates(checking)
+                }
             });
 
         let model = Self {
@@ -399,6 +454,7 @@ impl SimpleComponent for InstanceDetail {
             instances: init.instances,
             settings,
             mods,
+            checking_updates: false,
         };
 
         let stack = &model.stack;
@@ -431,6 +487,7 @@ impl SimpleComponent for InstanceDetail {
                 self.current_page = NavPage::Settings;
                 self.settings
                     .emit(InstanceSettingsInput::SetCurrentInstance(id.clone()));
+                self.checking_updates = false;
                 self.mods.emit(ModsInput::SetCurrentInstance(id));
             }
             InstanceDetailInput::OpenFolder(kind) => {
@@ -473,6 +530,12 @@ impl SimpleComponent for InstanceDetail {
             }
             InstanceDetailInput::ImportMods => {
                 self.mods.emit(ModsInput::OpenImportDialog);
+            }
+            InstanceDetailInput::CheckModUpdates => {
+                self.mods.emit(ModsInput::CheckUpdates);
+            }
+            InstanceDetailInput::SetCheckingUpdates(checking) => {
+                self.checking_updates = checking;
             }
         }
     }

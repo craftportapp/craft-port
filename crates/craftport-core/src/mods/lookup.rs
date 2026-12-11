@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use craftport_minecraft::{Cached, DownloadSource, ProjectHost, curseforge, modrinth};
+use craftport_minecraft::{Cached, DownloadSource, ProjectHost, ReleaseType, curseforge, modrinth};
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
@@ -27,6 +27,9 @@ pub struct ModRemoteInfo {
     pub version_number: Option<String>,
     pub icon_url: Option<String>,
     pub website_url: Option<String>,
+    pub release_type: ReleaseType,
+    pub date_published: String,
+    pub sha1: String, // For modrinth /version_files/update
 }
 
 fn cache_path(cache_dir: &Path, sha1: &str) -> PathBuf {
@@ -107,7 +110,7 @@ async fn lookup_modrinth(
         let icon_url = detail.icon_url.clone().filter(|u| !u.trim().is_empty());
 
         matched.insert(
-            sha1.to_ascii_lowercase(),
+            sha1.clone(),
             ModRemoteInfo {
                 host: ProjectHost::Modrinth,
                 project_id: version.project_id,
@@ -117,6 +120,9 @@ async fn lookup_modrinth(
                 version_number,
                 icon_url,
                 website_url: detail.website_url(),
+                release_type: version.version_type,
+                date_published: version.date_published,
+                sha1,
             },
         );
     }
@@ -240,7 +246,7 @@ async fn lookup_curseforge(
         });
 
         matched.insert(
-            sha1,
+            sha1.clone(),
             ModRemoteInfo {
                 host: ProjectHost::CurseForge,
                 project_id: entry.id.to_string(),
@@ -250,6 +256,9 @@ async fn lookup_curseforge(
                 version_number,
                 icon_url,
                 website_url: info.website_url(),
+                release_type: ReleaseType::from_cf(entry.file.release_type),
+                date_published: entry.file.file_date.clone(),
+                sha1,
             },
         );
     }
@@ -429,6 +438,9 @@ mod tests {
             version_number: Some("1.0.0".to_string()),
             icon_url: Some("https://example.com/icon.png".to_string()),
             website_url: Some(format!("https://example.com/{project_id}")),
+            release_type: ReleaseType::Release,
+            date_published: "0".to_string(),
+            sha1: "13123".to_string(),
         }
     }
 

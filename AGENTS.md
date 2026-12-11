@@ -62,3 +62,7 @@ Code review must remain read-only. Do not fix issues or modify existing code dur
 Any proposed unit test changes must follow the Unit Test Writing Rules above and receive explicit approval before implementation.
 
 The restriction on code modifications applies throughout the entire workflow, including any attempts to resolve formatting, linting, or test failures. Passing the checks does not authorize modifications outside the permitted scope.
+
+Strictly prohibit outputting full-file, copy-paste-ready code for direct replacement (short, targeted snippets are acceptable when changes are minimal, at most one function), and strictly forbid cluttering persistent directories with junk or temporary files.
+
+Read the `CONTRIBUTING.md` file.

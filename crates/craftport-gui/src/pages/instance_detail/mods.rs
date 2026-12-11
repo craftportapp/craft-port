@@ -9,8 +9,10 @@
 
 // This thing is a total dumpster fire, don't bother reading it—if it works, it works.
 
+pub mod row;
+
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
     collections::{HashMap, HashSet},
     path::PathBuf,
     rc::Rc,
@@ -20,415 +22,51 @@ use std::{
     },
 };
 
-use craftport_common::string::format_bytes;
+use craftport_common::download::ProgressReporter;
 use craftport_core::{
     LauncherConfig, ModLoader,
     manager::InstanceManager,
     mods::{
         BatchModResult, ModEntry,
         lookup::{self, ModRemoteInfo},
+        update::{self, BatchModUpdateResult, ModUpdate, ModUpdateDownload, ModUpdateProgress},
     },
+    task::TaskManager,
 };
-use gtk::{
-    glib::{self},
-    pango,
-    prelude::*,
-};
+
+use gtk::{gio, prelude::*};
 
 use libadwaita::prelude::*;
 use relm4::{
-    Component, ComponentParts, ComponentSender, SharedState, adw,
+    Component, ComponentParts, ComponentSender, SharedState,
+    actions::{RelmAction, RelmActionGroup},
+    adw,
     tokio::sync::Notify,
-    typed_view::list::{RelmListItem, TypedListView},
+    typed_view::list::TypedListView,
 };
 use tracing::{error, warn};
 
 use crate::{
     i18n::LocalizeError,
-    icon_cache::{CacheLookup, IconCache},
-    pages::LoadState,
+    icon_cache::IconCache,
+    pages::{LoadState, instance_detail::mods::row::ModRowItem},
     t,
 };
 
-const PLACEHOLDER_ICON: &str = "application-x-addon-symbolic";
 const METADATA_LOOKUP_BATCH_SIZE: usize = 30;
 
-#[derive(Clone)]
-pub struct ModRowItem {
-    pub entry: ModEntry,
-    sender: ComponentSender<ModsPage>,
-    selection_toggle: gtk::ToggleButton,
-    selected: Rc<RefCell<HashSet<String>>>,
-    remote: Rc<RefCell<HashMap<String, ModRemoteInfo>>>,
-    icon_cache: Arc<IconCache>,
-    metadata_notify: Rc<Notify>,
-}
+relm4::new_action_group!(ModsActionGroup, "mods");
+relm4::new_stateless_action!(UpdateAllAction, ModsActionGroup, "update-all");
 
-pub struct ModRowWidgets {
-    /// Checkbox for multi-select mode (hidden in single-select mode).
-    check: gtk::CheckButton,
-    title: gtk::Label,
-    subtitle: gtk::Label,
-
-    /// Switch to enable or disable the mod.
-    switch: gtk::Switch,
-    delete_btn: gtk::Button,
-
-    /// File name currently bound to this recycled row widget.
-    /// Use Rc to share ownership across closures.
-    bound_file: Rc<RefCell<Option<String>>>,
-
-    /// Suppresses signal callbacks while `bind()` is synchronizing widget state.
-    is_binding: Rc<Cell<bool>>,
-
-    /// Ensures signals and property bindings are connected only once per widget slot.
-    initialized: bool,
-
-    icon: gtk::Image,
-    async_task: Option<glib::JoinHandle<()>>,
-    version_badge: gtk::Label,
-}
-
-async fn load_icon_into(
-    icon_cache: Arc<IconCache>,
-    url: String,
-    icon_weak: glib::WeakRef<gtk::Image>,
-) {
-    let texture = relm4::spawn(async move { icon_cache.load(&url).await })
-        .await
-        .ok()
-        .flatten();
-
-    if let (Some(icon), Some(tex)) = (icon_weak.upgrade(), texture) {
-        icon.set_paintable(Some(&tex));
-    }
-}
-
-/// Applies resolved remote metadata to row widgets.
-/// Returns `Some(url)` when the icon is not cached yet and needs an async download.
-fn apply_remote_ui(
-    info: &ModRemoteInfo,
-    icon_cache: &IconCache,
-    title: &gtk::Label,
-    version_badge: &gtk::Label,
-    icon: &gtk::Image,
-) -> Option<String> {
-    title.set_label(&info.title);
-
-    if let Some(version) = info.version_number.as_deref() {
-        version_badge.set_label(version);
-        version_badge.set_visible(true);
-    } else {
-        version_badge.set_visible(false);
-    }
-
-    // Reset to placeholder when the project has no icon URL so recycled rows do not show stale icons.
-    let Some(url) = info.icon_url.as_deref().filter(|u| !u.is_empty()) else {
-        icon.set_icon_name(Some(PLACEHOLDER_ICON));
-        return None;
-    };
-
-    match icon_cache.get(url) {
-        CacheLookup::Hit(tex) => {
-            icon.set_paintable(Some(&tex));
-            None
-        }
-        CacheLookup::Failed => {
-            icon.set_icon_name(Some(PLACEHOLDER_ICON));
-            None
-        }
-        CacheLookup::Miss => {
-            icon.set_icon_name(Some(PLACEHOLDER_ICON));
-            Some(url.to_string())
-        }
-    }
-}
-
-impl RelmListItem for ModRowItem {
-    type Root = gtk::Box;
-    type Widgets = ModRowWidgets;
-
-    fn setup(_list_item: &gtk::ListItem) -> (Self::Root, Self::Widgets) {
-        relm4::view! {
-            root = gtk::Box {
-                set_orientation: gtk::Orientation::Horizontal,
-                set_spacing: 12,
-                add_css_class: "mod-row",
-
-                #[name = "check"]
-                gtk::CheckButton {
-                    set_valign: gtk::Align::Center,
-                    set_visible: false,
-                    set_can_focus: false,
-                    set_can_target: false,
-                },
-
-                #[name = "icon"]
-                gtk::Image {
-                    set_icon_name: Some(PLACEHOLDER_ICON),
-                    set_pixel_size: 40,
-                    set_valign: gtk::Align::Center,
-                    set_overflow: gtk::Overflow::Hidden,
-                    add_css_class: "mod-icon",
-                },
-
-                gtk::Box {
-                    set_orientation: gtk::Orientation::Vertical,
-                    set_spacing: 2,
-                    set_hexpand: true,
-                    set_valign: gtk::Align::Center,
-
-                    gtk::Box {
-                        set_orientation: gtk::Orientation::Horizontal,
-                        set_spacing: 8,
-
-                        #[name = "title"]
-                        gtk::Label {
-                            set_halign: gtk::Align::Start,
-                            set_ellipsize: pango::EllipsizeMode::End,
-                        },
-
-                        #[name = "version_badge"]
-                        gtk::Label {
-                            set_valign: gtk::Align::Center,
-                            set_visible: false,
-                            set_ellipsize: pango::EllipsizeMode::End,
-                            set_max_width_chars: 24,
-                            add_css_class: "mod-version-badge",
-                            add_css_class: "caption",
-                            add_css_class: "numeric",
-                        }
-
-                    },
-
-                    #[name = "subtitle"]
-                    gtk::Label {
-                        set_halign: gtk::Align::Start,
-                        set_ellipsize: pango::EllipsizeMode::End,
-                        add_css_class: "dim-label",
-                        add_css_class: "caption",
-                    },
-                },
-
-                #[name = "switch"]
-                gtk::Switch {
-                    set_valign: gtk::Align::Center,
-                },
-
-                #[name = "delete_btn"]
-                gtk::Button {
-                    set_icon_name: "user-trash-symbolic",
-                    set_valign: gtk::Align::Center,
-                    add_css_class: "flat",
-                },
-
-            },
-        }
-
-        (
-            root,
-            ModRowWidgets {
-                check,
-                title,
-                subtitle,
-                switch,
-                delete_btn,
-                bound_file: Rc::new(RefCell::new(None)),
-                is_binding: Rc::new(Cell::new(false)),
-                initialized: false,
-                icon,
-                async_task: None,
-                version_badge,
-            },
-        )
-    }
-
-    fn bind(&mut self, widgets: &mut Self::Widgets, root: &mut Self::Root) {
-        if !widgets.initialized {
-            widgets.initialized = true;
-
-            let click = gtk::GestureClick::new();
-            click.set_button(gtk::gdk::BUTTON_PRIMARY);
-            click.connect_pressed({
-                let selection_toggle = self.selection_toggle.clone();
-                let check = widgets.check.clone();
-                move |gesture, _, _, _| {
-                    if selection_toggle.is_active() {
-                        gesture.set_state(gtk::EventSequenceState::Claimed);
-                        check.set_active(!check.is_active());
-                    }
-                }
-            });
-            root.add_controller(click);
-
-            // Toggle checkbox vs switch/delete visibility automatically with selection mode.
-            self.selection_toggle
-                .bind_property("active", &widgets.check, "visible")
-                .sync_create()
-                .build();
-            self.selection_toggle
-                .bind_property("active", &widgets.switch, "visible")
-                .invert_boolean()
-                .sync_create()
-                .build();
-            self.selection_toggle
-                .bind_property("active", &widgets.delete_btn, "visible")
-                .invert_boolean()
-                .sync_create()
-                .build();
-
-            widgets.check.connect_toggled({
-                let sender = self.sender.clone();
-                let bound_file = Rc::clone(&widgets.bound_file);
-                let is_binding = Rc::clone(&widgets.is_binding);
-
-                move |btn| {
-                    if is_binding.get() {
-                        return;
-                    }
-
-                    if let Some(file_name) = bound_file.borrow().clone() {
-                        sender.input(ModsInput::ToggleSelect {
-                            file_name,
-                            selected: btn.is_active(),
-                        });
-                    }
-                }
-            });
-
-            // Don't update the UI directly here. Let the binding phase handle all UI updates
-            // so an error won't leave the UI in a wrong state.
-            widgets.switch.connect_state_set({
-                let sender = self.sender.clone();
-                let bound_file = Rc::clone(&widgets.bound_file);
-                let is_binding = Rc::clone(&widgets.is_binding);
-
-                move |_, enabled| {
-                    if is_binding.get() {
-                        return glib::Propagation::Proceed;
-                    }
-
-                    if let Some(file_name) = bound_file.borrow().clone() {
-                        sender.input(ModsInput::SetModEnabled { file_name, enabled });
-                    }
-
-                    glib::Propagation::Stop
-                }
-            });
-
-            widgets.delete_btn.connect_clicked({
-                let sender = self.sender.clone();
-                let bound_file = Rc::clone(&widgets.bound_file);
-                move |_| {
-                    if let Some(file_name) = bound_file.borrow().clone() {
-                        sender.input(ModsInput::RequestDelete(vec![file_name]));
-                    }
-                }
-            });
-        }
-
-        if let Some(handle) = widgets.async_task.take() {
-            handle.abort();
-        }
-
-        widgets.is_binding.set(true);
-        *widgets.bound_file.borrow_mut() = Some(self.entry.file_name.clone());
-
-        if self.entry.enabled {
-            widgets.title.remove_css_class("dim-label");
-            widgets.version_badge.remove_css_class("dim-label");
-            widgets.icon.set_opacity(1.0);
-        } else {
-            widgets.title.add_css_class("dim-label");
-            widgets.version_badge.add_css_class("dim-label");
-            widgets.icon.set_opacity(0.5);
-        }
-
-        widgets.subtitle.set_label(&format!(
-            "{} · {}",
-            self.entry.file_name,
-            format_bytes(self.entry.size)
-        ));
-
-        let remote = self.remote.borrow().get(&self.entry.jar_name).cloned();
-
-        if let Some(info) = remote {
-            // Metadata already resolved: apply immediately and fetch the icon if not in cache.
-            if let Some(url) = apply_remote_ui(
-                &info,
-                &self.icon_cache,
-                &widgets.title,
-                &widgets.version_badge,
-                &widgets.icon,
-            ) {
-                let cache = Arc::clone(&self.icon_cache);
-                let icon_weak = widgets.icon.downgrade();
-                widgets.async_task = Some(glib::spawn_future_local(async move {
-                    load_icon_into(cache, url, icon_weak).await;
-                }));
-            }
-        } else {
-            // Metadata not yet resolved: show local filename and wait for background batches to update in place.
-            widgets.title.set_label(&self.entry.display_name);
-            widgets.version_badge.set_visible(false);
-            widgets.icon.set_icon_name(Some(PLACEHOLDER_ICON));
-
-            let notify = Rc::clone(&self.metadata_notify);
-            let remote = Rc::clone(&self.remote);
-            let jar_name = self.entry.jar_name.clone();
-            let cache = Arc::clone(&self.icon_cache);
-            let title_weak = widgets.title.downgrade();
-            let badge_weak = widgets.version_badge.downgrade();
-            let icon_weak = widgets.icon.downgrade();
-
-            // Wait for metadata and update this row in place instead of replacing it, so scrolling won't jump.
-            widgets.async_task = Some(glib::spawn_future_local(async move {
-                loop {
-                    let info = remote.borrow().get(&jar_name).cloned();
-                    if let Some(info) = info {
-                        // Upgrade widgets only for the synchronous update so strong refs are not held across await.
-                        let icon_url = match (
-                            title_weak.upgrade(),
-                            badge_weak.upgrade(),
-                            icon_weak.upgrade(),
-                        ) {
-                            (Some(title), Some(badge), Some(icon)) => {
-                                apply_remote_ui(&info, &cache, &title, &badge, &icon)
-                            }
-                            _ => break,
-                        };
-
-                        if let Some(url) = icon_url {
-                            load_icon_into(cache, url, icon_weak).await;
-                        }
-                        break;
-                    };
-                    notify.notified().await;
-                }
-            }));
-        }
-
-        let is_selected = self.selected.borrow().contains(&self.entry.file_name);
-        widgets.check.set_active(is_selected);
-
-        widgets.switch.set_active(self.entry.enabled);
-        widgets.switch.set_state(self.entry.enabled);
-
-        widgets
-            .delete_btn
-            .set_tooltip_text(Some(&t!("instance-mods-tooltip-delete", "Delete mod")));
-
-        widgets.is_binding.set(false);
-    }
-
-    fn unbind(&mut self, widgets: &mut Self::Widgets, _root: &mut Self::Root) {
-        if let Some(handle) = widgets.async_task.take() {
-            handle.abort();
-        }
-        widgets.icon.set_icon_name(Some(PLACEHOLDER_ICON));
-
-        *widgets.bound_file.borrow_mut() = None;
-    }
+/// Archive of updated status
+#[derive(Default)]
+pub struct InstanceUpdateState {
+    updates: HashMap<String, ModUpdate>,
+    updating: HashSet<String>,
+    /// Progress of batch update
+    batch_updating: Option<(usize, usize)>,
+    checking_updates: bool,
+    check_request_id: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -485,6 +123,8 @@ pub struct ModsInit {
     pub client: reqwest::Client,
     pub cache_dir: PathBuf,
     pub icon_cache: Arc<IconCache>,
+    pub bulk_client: reqwest::Client,
+    pub tasks: Arc<TaskManager>,
 }
 
 #[derive(Debug)]
@@ -519,11 +159,37 @@ pub enum ModsInput {
     /// Local `.jar` / `.jar.disabled` import (file dialog or drag-and-drop).
     OpenImportDialog,
     ImportFiles(Vec<PathBuf>),
+    CheckUpdates,
+    UpdateAll,
+
+    BatchUpdateProgress {
+        instance_id: String,
+        progress: ModUpdateProgress,
+    },
+    BatchUpdateFinished {
+        instance_id: String,
+        result: BatchModUpdateResult,
+    },
+    BatchUpdateCancelled {
+        instance_id: String,
+    },
+
+    ActivateUpdate(String),
+    ModUpdateFinished {
+        instance_id: String,
+        old_jar_name: String,
+        result: Result<ModEntry, String>,
+    },
+    ModUpdateCancelled {
+        instance_id: String,
+        jar_name: String,
+    },
 }
 
 #[derive(Debug)]
 pub enum ModsOutput {
     ShowToast(String),
+    CheckingUpdates(bool),
 }
 
 #[derive(Debug)]
@@ -563,10 +229,21 @@ pub enum ModsCmdOutput {
         lookup_request_id: u64,
         info: HashMap<String, ModRemoteInfo>,
     },
+
+    UpdatesChecked {
+        check_request_id: u64,
+        instance_id: String,
+        resolved_info: HashMap<String, ModRemoteInfo>,
+        result: Result<HashMap<String, ModUpdate>, String>,
+    },
 }
 
+// Yeah, it is a god class.
 pub struct ModsPage {
     instances: Arc<SharedState<InstanceManager>>,
+    bulk_client: reqwest::Client,
+    tasks: Arc<TaskManager>,
+
     current: Option<String>,
     mod_list: TypedListView<ModRowItem, gtk::NoSelection>,
     filter_state: Rc<RefCell<ModFilterState>>,
@@ -585,6 +262,11 @@ pub struct ModsPage {
     remote_info: Rc<RefCell<HashMap<String, ModRemoteInfo>>>,
     lookup_request_id: Arc<AtomicU64>,
     metadata_notify: Rc<Notify>,
+
+    update_states: Rc<RefCell<HashMap<String, InstanceUpdateState>>>,
+    update_notify: Rc<Notify>,
+
+    update_all_action: gio::SimpleAction,
 }
 
 impl ModsPage {
@@ -617,7 +299,11 @@ impl ModsPage {
     }
 
     fn is_busy(&self) -> bool {
-        self.busy || self.state.is_loading()
+        self.busy
+            || self.state.is_loading()
+            || self
+                .current_update_state()
+                .is_some_and(|s| !s.updating.is_empty() || s.batch_updating.is_some())
     }
 
     fn is_vanilla(&self) -> bool {
@@ -710,15 +396,7 @@ impl ModsPage {
     fn set_entries(&mut self, entries: Vec<ModEntry>, sender: &ComponentSender<Self>) {
         self.mod_list.clear();
         for entry in entries {
-            self.mod_list.append(ModRowItem {
-                entry,
-                sender: sender.clone(),
-                selection_toggle: self.selection_toggle.clone(),
-                selected: Rc::clone(&self.selected),
-                remote: Rc::clone(&self.remote_info),
-                icon_cache: Arc::clone(&self.icon_cache),
-                metadata_notify: Rc::clone(&self.metadata_notify),
-            });
+            self.mod_list.append(self.make_row_item(entry, sender));
         }
     }
 
@@ -982,22 +660,19 @@ impl ModsPage {
                 .is_some_and(|item| item.borrow().entry.file_name == file_name)
         })
     }
+    /// Search based on jar name, ignore .disabled
+    fn find_mod_index_by_jar(&self, jar_name: &str) -> Option<u32> {
+        (0..self.mod_list.len()).find(|&i| {
+            self.mod_list
+                .get(i)
+                .is_some_and(|item| item.borrow().entry.jar_name == jar_name)
+        })
+    }
 
     fn replace_row(&mut self, pos: u32, entry: ModEntry, sender: &ComponentSender<Self>) {
         self.mod_list.remove(pos);
 
-        self.mod_list.insert(
-            pos,
-            ModRowItem {
-                entry,
-                sender: sender.clone(),
-                selection_toggle: self.selection_toggle.clone(),
-                selected: Rc::clone(&self.selected),
-                remote: Rc::clone(&self.remote_info),
-                icon_cache: Arc::clone(&self.icon_cache),
-                metadata_notify: Rc::clone(&self.metadata_notify),
-            },
-        );
+        self.mod_list.insert(pos, self.make_row_item(entry, sender));
     }
 
     fn format_batch_toggle_toast(enabled: bool, result: &BatchModResult) -> String {
@@ -1108,6 +783,40 @@ impl ModsPage {
         }
     }
 
+    fn format_batch_update_toast(result: &BatchModUpdateResult) -> String {
+        let succeeded = result.succeeded.len();
+        let failed = result.failed.len();
+
+        if failed == 0 {
+            t!(
+                "instance-mods-toast-updated-count",
+                "Updated {count} mods",
+                count = succeeded
+            )
+        } else if succeeded == 0 {
+            if failed == 1
+                && let Some((_, err)) = result.failed.first()
+            {
+                err.to_i18n()
+            } else if failed > 1 {
+                t!(
+                    "instance-mods-toast-update-failed-count",
+                    "{count} mod updates failed",
+                    count = failed
+                )
+            } else {
+                t!("instance-mods-toast-update-failed", "Failed to update mods")
+            }
+        } else {
+            t!(
+                "instance-mods-toast-updated-partial",
+                "Updated {succeeded} mods, {failed} failed",
+                succeeded = succeeded,
+                failed = failed
+            )
+        }
+    }
+
     fn finish_batch(
         &mut self,
         action: &str,
@@ -1200,6 +909,436 @@ impl ModsPage {
                 .drop_on_shutdown()
         });
     }
+
+    fn current_update_state(&self) -> Option<std::cell::Ref<'_, InstanceUpdateState>> {
+        let id = self.current.as_deref()?;
+        std::cell::Ref::filter_map(self.update_states.borrow(), |states| states.get(id)).ok()
+    }
+
+    fn spawn_check_updates(&mut self, sender: &ComponentSender<Self>) {
+        let Some(instance_id) = self.current.clone() else {
+            return;
+        };
+        let Some((game_version, mod_loader)) = self
+            .instances
+            .read()
+            .instance(&instance_id)
+            .map(|ins| (ins.config.game_version.clone(), ins.config.mod_loader))
+        else {
+            return;
+        };
+
+        let entries: Vec<ModEntry> = (0..self.mod_list.len())
+            .filter_map(|i| self.mod_list.get(i).map(|item| item.borrow().entry.clone()))
+            .collect();
+        if entries.is_empty() {
+            return;
+        }
+
+        let check_request_id = {
+            let mut states = self.update_states.borrow_mut();
+            let state = states.entry(instance_id.clone()).or_default();
+            state.checking_updates = true;
+            state.check_request_id = state.check_request_id.wrapping_add(1);
+            state.check_request_id
+        };
+        let _ = sender.output(ModsOutput::CheckingUpdates(true));
+
+        let mut known_remote = self.remote_info.borrow().clone();
+        let client = self.client.clone();
+        let cache_dir = self.cache_dir.clone();
+        let download_source = self.config.read().download_source;
+
+        sender.oneshot_command(async move {
+            let missing: Vec<ModEntry> = entries
+                .iter()
+                .filter(|e| !known_remote.contains_key(&e.jar_name))
+                .cloned()
+                .collect();
+            // Try querying first here, to prevent the user from clicking "Check Updates" immediately after entering.
+            let resolved_info = if missing.is_empty() {
+                HashMap::new()
+            } else {
+                let resolved = lookup::resolve_mods_metadata(
+                    &client,
+                    &missing,
+                    &cache_dir,
+                    download_source,
+                    false,
+                )
+                .await;
+                known_remote.extend(resolved.clone());
+                resolved
+            };
+
+            let result = update::check_mod_updates(
+                &client,
+                &entries,
+                &known_remote,
+                &game_version,
+                mod_loader,
+                &cache_dir,
+                download_source,
+            )
+            .await
+            .map_err(|err| err.to_i18n());
+
+            ModsCmdOutput::UpdatesChecked {
+                check_request_id,
+                instance_id,
+                resolved_info,
+                result,
+            }
+        });
+    }
+
+    fn merge_remote_info(&self, info: HashMap<String, ModRemoteInfo>) {
+        let mut changed = false;
+        {
+            let mut remote_info = self.remote_info.borrow_mut();
+            for (jar_name, remote) in info {
+                if remote_info.get(&jar_name) != Some(&remote) {
+                    remote_info.insert(jar_name, remote);
+                    changed = true;
+                }
+            }
+        }
+
+        if changed {
+            // Wake visible rows so they can update themselves in place.
+            self.metadata_notify.notify_waiters();
+
+            // Re-run search filter so newly resolved titles can match the current query.
+            if !self.filter_state.borrow().query.trim().is_empty() {
+                self.mod_list.notify_filter_changed(0);
+            }
+        }
+    }
+
+    fn is_checking_updates(&self) -> bool {
+        self.current_update_state()
+            .is_some_and(|s| s.checking_updates)
+    }
+
+    fn banner_revealed(&self) -> bool {
+        self.current_update_state()
+            .is_some_and(|s| !s.updates.is_empty() || s.batch_updating.is_some())
+    }
+    fn banner_title(&self) -> String {
+        let Some(state) = self.current_update_state() else {
+            return String::new();
+        };
+
+        if let Some((done, total)) = state.batch_updating {
+            return t!(
+                "instance-mods-banner-updating",
+                "Updating mods ({done}/{total})...",
+                done = done,
+                total = total
+            );
+        }
+
+        let total = state.updates.len();
+        let has_direct = state
+            .updates
+            .values()
+            .any(|u| matches!(u.download, ModUpdateDownload::Direct(_)));
+
+        if has_direct {
+            t!(
+                "instance-mods-banner-updates-available",
+                "{count} mod updates available",
+                count = total
+            )
+        } else {
+            t!(
+                "instance-mods-banner-manual-updates",
+                "{count} mod updates require manual download",
+                count = total
+            )
+        }
+    }
+
+    fn banner_button_label(&self) -> Option<String> {
+        let state = self.current_update_state()?;
+        if state.batch_updating.is_some() {
+            return None;
+        }
+
+        let has_direct = state
+            .updates
+            .values()
+            .any(|u| matches!(u.download, ModUpdateDownload::Direct(_)));
+
+        has_direct.then(|| t!("instance-mods-banner-update-all", "Update All"))
+    }
+
+    fn spawn_update_all(&mut self, sender: &ComponentSender<Self>) {
+        let Some(instance_id) = self.current.clone() else {
+            return;
+        };
+        let Some(mods_dir) = self.mods_dir() else {
+            return;
+        };
+
+        let updates: Vec<ModUpdate> = {
+            let mut states = self.update_states.borrow_mut();
+            let Some(state) = states.get_mut(&instance_id) else {
+                return;
+            };
+            if state.batch_updating.is_some() {
+                return;
+            }
+
+            let list: Vec<ModUpdate> = state
+                .updates
+                .values()
+                .filter(|u| {
+                    matches!(u.download, ModUpdateDownload::Direct(_))
+                        && !state.updating.contains(&u.entry.jar_name)
+                })
+                .cloned()
+                .collect();
+
+            if list.is_empty() {
+                return;
+            }
+
+            for u in &list {
+                state.updating.insert(u.entry.jar_name.clone());
+            }
+            state.batch_updating = Some((0, list.len()));
+            list
+        };
+        let total = updates.len();
+
+        self.update_notify.notify_waiters();
+
+        let client = self.bulk_client.clone();
+        let cfg = self.config.read().clone();
+        let ui_sender = sender.input_sender().clone();
+
+        let stage_labels = vec![t!("tasks-stage-updating-mods", "Updating mods")];
+        let title = t!(
+            "tasks-update-mods",
+            "Update mods ({instance})",
+            instance = instance_id.clone()
+        );
+
+        struct CancelGuard {
+            finished: bool,
+            instance_id: String,
+            ui_sender: relm4::Sender<ModsInput>,
+        }
+        impl Drop for CancelGuard {
+            fn drop(&mut self) {
+                if !self.finished {
+                    let _ = self.ui_sender.send(ModsInput::BatchUpdateCancelled {
+                        instance_id: std::mem::take(&mut self.instance_id),
+                    });
+                }
+            }
+        }
+
+        self.tasks
+            .submit_once(title, stage_labels, move |task_id, task_mgr| {
+                let client = client.clone();
+                let mods_dir = mods_dir.clone();
+                let updates = updates.clone();
+                let ui_sender = ui_sender.clone();
+                let instance_id = instance_id.clone();
+                let download_source = cfg.download_source;
+                let max_concurrent = cfg.max_concurrent_downloads;
+
+                async move {
+                    let mut guard = CancelGuard {
+                        finished: false,
+                        instance_id: instance_id.clone(),
+                        ui_sender: ui_sender.clone(),
+                    };
+
+                    task_mgr.start_stage(task_id, 0);
+                    task_mgr.update_stage(task_id, 0, 0, total as u64, None);
+
+                    let result = update::apply_mod_updates(
+                        &client,
+                        &mods_dir,
+                        &updates,
+                        download_source,
+                        max_concurrent,
+                        |prog| {
+                            task_mgr.update_stage(
+                                task_id,
+                                0,
+                                prog.completed as u64,
+                                prog.total as u64,
+                                None,
+                            );
+                            let _ = ui_sender.send(ModsInput::BatchUpdateProgress {
+                                instance_id: instance_id.clone(),
+                                progress: prog,
+                            });
+                        },
+                    )
+                    .await;
+
+                    guard.finished = true;
+
+                    let err_msg = (!result.failed.is_empty()).then(|| {
+                        t!(
+                            "instance-mods-toast-update-failed-count",
+                            "{count} mod updates failed",
+                            count = result.failed.len()
+                        )
+                    });
+                    let _ = ui_sender.send(ModsInput::BatchUpdateFinished {
+                        instance_id,
+                        result,
+                    });
+
+                    match err_msg {
+                        Some(msg) => Err(msg),
+                        None => Ok(()),
+                    }
+                }
+            });
+    }
+
+    fn make_row_item(&self, entry: ModEntry, sender: &ComponentSender<Self>) -> ModRowItem {
+        ModRowItem {
+            entry,
+            sender: sender.clone(),
+            selection_toggle: self.selection_toggle.clone(),
+            selected: Rc::clone(&self.selected),
+            remote: Rc::clone(&self.remote_info),
+            icon_cache: Arc::clone(&self.icon_cache),
+            metadata_notify: Rc::clone(&self.metadata_notify),
+            instance_id: self.current.clone().unwrap_or_default(),
+            update_states: Rc::clone(&self.update_states),
+            update_notify: Rc::clone(&self.update_notify),
+        }
+    }
+
+    fn activate_update(&mut self, jar_name: String, sender: &ComponentSender<Self>) {
+        let Some(instance_id) = self.current.clone() else {
+            return;
+        };
+        let Some(update) = self
+            .update_states
+            .borrow()
+            .get(&instance_id)
+            .and_then(|s| s.updates.get(&jar_name).cloned())
+        else {
+            return;
+        };
+
+        let file = match update.download {
+            ModUpdateDownload::Direct(file) => file,
+            ModUpdateDownload::Manual { page_url, filename } => {
+                if let Err(err) = gtk::gio::AppInfo::launch_default_for_uri(
+                    &page_url,
+                    gtk::gio::AppLaunchContext::NONE,
+                ) {
+                    error!("Failed to open CurseForge download page '{page_url}': {err}");
+                    let _ = sender.output(ModsOutput::ShowToast(t!(
+                        "instance-mods-toast-open-url-failed",
+                        "Failed to open browser: {err}",
+                        err = err
+                    )));
+                } else {
+                    let _ = sender.output(ModsOutput::ShowToast(t!(
+                        "instance-mods-toast-manual-update",
+                        "Opened download page for {file}. Drop the downloaded .jar here to update.",
+                        file = filename
+                    )));
+                }
+                return;
+            }
+        };
+
+        let Some(mods_dir) = self.mods_dir() else {
+            return;
+        };
+
+        {
+            let mut states = self.update_states.borrow_mut();
+            let Some(state) = states.get_mut(&instance_id) else {
+                return;
+            };
+            if state.batch_updating.is_some() || !state.updating.insert(jar_name.clone()) {
+                return;
+            }
+        }
+        self.update_notify.notify_waiters();
+
+        struct CancelGuard {
+            finished: bool,
+            instance_id: String,
+            jar_name: String,
+            ui_sender: relm4::Sender<ModsInput>,
+        }
+        impl Drop for CancelGuard {
+            fn drop(&mut self) {
+                if !self.finished {
+                    let _ = self.ui_sender.send(ModsInput::ModUpdateCancelled {
+                        instance_id: std::mem::take(&mut self.instance_id),
+                        jar_name: std::mem::take(&mut self.jar_name),
+                    });
+                }
+            }
+        }
+
+        let client = self.bulk_client.clone();
+        let download_source = self.config.read().download_source;
+        let ui_sender = sender.input_sender().clone();
+        let stage_labels = vec![t!("tasks-stage-downloading-mod", "Downloading mod")];
+        let title = t!("tasks-update-mod", "Update {name}", name = update.title);
+
+        self.tasks
+            .submit_once(title, stage_labels, move |task_id, task_mgr| {
+                let client = client.clone();
+                let mods_dir = mods_dir.clone();
+                let entry = update.entry.clone();
+                let file = file.clone();
+                let instance_id = instance_id.clone();
+                let jar_name = jar_name.clone();
+                let ui_sender = ui_sender.clone();
+
+                async move {
+                    let mut guard = CancelGuard {
+                        finished: false,
+                        instance_id: instance_id.clone(),
+                        jar_name: jar_name.clone(),
+                        ui_sender: ui_sender.clone(),
+                    };
+
+                    task_mgr.start_stage(task_id, 0);
+                    let reporter = task_mgr.stage_reporter(task_id, 0);
+
+                    let result = update::apply_mod_update(
+                        &client,
+                        &mods_dir,
+                        &entry,
+                        &file,
+                        download_source,
+                        |done, total| reporter.report(done, total),
+                    )
+                    .await
+                    .map_err(|err| err.to_i18n());
+
+                    guard.finished = true;
+                    let task_res = result.as_ref().map(|_| ()).map_err(Clone::clone);
+
+                    let _ = ui_sender.send(ModsInput::ModUpdateFinished {
+                        instance_id,
+                        old_jar_name: jar_name,
+                        result,
+                    });
+
+                    task_res
+                }
+            });
+    }
 }
 
 #[relm4::component(pub)]
@@ -1262,6 +1401,20 @@ impl Component for ModsPage {
                         }
                     },
                 },
+
+                // Update banner
+                adw::Banner {
+                    add_css_class: "update-banner",
+                    set_action_name: Some("mods.update-all"),
+                    #[watch]
+                    set_revealed: model.banner_revealed(),
+                    #[watch]
+                    set_title: &model.banner_title(),
+                    #[watch]
+                    set_button_label: model.banner_button_label().as_deref(),
+                    set_button_style: adw::BannerButtonStyle::Suggested,
+                },
+
 
                 // Top search, filter, refresh, and selection-mode toolbar
                 adw::Clamp {
@@ -1494,7 +1647,7 @@ impl Component for ModsPage {
                         connect_clicked => ModsInput::SetSelectedEnabled(true),
                     },
 
-                }
+                },
 
             },
 
@@ -1502,6 +1655,12 @@ impl Component for ModsPage {
             set_visible_child_name: if model.is_vanilla() { "unsupported" } else { "supported" },
 
         },
+    }
+
+    fn post_view() {
+        model.update_all_action.set_enabled(
+            !model.is_busy() && !model.is_checking_updates() && !model.selection_toggle.is_active(),
+        );
     }
 
     fn init(
@@ -1533,8 +1692,21 @@ impl Component for ModsPage {
         init.config
             .subscribe(sender.input_sender(), |_| ModsInput::Refresh);
 
+        let update_all = {
+            let sender = sender.clone();
+            RelmAction::<UpdateAllAction>::new_stateless(move |_| {
+                sender.input(ModsInput::UpdateAll);
+            })
+        };
+        let update_all_action = update_all.gio_action().clone();
+        let mut group = RelmActionGroup::<ModsActionGroup>::new();
+        group.add_action(update_all);
+        group.register_for_widget(&root);
+
         let model = Self {
             instances: init.instances,
+            bulk_client: init.bulk_client,
+            tasks: init.tasks,
             current: None,
             mod_list,
             filter_state,
@@ -1550,6 +1722,9 @@ impl Component for ModsPage {
             remote_info: Rc::new(RefCell::new(HashMap::new())),
             lookup_request_id: Arc::new(AtomicU64::new(0)),
             metadata_notify: Rc::new(Notify::new()),
+            update_states: Rc::new(RefCell::new(HashMap::new())),
+            update_notify: Rc::new(Notify::new()),
+            update_all_action,
         };
 
         let selection_toggle = &model.selection_toggle;
@@ -1571,6 +1746,8 @@ impl Component for ModsPage {
         match msg {
             ModsInput::SetCurrentInstance(id) => {
                 self.current = Some(id);
+
+                let _ = sender.output(ModsOutput::CheckingUpdates(self.is_checking_updates()));
                 self.request_id = self.request_id.wrapping_add(1);
                 self.busy = false;
                 self.selected.borrow_mut().clear();
@@ -1596,7 +1773,11 @@ impl Component for ModsPage {
                 // No need to spawn a list-loading task here, since one already runs on enter.
             }
             ModsInput::Reload => {
-                if !self.is_vanilla() && !self.is_busy() {
+                // Do not call the is busy function directly
+                if !self.is_vanilla()
+                    && !self.busy
+                    && (self.state == LoadState::Idle || !self.is_busy())
+                {
                     self.spawn_load(&sender);
                 }
             }
@@ -1706,6 +1887,176 @@ impl Component for ModsPage {
                     self.spawn_import(&sender, paths);
                 }
             }
+
+            ModsInput::CheckUpdates => {
+                if !self.is_vanilla() && !self.is_busy() && !self.is_checking_updates() {
+                    self.spawn_check_updates(&sender);
+                }
+            }
+
+            ModsInput::UpdateAll => {
+                if !self.is_busy() && !self.is_checking_updates() {
+                    self.spawn_update_all(&sender);
+                }
+            }
+
+            ModsInput::BatchUpdateProgress {
+                instance_id,
+                progress,
+            } => {
+                let mut has_updated_entry = false;
+                if let Some(state) = self.update_states.borrow_mut().get_mut(&instance_id) {
+                    state.updating.remove(&progress.jar_name);
+                    state.batch_updating = Some((progress.completed, progress.total));
+                    if progress.entry.is_some() {
+                        state.updates.remove(&progress.jar_name);
+                        has_updated_entry = true;
+                    }
+                }
+
+                if self.current.as_deref() == Some(instance_id.as_str()) {
+                    if has_updated_entry
+                        && let Some(new_entry) = progress.entry
+                        && let Some(pos) = self.find_mod_index_by_jar(&progress.jar_name)
+                    {
+                        // Guard against mods with the same name but different versions.
+                        {
+                            let mut remote_info = self.remote_info.borrow_mut();
+                            remote_info.remove(&progress.jar_name);
+                            remote_info.remove(&new_entry.jar_name);
+                        }
+                        // The local name is temporarily displayed here after the update completes.
+                        self.replace_row(pos, new_entry, &sender);
+                    }
+                    self.update_notify.notify_waiters();
+                }
+            }
+
+            ModsInput::BatchUpdateFinished {
+                instance_id,
+                result,
+            } => {
+                if let Some(state) = self.update_states.borrow_mut().get_mut(&instance_id) {
+                    state.batch_updating = None;
+                    for (old_jar, _) in &result.succeeded {
+                        state.updates.remove(old_jar);
+                        state.updating.remove(old_jar);
+                    }
+                    for (jar, _) in &result.failed {
+                        state.updating.remove(jar);
+                    }
+                }
+
+                for (name, err) in &result.failed {
+                    warn!("Failed to update mod '{name}': {err}");
+                }
+
+                let succeeded = result.succeeded.len();
+                let failed = result.failed.len();
+                if succeeded > 0 || failed > 0 {
+                    let toast = Self::format_batch_update_toast(&result);
+                    let _ = sender.output(ModsOutput::ShowToast(toast));
+                }
+
+                if self.current.as_deref() == Some(instance_id.as_str()) {
+                    self.update_notify.notify_waiters();
+                    if !result.succeeded.is_empty() {
+                        let mut remote_info = self.remote_info.borrow_mut();
+                        for (old_jar, _) in &result.succeeded {
+                            remote_info.remove(old_jar);
+                        }
+                        drop(remote_info);
+
+                        let entries: Vec<ModEntry> =
+                            result.succeeded.into_iter().map(|(_, e)| e).collect();
+                        self.spawn_metadata_lookup(&sender, entries, false);
+                    }
+                }
+            }
+
+            ModsInput::BatchUpdateCancelled { instance_id } => {
+                if let Some(state) = self.update_states.borrow_mut().get_mut(&instance_id) {
+                    state.batch_updating = None;
+                    state.updating.clear();
+                }
+                if self.current.as_deref() == Some(instance_id.as_str()) {
+                    self.update_notify.notify_waiters();
+                    // Refresh the metadata that has already been downloaded.
+                    let missing: Vec<ModEntry> = {
+                        let remote_info = self.remote_info.borrow();
+                        (0..self.mod_list.len())
+                            .filter_map(|i| self.mod_list.get(i))
+                            .map(|item| item.borrow().entry.clone())
+                            .filter(|e| !remote_info.contains_key(&e.jar_name))
+                            .collect()
+                    };
+                    if !missing.is_empty() {
+                        self.spawn_metadata_lookup(&sender, missing, false);
+                    }
+                }
+            }
+
+            ModsInput::ActivateUpdate(jar_name) => {
+                if !self.is_busy() && !self.is_checking_updates() {
+                    self.activate_update(jar_name, &sender);
+                }
+            }
+
+            ModsInput::ModUpdateFinished {
+                instance_id,
+                old_jar_name,
+                result,
+            } => {
+                if let Some(state) = self.update_states.borrow_mut().get_mut(&instance_id) {
+                    state.updating.remove(&old_jar_name);
+                    if result.is_ok() {
+                        state.updates.remove(&old_jar_name);
+                    }
+                }
+
+                let is_current = self.current.as_deref() == Some(instance_id.as_str());
+                match result {
+                    Ok(new_entry) => {
+                        let _ = sender.output(ModsOutput::ShowToast(t!(
+                            "instance-mods-toast-updated-single",
+                            "Updated {name}",
+                            name = new_entry.display_name.clone()
+                        )));
+
+                        if is_current {
+                            {
+                                let mut remote_info = self.remote_info.borrow_mut();
+                                remote_info.remove(&old_jar_name);
+                                remote_info.remove(&new_entry.jar_name);
+                            }
+                            if let Some(pos) = self.find_mod_index_by_jar(&old_jar_name) {
+                                self.replace_row(pos, new_entry.clone(), &sender);
+                            }
+                            self.update_notify.notify_waiters();
+                            self.spawn_metadata_lookup(&sender, vec![new_entry], false);
+                        }
+                    }
+                    Err(err) => {
+                        warn!("Failed to update mod '{old_jar_name}': {err}");
+                        let _ = sender.output(ModsOutput::ShowToast(err));
+                        if is_current {
+                            self.update_notify.notify_waiters();
+                        }
+                    }
+                }
+            }
+
+            ModsInput::ModUpdateCancelled {
+                instance_id,
+                jar_name,
+            } => {
+                if let Some(state) = self.update_states.borrow_mut().get_mut(&instance_id) {
+                    state.updating.remove(&jar_name);
+                }
+                if self.current.as_deref() == Some(instance_id.as_str()) {
+                    self.update_notify.notify_waiters();
+                }
+            }
         }
 
         self.update_view(widgets, sender);
@@ -1750,6 +2101,14 @@ impl Component for ModsPage {
                         self.remote_info
                             .borrow_mut()
                             .retain(|jar, _| existing_jars.contains(jar.as_str()));
+
+                        if let Some(id) = self.current.as_deref()
+                            && let Some(state) = self.update_states.borrow_mut().get_mut(id)
+                        {
+                            state
+                                .updates
+                                .retain(|jar, _| existing_jars.contains(jar.as_str()));
+                        }
 
                         let lookup_entries = entries.clone();
 
@@ -1818,7 +2177,7 @@ impl Component for ModsPage {
             }
 
             ModsCmdOutput::Deleted { request_id, result } if request_id == self.request_id => {
-                let toast = Self::format_delete_toast(&result);
+                let toast: String = Self::format_delete_toast(&result);
                 self.finish_batch("delete", toast, true, &result, &sender);
             }
             ModsCmdOutput::Imported { request_id, result } if request_id == self.request_id => {
@@ -1834,24 +2193,51 @@ impl Component for ModsPage {
                 lookup_request_id,
                 info,
             } if lookup_request_id == self.lookup_request_id.load(Ordering::Acquire) => {
-                let mut changed = false;
-                {
-                    let mut remote_info = self.remote_info.borrow_mut();
-                    for (jar_name, remote) in info {
-                        if remote_info.get(&jar_name) != Some(&remote) {
-                            remote_info.insert(jar_name, remote);
-                            changed = true;
+                self.merge_remote_info(info);
+            }
+            ModsCmdOutput::UpdatesChecked {
+                check_request_id,
+                instance_id,
+                resolved_info,
+                result,
+            } => {
+                // Update the result regardless of whether it belongs to the corresponding instance.
+                let outcome = {
+                    let mut states = self.update_states.borrow_mut();
+                    match states.get_mut(&instance_id) {
+                        Some(state) if state.check_request_id == check_request_id => {
+                            state.checking_updates = false;
+                            match result {
+                                Ok(updates) => {
+                                    let toast = updates.is_empty().then(|| {
+                                        t!(
+                                            "instance-mods-toast-up-to-date",
+                                            "All mods are up to date"
+                                        )
+                                    });
+                                    state.updates = updates;
+                                    Some((true, toast))
+                                }
+                                Err(err) => Some((false, Some(err))),
+                            }
                         }
+                        _ => None,
                     }
-                }
+                };
 
-                if changed {
-                    // Wake visible rows so they can update themselves in place.
-                    self.metadata_notify.notify_waiters();
+                if let Some((notify, toast)) = outcome
+                    && self.current.as_deref() == Some(instance_id.as_str())
+                {
+                    let _ = sender.output(ModsOutput::CheckingUpdates(false));
 
-                    // Re-run search filter so newly resolved titles can match the current query.
-                    if !self.filter_state.borrow().query.trim().is_empty() {
-                        self.mod_list.notify_filter_changed(0);
+                    if !resolved_info.is_empty() {
+                        self.merge_remote_info(resolved_info);
+                    }
+                    if notify {
+                        self.update_notify.notify_waiters();
+                    }
+                    if let Some(msg) = toast {
+                        let _ = sender.output(ModsOutput::ShowToast(msg));
                     }
                 }
             }
@@ -1864,7 +2250,7 @@ impl Component for ModsPage {
 mod tests {
     use super::*;
     use craftport_core::CoreError;
-    use craftport_minecraft::ProjectHost;
+    use craftport_minecraft::{ProjectHost, ReleaseType};
 
     fn strip_bidi_isolates(text: &str) -> String {
         text.chars()
@@ -1898,6 +2284,9 @@ mod tests {
             version_number: Some("1.0.0".to_string()),
             icon_url: Some("https://example.com/icon.png".to_string()),
             website_url: Some("https://example.com/mod".to_string()),
+            release_type: ReleaseType::Release,
+            date_published: "0".to_string(),
+            sha1: "13123".to_string(),
         }
     }
 
@@ -2215,6 +2604,75 @@ mod tests {
         assert_eq!(
             strip_bidi_isolates(&ModsPage::format_import_toast(&partial)),
             "Imported 1 mods, 1 failed"
+        );
+    }
+
+    #[test]
+    fn test_format_batch_update_toast() {
+        let all_ok = BatchModUpdateResult {
+            succeeded: vec![
+                ("a.jar".to_string(), sample_entry("a-2.jar", "a-2", true)),
+                ("b.jar".to_string(), sample_entry("b-2.jar", "b-2", true)),
+            ],
+            manual: Vec::new(),
+            failed: Vec::new(),
+        };
+        assert_eq!(
+            strip_bidi_isolates(&ModsPage::format_batch_update_toast(&all_ok)),
+            "Updated 2 mods"
+        );
+
+        let single_failed = BatchModUpdateResult {
+            succeeded: Vec::new(),
+            manual: Vec::new(),
+            failed: vec![(
+                "missing.jar".to_string(),
+                CoreError::ModNotFound {
+                    name: "missing.jar".to_string(),
+                },
+            )],
+        };
+        assert_eq!(
+            strip_bidi_isolates(&ModsPage::format_batch_update_toast(&single_failed)),
+            "Failed to find mod missing.jar"
+        );
+
+        let multi_failed = BatchModUpdateResult {
+            succeeded: Vec::new(),
+            manual: Vec::new(),
+            failed: vec![
+                (
+                    "a.jar".to_string(),
+                    CoreError::ModNotFound {
+                        name: "a.jar".to_string(),
+                    },
+                ),
+                (
+                    "b.jar".to_string(),
+                    CoreError::ModNotFound {
+                        name: "b.jar".to_string(),
+                    },
+                ),
+            ],
+        };
+        assert_eq!(
+            strip_bidi_isolates(&ModsPage::format_batch_update_toast(&multi_failed)),
+            "2 mod updates failed"
+        );
+
+        let partial = BatchModUpdateResult {
+            succeeded: vec![("a.jar".to_string(), sample_entry("a-2.jar", "a-2", true))],
+            manual: Vec::new(),
+            failed: vec![(
+                "b.jar".to_string(),
+                CoreError::ModNotFound {
+                    name: "b.jar".to_string(),
+                },
+            )],
+        };
+        assert_eq!(
+            strip_bidi_isolates(&ModsPage::format_batch_update_toast(&partial)),
+            "Updated 1 mods, 1 failed"
         );
     }
 }

@@ -83,3 +83,9 @@ label.version-type-badge.old {
     background-color: color-mix(in srgb, var(--window-fg-color) 14%, transparent);
     color: color-mix(in srgb, var(--window-fg-color) 75%, transparent);
 }
+
+/* Accent-tinted banner for mod update notifications */
+banner.update-banner > revealer > widget {
+    background-color: color-mix(in srgb, var(--accent-bg-color) 15%, transparent);
+}
+

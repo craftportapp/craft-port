@@ -545,13 +545,6 @@ impl ModFile {
     }
 }
 
-fn release_type_from_cf(code: u32) -> ReleaseType {
-    match code {
-        2 => ReleaseType::Beta,
-        3 => ReleaseType::Alpha,
-        _ => ReleaseType::Release,
-    }
-}
 fn dependency_type_from_cf(code: u32) -> Option<DependencyType> {
     match code {
         1 | 6 => Some(DependencyType::Embedded),
@@ -643,7 +636,7 @@ impl From<ModFile> for AssetVersion {
             project_id: file.mod_id.to_string(),
             name: file.display_name,
             version_number: file.file_name,
-            release_type: release_type_from_cf(file.release_type),
+            release_type: ReleaseType::from_cf(file.release_type),
             game_versions,
             loaders,
             date_published: file.file_date,
@@ -802,6 +795,130 @@ pub async fn fetch_fingerprints_with_base_url(
 
         for m in resp.data.exact_matches {
             results.insert(m.file.file_fingerprint, m);
+        }
+    }
+
+    Ok(results)
+}
+
+/// Batch-queries the latest release, beta, and alpha versions for the given mod IDs.
+pub async fn fetch_latest_versions(
+    client: &reqwest::Client,
+    mod_ids: &[u64],
+    loaders: &[&str],
+    game_versions: &[&str],
+) -> Result<HashMap<u64, Vec<ModFile>>> {
+    fetch_latest_versions_with_base_url(
+        client,
+        mod_ids,
+        loaders,
+        game_versions,
+        CURSEFORGE_API_BASE_URL,
+    )
+    .await
+}
+
+async fn fetch_latest_versions_with_base_url(
+    client: &reqwest::Client,
+    mod_ids: &[u64],
+    loaders: &[&str],
+    game_versions: &[&str],
+    base_url: &str,
+) -> Result<HashMap<u64, Vec<ModFile>>> {
+    if mod_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+
+    let api_key = require_api_key()?;
+
+    let mut unique: Vec<u64> = mod_ids.to_vec();
+    unique.sort_unstable();
+    unique.dedup();
+
+    let has_loader_filter = loaders.iter().any(|l| !l.trim().is_empty());
+    let mut loader_ids: Vec<u32> = loaders.iter().filter_map(|l| mod_loader_type(l)).collect();
+    loader_ids.sort_unstable();
+    loader_ids.dedup();
+
+    if has_loader_filter && loader_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+
+    let mods_url = format!("{}/mods", base_url.trim_end_matches('/'));
+    let mut projects = Vec::with_capacity(unique.len());
+
+    for chunk in unique.chunks(BATCH_CHUNK_SIZE) {
+        let body = serde_json::json!({ "modIds": chunk });
+        let resp: DataResponse<Vec<ModInfo>> = client
+            .post(&mods_url)
+            .header("x-api-key", &api_key)
+            .header(reqwest::header::ACCEPT, "application/json")
+            .json(&body)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+
+        projects.extend(resp.data);
+    }
+
+    let mut file_ids = Vec::new();
+    for info in &projects {
+        let mut best_by_channel = [None; 3]; // 0 = Release, 1 = Beta, 2 = 	Alpha
+
+        for idx in &info.latest_files_indexes {
+            let mc_ok = game_versions.is_empty()
+                || idx
+                    .game_version
+                    .as_deref()
+                    .is_some_and(|v| game_versions.contains(&v.trim()));
+            let loader_ok =
+                loader_ids.is_empty() || idx.mod_loader.is_some_and(|id| loader_ids.contains(&id));
+
+            if !mc_ok || !loader_ok {
+                continue;
+            }
+
+            let slot = match ReleaseType::from_cf(idx.release_type) {
+                ReleaseType::Release => 0,
+                ReleaseType::Beta => 1,
+                ReleaseType::Alpha => 2,
+            };
+
+            // Directly use the increasing file id to determine whether it is the latest
+            if best_by_channel[slot].is_none_or(|cur| idx.file_id > cur) {
+                best_by_channel[slot] = Some(idx.file_id);
+            }
+        }
+
+        file_ids.extend(best_by_channel.into_iter().flatten());
+    }
+
+    if file_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    file_ids.sort_unstable();
+    file_ids.dedup();
+
+    let files_url = format!("{}/mods/files", base_url.trim_end_matches('/'));
+    let mut results: HashMap<u64, Vec<ModFile>> = HashMap::new();
+
+    for chunk in file_ids.chunks(BATCH_CHUNK_SIZE) {
+        let body = serde_json::json!({ "fileIds": chunk });
+        let resp: DataResponse<Vec<ModFile>> = client
+            .post(&files_url)
+            .header("x-api-key", &api_key)
+            .header(reqwest::header::ACCEPT, "application/json")
+            .json(&body)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+
+        for file in resp.data {
+            results.entry(file.mod_id).or_default().push(file);
         }
     }
 
@@ -1995,6 +2112,238 @@ pub(crate) mod tests {
         let err = fetch_fingerprints_with_base_url(&client, &[999], &format!("http://{err_addr}"))
             .await
             .expect_err("500 response should return error");
+        assert!(matches!(err, MinecraftError::Http(_)));
+        err_server.await.expect("join error server");
+    }
+
+    #[tokio::test]
+    async fn test_fetch_latest_versions_filters_channels_chunking_and_errors() {
+        use tokio::io::AsyncWriteExt;
+        use tokio::net::TcpListener;
+
+        let _lock = ENV_LOCK.lock().await;
+        let client = reqwest::Client::new();
+
+        // Empty mod_ids succeeds immediately without API key or network.
+        {
+            let _custom = CustomKeyCacheGuard::new();
+            *CUSTOM_API_KEY.write() = CustomKeyCache::Loaded(None);
+            let _guard = EnvGuard::remove("CURSEFORGE_API_KEY");
+            let empty = fetch_latest_versions_with_base_url(
+                &client,
+                &[],
+                &["fabric"],
+                &["1.21.1"],
+                "http://127.0.0.1:1",
+            )
+            .await
+            .expect("empty mod_ids should succeed");
+            assert!(empty.is_empty());
+
+            if CURSEFORGE_API_KEY
+                .filter(|k| !k.trim().is_empty())
+                .is_none()
+            {
+                let err = fetch_latest_versions_with_base_url(
+                    &client,
+                    &[1],
+                    &["fabric"],
+                    &["1.21.1"],
+                    "http://127.0.0.1:1",
+                )
+                .await
+                .expect_err("missing API key should fail");
+                assert!(matches!(err, MinecraftError::CurseForgeApiKeyMissing));
+            }
+        }
+
+        let _custom = CustomKeyCacheGuard::new();
+        *CUSTOM_API_KEY.write() = CustomKeyCache::Loaded(None);
+        let _guard = EnvGuard::set("CURSEFORGE_API_KEY", "cf-latest-key");
+
+        // Non-empty loaders that map to no CurseForge loader IDs short-circuit cleanly.
+        let unknown_loaders = fetch_latest_versions_with_base_url(
+            &client,
+            &[10, 20],
+            &["liteloader"],
+            &["1.21.1"],
+            "http://127.0.0.1:1",
+        )
+        .await
+        .expect("unknown loaders should return empty");
+        assert!(unknown_loaders.is_empty());
+
+        // 202 unique mod IDs -> /mods chunked into 200 + 2, then /mods/files fetched for matched IDs.
+        let mut input_ids: Vec<u64> = (1..=202).rev().collect();
+        input_ids.push(1);
+        input_ids.push(202);
+
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock cf server");
+        let addr = listener.local_addr().expect("get local addr");
+
+        let server = tokio::spawn(async move {
+            let mut captured = Vec::new();
+            // 2 requests for /mods + 1 request for /mods/files
+            for _ in 0..3 {
+                let (mut stream, _) = listener.accept().await.expect("accept connection");
+                let (req_line, headers, body) = read_http_request(&mut stream).await;
+                let api_key = headers
+                    .iter()
+                    .find(|(k, _)| k == "x-api-key")
+                    .map(|(_, v)| v.clone());
+                let parsed: serde_json::Value =
+                    serde_json::from_slice(&body).expect("parse request json");
+                captured.push((req_line.clone(), api_key, parsed.clone()));
+
+                let resp_json = if req_line.starts_with("POST /v1/mods ") {
+                    let mod_ids = parsed["modIds"].as_array().expect("modIds array");
+                    if mod_ids.len() == 200 {
+                        let mut info = sample_mod_info(1, "ModOne");
+                        info.latest_files_indexes = vec![
+                            // Older Release for matching MC + Fabric
+                            ModFileIndex {
+                                game_version: Some("1.21.1".to_string()),
+                                file_id: 100,
+                                filename: "mod1-old.jar".to_string(),
+                                release_type: 1,
+                                mod_loader: Some(4),
+                            },
+                            // Newer Release for matching MC + Fabric -> picked (105)
+                            ModFileIndex {
+                                game_version: Some("1.21.1".to_string()),
+                                file_id: 105,
+                                filename: "mod1-rel.jar".to_string(),
+                                release_type: 1,
+                                mod_loader: Some(4),
+                            },
+                            // Beta for matching MC + Fabric -> picked (110)
+                            ModFileIndex {
+                                game_version: Some("1.21.1".to_string()),
+                                file_id: 110,
+                                filename: "mod1-beta.jar".to_string(),
+                                release_type: 2,
+                                mod_loader: Some(4),
+                            },
+                            // Wrong game version -> ignored
+                            ModFileIndex {
+                                game_version: Some("1.20.1".to_string()),
+                                file_id: 999,
+                                filename: "mod1-1201.jar".to_string(),
+                                release_type: 1,
+                                mod_loader: Some(4),
+                            },
+                            // Wrong loader (Forge = 1) -> ignored
+                            ModFileIndex {
+                                game_version: Some("1.21.1".to_string()),
+                                file_id: 998,
+                                filename: "mod1-forge.jar".to_string(),
+                                release_type: 1,
+                                mod_loader: Some(1),
+                            },
+                        ];
+                        serde_json::json!({ "data": [info] }).to_string()
+                    } else {
+                        let mut info = sample_mod_info(202, "Mod202");
+                        info.latest_files_indexes = vec![ModFileIndex {
+                            game_version: Some(" 1.21.1 ".to_string()),
+                            file_id: 205,
+                            filename: "mod202-alpha.jar".to_string(),
+                            release_type: 3,
+                            mod_loader: Some(5), // Quilt
+                        }];
+                        serde_json::json!({ "data": [info] }).to_string()
+                    }
+                } else {
+                    let f1 = sample_mod_file(105, 1);
+                    let f2 = sample_mod_file(110, 1);
+                    let f3 = sample_mod_file(205, 202);
+                    serde_json::json!({ "data": [f1, f2, f3] }).to_string()
+                };
+
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    resp_json.len(),
+                    resp_json
+                );
+                stream
+                    .write_all(resp.as_bytes())
+                    .await
+                    .expect("write mock response");
+            }
+            captured
+        });
+
+        let base_url = format!("http://{addr}/v1/");
+        let result = fetch_latest_versions_with_base_url(
+            &client,
+            &input_ids,
+            &["quilt", "fabric"],
+            &["1.21.1"],
+            &base_url,
+        )
+        .await
+        .expect("fetch_latest_versions_with_base_url should succeed");
+
+        let captured = server.await.expect("join mock cf server");
+        assert_eq!(captured.len(), 3);
+        assert_eq!(captured[0].0, "POST /v1/mods HTTP/1.1");
+        assert_eq!(captured[0].1.as_deref(), Some("cf-latest-key"));
+        assert_eq!(
+            captured[0].2,
+            serde_json::json!({ "modIds": (1_u64..=200).collect::<Vec<_>>() })
+        );
+        assert_eq!(
+            captured[1].2,
+            serde_json::json!({ "modIds": [201_u64, 202] })
+        );
+        assert_eq!(captured[2].0, "POST /v1/mods/files HTTP/1.1");
+        assert_eq!(
+            captured[2].2,
+            serde_json::json!({ "fileIds": [105_u64, 110, 205] })
+        );
+
+        assert_eq!(result.len(), 2);
+        let mod1_ids: Vec<u64> = result
+            .get(&1)
+            .expect("mod 1 files")
+            .iter()
+            .map(|f| f.id)
+            .collect();
+        assert_eq!(mod1_ids, vec![105, 110]);
+        let mod202_ids: Vec<u64> = result
+            .get(&202)
+            .expect("mod 202 files")
+            .iter()
+            .map(|f| f.id)
+            .collect();
+        assert_eq!(mod202_ids, vec![205]);
+
+        // Non-2xx HTTP status propagates Http error.
+        let err_listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind error server");
+        let err_addr = err_listener.local_addr().expect("get error addr");
+        let err_server = tokio::spawn(async move {
+            let (mut stream, _) = err_listener.accept().await.expect("accept error conn");
+            let _ = read_http_request(&mut stream).await;
+            let resp = "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            stream
+                .write_all(resp.as_bytes())
+                .await
+                .expect("write 502 response");
+        });
+
+        let err = fetch_latest_versions_with_base_url(
+            &client,
+            &[1],
+            &["fabric"],
+            &["1.21.1"],
+            &format!("http://{err_addr}"),
+        )
+        .await
+        .expect_err("502 response should fail");
         assert!(matches!(err, MinecraftError::Http(_)));
         err_server.await.expect("join error server");
     }

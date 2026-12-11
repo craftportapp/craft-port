@@ -95,6 +95,8 @@ pub struct TaskSnapshot {
     pub state: TaskState,
     /// The total time spent on this task
     pub elapsed_secs: Option<u64>,
+
+    pub retryable: bool,
 }
 
 /// Point-in-time snapshot of a single stage inside a task.
@@ -232,15 +234,14 @@ impl TaskManager {
         }
     }
 
-    pub fn submit<F, Fut>(
+    fn submit_with_retryable<F, Fut>(
         self: &Arc<Self>,
         title: impl Into<String>,
         stage_labels: Vec<String>,
+        retryable: bool,
         run: F,
     ) -> TaskId
     where
-        // Stereotyped writing
-        // It is no match for concept
         F: Fn(TaskId, Arc<Self>) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<(), String>> + Send + 'static,
     {
@@ -264,6 +265,7 @@ impl TaskManager {
             stages,
             state: TaskState::Running,
             elapsed_secs: None,
+            retryable,
         };
 
         let run = Arc::new(run);
@@ -296,6 +298,36 @@ impl TaskManager {
         );
 
         id
+    }
+
+    pub fn submit<F, Fut>(
+        self: &Arc<Self>,
+        title: impl Into<String>,
+        stage_labels: Vec<String>,
+        run: F,
+    ) -> TaskId
+    where
+        // Stereotyped writing
+        // It is no match for concept
+        F: Fn(TaskId, Arc<Self>) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<(), String>> + Send + 'static,
+    {
+        self.submit_with_retryable(title, stage_labels, true, run)
+    }
+
+    pub fn submit_once<F, Fut>(
+        self: &Arc<Self>,
+        title: impl Into<String>,
+        stage_labels: Vec<String>,
+        run: F,
+    ) -> TaskId
+    where
+        // Stereotyped writing
+        // It is no match for concept
+        F: Fn(TaskId, Arc<Self>) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<(), String>> + Send + 'static,
+    {
+        self.submit_with_retryable(title, stage_labels, false, run)
     }
 
     fn finish(&self, id: TaskId, result: Result<(), String>) {
@@ -363,6 +395,10 @@ impl TaskManager {
         let Some(record) = tasks.get_mut(&id) else {
             return;
         };
+
+        if !record.snapshot.retryable {
+            return;
+        }
 
         if !matches!(
             record.snapshot.state,
@@ -996,5 +1032,72 @@ mod tests {
         }
 
         release.notify_one();
+    }
+
+    #[tokio::test]
+    async fn test_submit_once_disables_retry_on_failed_and_cancelled() {
+        let tm = TaskManager::new();
+        let mut sub = tm.subscribe();
+        let attempts = Arc::new(AtomicUsize::new(0));
+
+        let failed_id = tm.submit_once("Update mod", vec!["Download".to_string()], {
+            let attempts = Arc::clone(&attempts);
+            move |_, _| {
+                let attempts = Arc::clone(&attempts);
+                async move {
+                    attempts.fetch_add(1, Ordering::SeqCst);
+                    Err("download failed".to_string())
+                }
+            }
+        });
+
+        loop {
+            if let TaskEvent::Upsert(snap) = next_event(&mut sub).await
+                && snap.id == failed_id
+                && snap.state == TaskState::Failed("download failed".to_string())
+            {
+                assert!(!snap.retryable);
+                break;
+            }
+        }
+
+        tm.retry(failed_id);
+        tokio::task::yield_now().await;
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+
+        let started = Arc::new(Notify::new());
+        let cancel_attempts = Arc::new(AtomicUsize::new(0));
+        let cancelled_id = tm.submit_once("Update mods", vec!["Updating".to_string()], {
+            let started = Arc::clone(&started);
+            let cancel_attempts = Arc::clone(&cancel_attempts);
+            move |_, _| {
+                let started = Arc::clone(&started);
+                let cancel_attempts = Arc::clone(&cancel_attempts);
+                async move {
+                    cancel_attempts.fetch_add(1, Ordering::SeqCst);
+                    started.notify_one();
+                    std::future::pending::<Result<(), String>>().await
+                }
+            }
+        });
+
+        tokio::time::timeout(Duration::from_secs(2), started.notified())
+            .await
+            .expect("cancelled task should start");
+        tm.cancel(cancelled_id);
+
+        loop {
+            if let TaskEvent::Upsert(snap) = next_event(&mut sub).await
+                && snap.id == cancelled_id
+                && snap.state == TaskState::Cancelled
+            {
+                assert!(!snap.retryable);
+                break;
+            }
+        }
+
+        tm.retry(cancelled_id);
+        tokio::task::yield_now().await;
+        assert_eq!(cancel_attempts.load(Ordering::SeqCst), 1);
     }
 }

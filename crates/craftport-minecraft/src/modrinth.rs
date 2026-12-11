@@ -339,6 +339,73 @@ pub async fn fetch_versions_by_sha1_with_base_url(
     Ok(results)
 }
 
+/// This is limited by the API. The latest version is returned and the ReleaseType cannot be determined.
+/// For non-release, need to manually check the latest release.
+pub async fn fetch_latest_versions(
+    client: &reqwest::Client,
+    hashes: &[String],
+    loaders: &[&str],
+    game_versions: &[&str],
+) -> Result<HashMap<String, ProjectVersion>> {
+    fetch_latest_versions_with_base_url(
+        client,
+        hashes,
+        loaders,
+        game_versions,
+        MODRINTH_API_BASE_URL,
+    )
+    .await
+}
+
+async fn fetch_latest_versions_with_base_url(
+    client: &reqwest::Client,
+    hashes: &[String],
+    loaders: &[&str],
+    game_versions: &[&str],
+    base_url: &str,
+) -> Result<HashMap<String, ProjectVersion>> {
+    if hashes.is_empty() {
+        return Ok(HashMap::new());
+    }
+
+    let mut unique: Vec<String> = hashes
+        .iter()
+        .map(|h| h.trim().to_ascii_lowercase())
+        .filter(|h| !h.is_empty())
+        .collect();
+    unique.sort_unstable();
+    unique.dedup();
+
+    if unique.is_empty() {
+        return Ok(HashMap::new());
+    }
+
+    let url = format!("{}/version_files/update", base_url.trim_end_matches('/'));
+    let mut results = HashMap::new();
+
+    for chunk in unique.chunks(VERSION_FILES_BATCH_SIZE) {
+        let body = serde_json::json!({
+          "hashes": chunk,
+            "algorithm": "sha1",
+            "loaders": loaders,
+            "game_versions": game_versions,
+        });
+
+        let batch: HashMap<String, ProjectVersion> = client
+            .post(&url)
+            .json(&body)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+
+        results.extend(batch);
+    }
+
+    Ok(results)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectDetail {
     pub id: String,
@@ -1566,6 +1633,166 @@ mod tests {
         )
         .await
         .expect_err("503 response should fail");
+        assert!(matches!(err, crate::MinecraftError::Http(_)));
+        err_server.await.expect("join error server");
+    }
+
+    #[tokio::test]
+    async fn test_fetch_latest_versions_empty_chunking_and_errors() {
+        use tokio::io::AsyncWriteExt;
+        use tokio::net::TcpListener;
+
+        let client = reqwest::Client::new();
+
+        // Empty and whitespace-only hashes return empty without HTTP requests.
+        let empty = fetch_latest_versions_with_base_url(
+            &client,
+            &[],
+            &["fabric"],
+            &["1.21.1"],
+            "http://127.0.0.1:1",
+        )
+        .await
+        .expect("empty hashes should succeed");
+        assert!(empty.is_empty());
+
+        let blank = fetch_latest_versions_with_base_url(
+            &client,
+            &["  ".to_string(), "\t".to_string()],
+            &["fabric"],
+            &["1.21.1"],
+            "http://127.0.0.1:1",
+        )
+        .await
+        .expect("blank hashes should succeed");
+        assert!(blank.is_empty());
+
+        // 202 unique hashes should normalize, sort, dedup, and chunk into 200 + 2.
+        let sorted_hashes: Vec<String> = (1..=202).map(|i| format!("{i:040x}")).collect();
+        let mut input_hashes: Vec<String> = sorted_hashes.iter().rev().cloned().collect();
+        input_hashes.push(format!("  {}  ", sorted_hashes[0].to_ascii_uppercase()));
+        input_hashes.push(" ".to_string());
+
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock modrinth server");
+        let addr = listener.local_addr().expect("get local addr");
+
+        let hash_first = sorted_hashes[0].clone();
+        let hash_last = sorted_hashes[201].clone();
+
+        let server = tokio::spawn(async move {
+            let mut captured = Vec::new();
+            for chunk_idx in 0..2 {
+                let (mut stream, _) = listener.accept().await.expect("accept conn");
+                let (req_line, body) = read_http_post(&mut stream).await;
+                let parsed: serde_json::Value =
+                    serde_json::from_slice(&body).expect("parse request json");
+                captured.push((req_line, parsed));
+
+                let (key, ver_id, proj_id) = if chunk_idx == 0 {
+                    (&hash_first, "latest-1", "proj-1")
+                } else {
+                    (&hash_last, "latest-2", "proj-2")
+                };
+
+                let resp_json = serde_json::json!({
+                    key: {
+                        "id": ver_id,
+                        "project_id": proj_id,
+                        "name": format!("Latest {ver_id}"),
+                        "version_number": "2.0.0",
+                        "game_versions": ["1.21.1"],
+                        "version_type": "release",
+                        "loaders": ["quilt", "fabric"],
+                        "featured": false,
+                        "date_published": "2026-02-01T00:00:00Z",
+                        "downloads": 456,
+                        "files": []
+                    }
+                })
+                .to_string();
+
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    resp_json.len(),
+                    resp_json
+                );
+                stream
+                    .write_all(resp.as_bytes())
+                    .await
+                    .expect("write mock modrinth response");
+            }
+            captured
+        });
+
+        let base_url = format!("http://{addr}/v2/");
+        let latest = fetch_latest_versions_with_base_url(
+            &client,
+            &input_hashes,
+            &["quilt", "fabric"],
+            &["1.21.1"],
+            &base_url,
+        )
+        .await
+        .expect("fetch_latest_versions_with_base_url should succeed");
+
+        let captured = server.await.expect("join mock modrinth server");
+        assert_eq!(captured.len(), 2);
+        assert_eq!(captured[0].0, "POST /v2/version_files/update HTTP/1.1");
+        assert_eq!(
+            captured[0].1,
+            serde_json::json!({
+                "hashes": &sorted_hashes[..200],
+                "algorithm": "sha1",
+                "loaders": ["quilt", "fabric"],
+                "game_versions": ["1.21.1"],
+            })
+        );
+        assert_eq!(
+            captured[1].1,
+            serde_json::json!({
+                "hashes": &sorted_hashes[200..],
+                "algorithm": "sha1",
+                "loaders": ["quilt", "fabric"],
+                "game_versions": ["1.21.1"],
+            })
+        );
+
+        assert_eq!(latest.len(), 2);
+        assert_eq!(
+            latest.get(&sorted_hashes[0]).map(|v| v.id.as_str()),
+            Some("latest-1")
+        );
+        assert_eq!(
+            latest.get(&sorted_hashes[201]).map(|v| v.id.as_str()),
+            Some("latest-2")
+        );
+
+        // Non-2xx status propagates Http error.
+        let err_listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind error server");
+        let err_addr = err_listener.local_addr().expect("get error addr");
+        let err_server = tokio::spawn(async move {
+            let (mut stream, _) = err_listener.accept().await.expect("accept error conn");
+            let _ = read_http_post(&mut stream).await;
+            let resp = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            stream
+                .write_all(resp.as_bytes())
+                .await
+                .expect("write 500 response");
+        });
+
+        let err = fetch_latest_versions_with_base_url(
+            &client,
+            &[sorted_hashes[0].clone()],
+            &["fabric"],
+            &["1.21.1"],
+            &format!("http://{err_addr}"),
+        )
+        .await
+        .expect_err("500 response should fail");
         assert!(matches!(err, crate::MinecraftError::Http(_)));
         err_server.await.expect("join error server");
     }

@@ -54,6 +54,16 @@ pub enum TaskRowOutput {
 }
 
 impl TaskRow {
+    fn primary_action(&self) -> TaskRowOutput {
+        match self.snap.state {
+            TaskState::Running => TaskRowOutput::Cancel,
+            TaskState::Failed(_) if self.snap.retryable => TaskRowOutput::Retry,
+            TaskState::Failed(_) | TaskState::Cancelled | TaskState::Succeeded => {
+                TaskRowOutput::Dismiss
+            }
+        }
+    }
+
     /// Calculate the percentage of the total progress based on the current progress
     fn percent_text(&self) -> String {
         let count = self.snap.stages.len();
@@ -132,18 +142,18 @@ impl TaskRow {
     }
 
     fn primary_icon(&self) -> &'static str {
-        match self.snap.state {
-            TaskState::Running => "process-stop-symbolic",
-            TaskState::Failed(_) => "view-refresh-symbolic",
-            TaskState::Cancelled | TaskState::Succeeded => "user-trash-symbolic",
+        match self.primary_action() {
+            TaskRowOutput::Cancel => "process-stop-symbolic",
+            TaskRowOutput::Retry => "view-refresh-symbolic",
+            TaskRowOutput::Dismiss => "user-trash-symbolic",
         }
     }
 
     fn primary_tooltip(&self) -> String {
-        match self.snap.state {
-            TaskState::Running => t!("tasks-action-cancel", "Cancel"),
-            TaskState::Failed(_) => t!("tasks-action-retry", "Retry"),
-            TaskState::Cancelled | TaskState::Succeeded => t!("tasks-action-remove", "Remove"),
+        match self.primary_action() {
+            TaskRowOutput::Cancel => t!("tasks-action-cancel", "Cancel"),
+            TaskRowOutput::Retry => t!("tasks-action-retry", "Retry"),
+            TaskRowOutput::Dismiss => t!("tasks-action-remove", "Remove"),
         }
     }
 
@@ -264,12 +274,7 @@ impl FactoryComponent for TaskRow {
                 self.snap = snap;
             }
             TaskRowInput::Primary => {
-                let action = match self.snap.state {
-                    TaskState::Running => TaskRowOutput::Cancel,
-                    TaskState::Failed(_) => TaskRowOutput::Retry,
-                    TaskState::Cancelled | TaskState::Succeeded => TaskRowOutput::Dismiss,
-                };
-                let _ = sender.output((self.snap.id, action));
+                let _ = sender.output((self.snap.id, self.primary_action()));
             }
             TaskRowInput::CopyError => {
                 if let TaskState::Failed(err) = &self.snap.state
@@ -488,6 +493,7 @@ mod tests {
                 stages,
                 state,
                 elapsed_secs,
+                retryable: true,
             },
             stages: Vec::new(),
         }
@@ -586,21 +592,36 @@ mod tests {
     #[test]
     fn test_task_row_actions_and_error_text() {
         let running = make_row(vec![], TaskState::Running, None);
+        assert!(matches!(running.primary_action(), TaskRowOutput::Cancel));
         assert_eq!(running.primary_icon(), "process-stop-symbolic");
         assert_eq!(running.primary_tooltip(), "Cancel");
         assert_eq!(running.error_text(), "");
 
         let failed = make_row(vec![], TaskState::Failed("IO error".to_string()), None);
+        assert!(matches!(failed.primary_action(), TaskRowOutput::Retry));
         assert_eq!(failed.primary_icon(), "view-refresh-symbolic");
         assert_eq!(failed.primary_tooltip(), "Retry");
         assert_eq!(failed.error_text(), "IO error");
 
+        let mut failed_non_retryable =
+            make_row(vec![], TaskState::Failed("IO error".to_string()), None);
+        failed_non_retryable.snap.retryable = false;
+        assert!(matches!(
+            failed_non_retryable.primary_action(),
+            TaskRowOutput::Dismiss
+        ));
+        assert_eq!(failed_non_retryable.primary_icon(), "user-trash-symbolic");
+        assert_eq!(failed_non_retryable.primary_tooltip(), "Remove");
+        assert_eq!(failed_non_retryable.error_text(), "IO error");
+
         let succeeded = make_row(vec![], TaskState::Succeeded, Some(3));
+        assert!(matches!(succeeded.primary_action(), TaskRowOutput::Dismiss));
         assert_eq!(succeeded.primary_icon(), "user-trash-symbolic");
         assert_eq!(succeeded.primary_tooltip(), "Remove");
         assert_eq!(succeeded.error_text(), "");
 
         let cancelled = make_row(vec![], TaskState::Cancelled, Some(3));
+        assert!(matches!(cancelled.primary_action(), TaskRowOutput::Dismiss));
         assert_eq!(cancelled.primary_icon(), "user-trash-symbolic");
         assert_eq!(cancelled.primary_tooltip(), "Remove");
         assert_eq!(cancelled.error_text(), "");
