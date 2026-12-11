@@ -276,6 +276,9 @@ mod tests {
         assert!(config.auto_memory);
         assert!(!config.use_system_native_libs);
         assert!(!config.use_system_allocator);
+        assert_eq!(config.window_width, 860);
+        assert_eq!(config.window_height, 540);
+        assert!(!config.window_maximized);
     }
 
     #[test]
@@ -358,6 +361,27 @@ mod tests {
         assert!(config.auto_memory);
         assert!(!config.use_system_native_libs);
         assert!(!config.use_system_allocator);
+        assert_eq!(config.window_width, 860);
+        assert_eq!(config.window_height, 540);
+        assert!(!config.window_maximized);
+    }
+
+    #[test]
+    fn test_window_state_serde_roundtrip() {
+        let config = LauncherConfig {
+            window_width: 1280,
+            window_height: 720,
+            window_maximized: true,
+            ..Default::default()
+        };
+
+        let toml_str = toml::to_string_pretty(&config).expect("failed to serialize config");
+        let deserialized: LauncherConfig =
+            toml::from_str(&toml_str).expect("failed to deserialize config");
+        assert_eq!(deserialized.window_width, 1280);
+        assert_eq!(deserialized.window_height, 720);
+        assert!(deserialized.window_maximized);
+        assert_eq!(deserialized, config);
     }
 
     #[test]
@@ -379,6 +403,9 @@ mod tests {
         let is_musl = Libc::current().is_musl();
         assert_eq!(config.use_system_native_libs, is_musl && !is_flatpak());
         assert_eq!(config.use_system_allocator, is_musl);
+        assert_eq!(config.window_width, 860);
+        assert_eq!(config.window_height, 540);
+        assert!(!config.window_maximized);
         assert!((16..=64).contains(&config.max_concurrent_downloads));
         if craftport_common::region::is_mainland_china() {
             assert_eq!(config.download_source, DownloadSource::Bmclapi);

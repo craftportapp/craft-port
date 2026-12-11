@@ -1212,4 +1212,71 @@ mod tests {
             Some("win.about")
         );
     }
+
+    #[test]
+    fn test_save_window_state_persists_changed_size_and_maximized() {
+        let temp = craftport_common::fs::TempDirGuard::create_in_temp("window_state_save")
+            .expect("failed to create temp test dir");
+        let config_path = temp.path().join("config.toml");
+
+        let config = SharedState::<LauncherConfig>::new();
+        *config.write() = LauncherConfig::default();
+
+        save_window_state(&config, &config_path, 1280, 720, true);
+
+        let guard = config.read();
+        assert_eq!(guard.window_width, 1280);
+        assert_eq!(guard.window_height, 720);
+        assert!(guard.window_maximized);
+
+        let loaded =
+            LauncherConfig::load_or_recommended(&config_path).expect("failed to load saved config");
+        assert_eq!(loaded.window_width, 1280);
+        assert_eq!(loaded.window_height, 720);
+        assert!(loaded.window_maximized);
+    }
+
+    #[test]
+    fn test_save_window_state_skips_write_when_unchanged() {
+        let temp = craftport_common::fs::TempDirGuard::create_in_temp("window_state_unchanged")
+            .expect("failed to create temp test dir");
+        let config_path = temp.path().join("config.toml");
+
+        let config = SharedState::<LauncherConfig>::new();
+        *config.write() = LauncherConfig::default();
+
+        save_window_state(&config, &config_path, 860, 540, false);
+
+        assert!(!config_path.exists());
+    }
+
+    #[test]
+    fn test_save_window_state_ignores_non_positive_dimensions() {
+        let temp = craftport_common::fs::TempDirGuard::create_in_temp("window_state_non_positive")
+            .expect("failed to create temp test dir");
+        let config_path = temp.path().join("config.toml");
+
+        let config = SharedState::<LauncherConfig>::new();
+        *config.write() = LauncherConfig {
+            window_width: 1024,
+            window_height: 640,
+            window_maximized: false,
+            ..Default::default()
+        };
+
+        // Non-positive dimensions with unchanged maximized state must not overwrite or write.
+        save_window_state(&config, &config_path, 0, 700, false);
+        save_window_state(&config, &config_path, 1200, -1, false);
+        assert!(!config_path.exists());
+        assert_eq!(config.read().window_width, 1024);
+        assert_eq!(config.read().window_height, 640);
+
+        // When maximized changes, persist maximized while preserving previous positive dimensions.
+        save_window_state(&config, &config_path, 0, 0, true);
+        let loaded =
+            LauncherConfig::load_or_recommended(&config_path).expect("failed to load saved config");
+        assert_eq!(loaded.window_width, 1024);
+        assert_eq!(loaded.window_height, 640);
+        assert!(loaded.window_maximized);
+    }
 }
