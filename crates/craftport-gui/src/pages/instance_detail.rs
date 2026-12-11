@@ -442,8 +442,8 @@ impl SimpleComponent for InstanceDetail {
             })
             .forward(sender.input_sender(), |msg| match msg {
                 ModsOutput::ShowToast(message) => InstanceDetailInput::ShowToast(message),
-                ModsOutput::CheckingUpdates(cheking) => {
-                    InstanceDetailInput::SetCheckingUpdates(cheking)
+                ModsOutput::CheckingUpdates(checking) => {
+                    InstanceDetailInput::SetCheckingUpdates(checking)
                 }
             });
 

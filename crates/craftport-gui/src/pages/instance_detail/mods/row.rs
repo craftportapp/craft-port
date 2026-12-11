@@ -9,14 +9,18 @@ use std::{
 };
 
 use craftport_common::string::format_bytes;
-use craftport_core::mods::{ModEntry, lookup::ModRemoteInfo};
+use craftport_core::mods::{
+    ModEntry,
+    lookup::ModRemoteInfo,
+    update::{ModUpdate, ModUpdateDownload},
+};
 use gtk::{
     glib::{self},
     pango,
     prelude::*,
 };
 
-use relm4::{ComponentSender, tokio::sync::Notify, typed_view::list::RelmListItem};
+use relm4::{ComponentSender, adw, tokio::sync::Notify, typed_view::list::RelmListItem};
 
 use crate::{
     icon_cache::{CacheLookup, IconCache},
@@ -64,6 +68,71 @@ pub struct ModRowWidgets {
     icon: gtk::Image,
     async_task: Option<glib::JoinHandle<()>>,
     version_badge: gtk::Label,
+
+    actions_box: gtk::Box,
+    update_btn: gtk::Button,
+    update_spinner: adw::Spinner,
+    bound_jar: Rc<RefCell<Option<String>>>,
+    update_task: Option<glib::JoinHandle<()>>,
+}
+
+fn format_update_badge(update: &ModUpdate) -> String {
+    if update.current_version.trim().is_empty() {
+        update.latest_version.clone()
+    } else {
+        format!("{} → {}", update.current_version, update.latest_version)
+    }
+}
+
+fn apply_update_ui(
+    update: Option<&ModUpdate>,
+    is_updating: bool,
+    remote_version: Option<&str>,
+    version_badge: &gtk::Label,
+    update_btn: &gtk::Button,
+    update_spinner: &adw::Spinner,
+) {
+    if let Some(upd) = update {
+        let label = format_update_badge(upd);
+        version_badge.set_label(&label);
+        version_badge.set_visible(true);
+    } else if let Some(ver) = remote_version {
+        version_badge.set_label(ver);
+        version_badge.set_visible(true);
+    } else {
+        version_badge.set_visible(false);
+    }
+
+    if is_updating {
+        update_btn.set_visible(false);
+        update_spinner.set_visible(true);
+    } else if let Some(upd) = update {
+        update_spinner.set_visible(false);
+        update_btn.set_visible(true);
+        match &upd.download {
+            ModUpdateDownload::Direct(_) => {
+                update_btn.set_icon_name("software-update-available-symbolic");
+                update_btn.add_css_class("accent");
+                update_btn.set_tooltip_text(Some(&t!(
+                    "instance-mods-tooltip-update",
+                    "Update to {version}",
+                    version = upd.latest_version.clone()
+                )));
+            }
+            ModUpdateDownload::Manual { .. } => {
+                update_btn.set_icon_name("external-link-symbolic");
+                update_btn.remove_css_class("accent");
+                update_btn.set_tooltip_text(Some(&t!(
+                    "instance-mods-tooltip-manual-update",
+                    "Open download page ({version})",
+                    version = upd.latest_version.clone()
+                )));
+            }
+        }
+    } else {
+        update_btn.set_visible(false);
+        update_spinner.set_visible(false);
+    }
 }
 
 async fn load_icon_into(
@@ -170,7 +239,7 @@ impl RelmListItem for ModRowItem {
                             set_valign: gtk::Align::Center,
                             set_visible: false,
                             set_ellipsize: pango::EllipsizeMode::End,
-                            set_max_width_chars: 24,
+                            set_max_width_chars: 32,
                             add_css_class: "mod-version-badge",
                             add_css_class: "caption",
                             add_css_class: "numeric",
@@ -187,17 +256,42 @@ impl RelmListItem for ModRowItem {
                     },
                 },
 
-                #[name = "switch"]
-                gtk::Switch {
+                #[name = "actions_box"]
+                gtk::Box {
+                    set_orientation: gtk::Orientation::Horizontal,
+                    set_spacing: 12,
                     set_valign: gtk::Align::Center,
+
+                    #[name = "update_btn"]
+                    gtk::Button {
+                        set_valign: gtk::Align::Center,
+                        set_visible: false,
+                        add_css_class: "flat",
+                    },
+
+                    #[name = "update_spinner"]
+                    adw::Spinner {
+                        set_width_request: 16,
+                        set_height_request: 16,
+                        set_valign: gtk::Align::Center,
+                        set_visible: false,
+                    },
+
+                    #[name = "switch"]
+                    gtk::Switch {
+                        set_valign: gtk::Align::Center,
+                    },
+
+                    #[name = "delete_btn"]
+                    gtk::Button {
+                        set_icon_name: "user-trash-symbolic",
+                        set_valign: gtk::Align::Center,
+                        add_css_class: "flat",
+                    },
+
                 },
 
-                #[name = "delete_btn"]
-                gtk::Button {
-                    set_icon_name: "user-trash-symbolic",
-                    set_valign: gtk::Align::Center,
-                    add_css_class: "flat",
-                },
+
 
             },
         }
@@ -216,6 +310,11 @@ impl RelmListItem for ModRowItem {
                 icon,
                 async_task: None,
                 version_badge,
+                actions_box,
+                update_btn,
+                update_spinner,
+                bound_jar: Rc::new(RefCell::new(None)),
+                update_task: None,
             },
         )
     }
@@ -243,13 +342,9 @@ impl RelmListItem for ModRowItem {
                 .bind_property("active", &widgets.check, "visible")
                 .sync_create()
                 .build();
+
             self.selection_toggle
-                .bind_property("active", &widgets.switch, "visible")
-                .invert_boolean()
-                .sync_create()
-                .build();
-            self.selection_toggle
-                .bind_property("active", &widgets.delete_btn, "visible")
+                .bind_property("active", &widgets.actions_box, "visible")
                 .invert_boolean()
                 .sync_create()
                 .build();
@@ -302,14 +397,28 @@ impl RelmListItem for ModRowItem {
                     }
                 }
             });
+
+            widgets.update_btn.connect_clicked({
+                let sender = self.sender.clone();
+                let bound_jar = Rc::clone(&widgets.bound_jar);
+                move |_| {
+                    if let Some(jar_name) = bound_jar.borrow().clone() {
+                        sender.input(ModsInput::ActivateUpdate(jar_name));
+                    }
+                }
+            });
         }
 
         if let Some(handle) = widgets.async_task.take() {
             handle.abort();
         }
+        if let Some(handle) = widgets.update_task.take() {
+            handle.abort();
+        }
 
         widgets.is_binding.set(true);
         *widgets.bound_file.borrow_mut() = Some(self.entry.file_name.clone());
+        *widgets.bound_jar.borrow_mut() = Some(self.entry.jar_name.clone());
 
         if self.entry.enabled {
             widgets.title.remove_css_class("dim-label");
@@ -329,10 +438,10 @@ impl RelmListItem for ModRowItem {
 
         let remote = self.remote.borrow().get(&self.entry.jar_name).cloned();
 
-        if let Some(info) = remote {
+        if let Some(info) = &remote {
             // Metadata already resolved: apply immediately and fetch the icon if not in cache.
             if let Some(url) = apply_remote_ui(
-                &info,
+                info,
                 &self.icon_cache,
                 &widgets.title,
                 &widgets.version_badge,
@@ -357,6 +466,8 @@ impl RelmListItem for ModRowItem {
             let title_weak = widgets.title.downgrade();
             let badge_weak = widgets.version_badge.downgrade();
             let icon_weak = widgets.icon.downgrade();
+            let update_states = Rc::clone(&self.update_states);
+            let instance_id = self.instance_id.clone();
 
             // Wait for metadata and update this row in place instead of replacing it, so scrolling won't jump.
             widgets.async_task = Some(glib::spawn_future_local(async move {
@@ -370,7 +481,17 @@ impl RelmListItem for ModRowItem {
                             icon_weak.upgrade(),
                         ) {
                             (Some(title), Some(badge), Some(icon)) => {
-                                apply_remote_ui(&info, &cache, &title, &badge, &icon)
+                                let url = apply_remote_ui(&info, &cache, &title, &badge, &icon);
+                                // If an update is detected, show an update-available version badge instead of only displaying the old version.
+                                if let Some(upd) = update_states
+                                    .borrow()
+                                    .get(&instance_id)
+                                    .and_then(|s| s.updates.get(&jar_name))
+                                {
+                                    badge.set_label(&format_update_badge(upd));
+                                    badge.set_visible(true);
+                                }
+                                url
                             }
                             _ => break,
                         };
@@ -384,6 +505,57 @@ impl RelmListItem for ModRowItem {
                 }
             }));
         }
+
+        {
+            let remote_ver = remote.as_ref().and_then(|r| r.version_number.as_deref());
+            let states = self.update_states.borrow();
+            let state = states.get(&self.instance_id);
+            let update = state.and_then(|s| s.updates.get(&self.entry.jar_name));
+            let is_updating = state.is_some_and(|s| s.updating.contains(&self.entry.jar_name));
+            apply_update_ui(
+                update,
+                is_updating,
+                remote_ver,
+                &widgets.version_badge,
+                &widgets.update_btn,
+                &widgets.update_spinner,
+            );
+        };
+
+        let update_notify = Rc::clone(&self.update_notify);
+        let update_states = Rc::clone(&self.update_states);
+        let instance_id = self.instance_id.clone();
+        let remote_map = Rc::clone(&self.remote);
+
+        let jar_name = self.entry.jar_name.clone();
+        let badge_weak = widgets.version_badge.downgrade();
+        let btn_weak = widgets.update_btn.downgrade();
+        let spinner_weak = widgets.update_spinner.downgrade();
+
+        widgets.update_task = Some(glib::spawn_future_local(async move {
+            loop {
+                update_notify.notified().await;
+
+                let (Some(badge), Some(btn), Some(spinner)) = (
+                    badge_weak.upgrade(),
+                    btn_weak.upgrade(),
+                    spinner_weak.upgrade(),
+                ) else {
+                    break;
+                };
+
+                let states = update_states.borrow();
+                let state = states.get(&instance_id);
+                let update = state.and_then(|s| s.updates.get(&jar_name));
+                let is_updating = state.is_some_and(|s| s.updating.contains(&jar_name));
+                let remotes = remote_map.borrow();
+                let remote_ver = remotes
+                    .get(&jar_name)
+                    .and_then(|r| r.version_number.as_deref());
+
+                apply_update_ui(update, is_updating, remote_ver, &badge, &btn, &spinner);
+            }
+        }));
 
         let is_selected = self.selected.borrow().contains(&self.entry.file_name);
         widgets.check.set_active(is_selected);
@@ -402,8 +574,12 @@ impl RelmListItem for ModRowItem {
         if let Some(handle) = widgets.async_task.take() {
             handle.abort();
         }
+        if let Some(handle) = widgets.update_task.take() {
+            handle.abort();
+        }
         widgets.icon.set_icon_name(Some(PLACEHOLDER_ICON));
 
         *widgets.bound_file.borrow_mut() = None;
+        *widgets.bound_jar.borrow_mut() = None;
     }
 }

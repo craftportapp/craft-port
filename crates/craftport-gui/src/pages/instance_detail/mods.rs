@@ -22,6 +22,7 @@ use std::{
     },
 };
 
+use craftport_common::download::ProgressReporter;
 use craftport_core::{
     LauncherConfig, ModLoader,
     manager::InstanceManager,
@@ -165,6 +166,17 @@ pub enum ModsInput {
     },
     BatchUpdateCancelled {
         instance_id: String,
+    },
+
+    ActivateUpdate(String),
+    ModUpdateFinished {
+        instance_id: String,
+        old_jar_name: String,
+        result: Result<ModEntry, String>,
+    },
+    ModUpdateCancelled {
+        instance_id: String,
+        jar_name: String,
     },
 }
 
@@ -995,6 +1007,11 @@ impl ModsPage {
         }
     }
 
+    fn is_checking_updates(&self) -> bool {
+        self.current_update_state()
+            .is_some_and(|s| s.checking_updates)
+    }
+
     fn banner_revealed(&self) -> bool {
         self.current_update_state()
             .is_some_and(|s| !s.updates.is_empty() || s.batch_updating.is_some())
@@ -1192,6 +1209,130 @@ impl ModsPage {
             update_states: Rc::clone(&self.update_states),
             update_notify: Rc::clone(&self.update_notify),
         }
+    }
+
+    fn activate_update(&mut self, jar_name: String, sender: &ComponentSender<Self>) {
+        let Some(instance_id) = self.current.clone() else {
+            return;
+        };
+        let Some(update) = self
+            .update_states
+            .borrow()
+            .get(&instance_id)
+            .and_then(|s| s.updates.get(&jar_name).cloned())
+        else {
+            return;
+        };
+
+        let file = match update.download {
+            ModUpdateDownload::Direct(file) => file,
+            ModUpdateDownload::Manual { page_url, filename } => {
+                if let Err(err) = gtk::gio::AppInfo::launch_default_for_uri(
+                    &page_url,
+                    gtk::gio::AppLaunchContext::NONE,
+                ) {
+                    error!(
+                        "Failed to open CurseForge download page
+    			'{page_url}': {err}"
+                    );
+                    let _ = sender.output(ModsOutput::ShowToast(t!(
+                        "instance-mods-toast-open-url-failed",
+                        "Failed to open browser: {err}",
+                        err = err
+                    )));
+                } else {
+                    let _ = sender.output(ModsOutput::ShowToast(t!(
+                        "instance-mods-toast-manual-update",
+                        "Opened download page for {file}. Drop the downloaded .jar here to update.",
+                        file = filename
+                    )));
+                }
+                return;
+            }
+        };
+
+        let Some(mods_dir) = self.mods_dir() else {
+            return;
+        };
+
+        {
+            let mut states = self.update_states.borrow_mut();
+            let Some(state) = states.get_mut(&instance_id) else {
+                return;
+            };
+            if state.batch_updating.is_some() || !state.updating.insert(jar_name.clone()) {
+                return;
+            }
+        }
+        self.update_notify.notify_waiters();
+
+        struct CancelGuard {
+            finished: bool,
+            instance_id: String,
+            jar_name: String,
+            ui_sender: relm4::Sender<ModsInput>,
+        }
+        impl Drop for CancelGuard {
+            fn drop(&mut self) {
+                if !self.finished {
+                    let _ = self.ui_sender.send(ModsInput::ModUpdateCancelled {
+                        instance_id: std::mem::take(&mut self.instance_id),
+                        jar_name: std::mem::take(&mut self.jar_name),
+                    });
+                }
+            }
+        }
+
+        let client = self.bulk_client.clone();
+        let download_source = self.config.read().download_source;
+        let ui_sender = sender.input_sender().clone();
+        let stage_labels = vec![t!("tasks-stage-downloading-mod", "Downloading mod")];
+        let title = t!("tasks-update-mod", "Update {name}", name = update.title);
+
+        self.tasks
+            .submit(title, stage_labels, move |task_id, task_mgr| {
+                let client = client.clone();
+                let mods_dir = mods_dir.clone();
+                let entry = update.entry.clone();
+                let file = file.clone();
+                let instance_id = instance_id.clone();
+                let jar_name = jar_name.clone();
+                let ui_sender = ui_sender.clone();
+
+                async move {
+                    let mut guard = CancelGuard {
+                        finished: false,
+                        instance_id: instance_id.clone(),
+                        jar_name: jar_name.clone(),
+                        ui_sender: ui_sender.clone(),
+                    };
+
+                    task_mgr.start_stage(task_id, 0);
+                    let reporter = task_mgr.stage_reporter(task_id, 0);
+
+                    let result = update::apply_mod_update(
+                        &client,
+                        &mods_dir,
+                        &entry,
+                        &file,
+                        download_source,
+                        |done, total| reporter.report(done, total),
+                    )
+                    .await
+                    .map_err(|err| err.to_i18n());
+
+                    guard.finished = true;
+                    let task_res = result.as_ref().map(|_| ()).map_err(Clone::clone);
+
+                    let _ = ui_sender.send(ModsInput::ModUpdateFinished {
+                        instance_id,
+                        old_jar_name: jar_name,
+                        result,
+                    });
+
+                    task_res
+                }
+            });
     }
 }
 
@@ -1578,10 +1719,8 @@ impl Component for ModsPage {
         match msg {
             ModsInput::SetCurrentInstance(id) => {
                 self.current = Some(id);
-                let checking = self
-                    .current_update_state()
-                    .is_some_and(|s| s.checking_updates);
-                let _ = sender.output(ModsOutput::CheckingUpdates(checking));
+
+                let _ = sender.output(ModsOutput::CheckingUpdates(self.is_checking_updates()));
                 self.request_id = self.request_id.wrapping_add(1);
                 self.busy = false;
                 self.selected.borrow_mut().clear();
@@ -1719,16 +1858,13 @@ impl Component for ModsPage {
             }
 
             ModsInput::CheckUpdates => {
-                let checking = self
-                    .current_update_state()
-                    .is_some_and(|s| s.checking_updates);
-                if !self.is_vanilla() && !self.is_busy() && !checking {
+                if !self.is_vanilla() && !self.is_busy() && !self.is_checking_updates() {
                     self.spawn_check_updates(&sender);
                 }
             }
 
             ModsInput::UpdateAll => {
-                if !self.is_busy() {
+                if !self.is_busy() && !self.is_checking_updates() {
                     self.spawn_update_all(&sender);
                 }
             }
@@ -1826,6 +1962,68 @@ impl Component for ModsPage {
                     if !missing.is_empty() {
                         self.spawn_metadata_lookup(&sender, missing, false);
                     }
+                }
+            }
+
+            ModsInput::ActivateUpdate(jar_name) => {
+                if !self.is_busy() && !self.is_checking_updates() {
+                    self.activate_update(jar_name, &sender);
+                }
+            }
+
+            ModsInput::ModUpdateFinished {
+                instance_id,
+                old_jar_name,
+                result,
+            } => {
+                if let Some(state) = self.update_states.borrow_mut().get_mut(&instance_id) {
+                    state.updating.remove(&old_jar_name);
+                    if result.is_ok() {
+                        state.updates.remove(&old_jar_name);
+                    }
+                }
+
+                let is_current = self.current.as_deref() == Some(instance_id.as_str());
+                match result {
+                    Ok(new_entry) => {
+                        let _ = sender.output(ModsOutput::ShowToast(t!(
+                            "instance-mods-toast-updated-single",
+                            "Updated {name}",
+                            name = new_entry.display_name.clone()
+                        )));
+
+                        if is_current {
+                            {
+                                let mut remote_info = self.remote_info.borrow_mut();
+                                remote_info.remove(&old_jar_name);
+                                remote_info.remove(&new_entry.jar_name);
+                            }
+                            if let Some(pos) = self.find_mod_index_by_jar(&old_jar_name) {
+                                self.replace_row(pos, new_entry.clone(), &sender);
+                            }
+                            self.update_notify.notify_waiters();
+                            self.spawn_metadata_lookup(&sender, vec![new_entry], false);
+                        }
+                    }
+                    Err(err) => {
+                        warn!("Failed to update mod '{old_jar_name}': {err}");
+                        let _ = sender.output(ModsOutput::ShowToast(err));
+                        if is_current {
+                            self.update_notify.notify_waiters();
+                        }
+                    }
+                }
+            }
+
+            ModsInput::ModUpdateCancelled {
+                instance_id,
+                jar_name,
+            } => {
+                if let Some(state) = self.update_states.borrow_mut().get_mut(&instance_id) {
+                    state.updating.remove(&jar_name);
+                }
+                if self.current.as_deref() == Some(instance_id.as_str()) {
+                    self.update_notify.notify_waiters();
                 }
             }
         }

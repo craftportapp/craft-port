@@ -443,12 +443,10 @@ where
 
     if let Err(err) = download_file_with_progress(client, &task, download_source, on_progress).await
     {
-        let _ = tokio::fs::remove_file(&tmp_path).await;
         return Err(err.into());
     }
 
     if let Err(source) = tokio::fs::rename(&tmp_path, &target_path).await {
-        let _ = tokio::fs::remove_file(&tmp_path).await;
         return Err(CoreError::Io {
             path: target_path,
             source,
@@ -459,8 +457,7 @@ where
         && let Err(source) = tokio::fs::remove_file(&old_path).await
     {
         warn!(
-            "Failed to remove old mod file '{}' after update, rolling back:
-                {source}",
+            "Failed to remove old mod file '{}' after update, rolling back: {source}",
             old_path.display()
         );
         let _ = tokio::fs::remove_file(&target_path).await;
