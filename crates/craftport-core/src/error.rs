@@ -95,6 +95,9 @@ pub enum CoreError {
         #[source]
         source: zip::result::ZipError,
     },
+
+    #[error("Invalid instance name '{name}': {reason}")]
+    InvalidInstanceName { name: String, reason: String },
 }
 
 pub type Result<T> = std::result::Result<T, CoreError>;

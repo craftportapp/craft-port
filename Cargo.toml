@@ -81,6 +81,8 @@ lru = "0.19"
 parking_lot = "0.12"
 flate2 = "1"
 tar = "0.4"
+deunicode = "1.6"
+pinyin = { version = "0.11", default-features = false, features = ["plain"] }
 
 [profile.release]
 lto = "thin"

@@ -15,12 +15,20 @@ use craftport_minecraft::{
     AssetIndex, DownloadSource, ProjectType, VERSION_MANIFEST_URL, VersionEntry, VersionManifest,
     VersionMetadata, VersionType, download::DownloadTask, version::VersionPatch,
 };
+use pinyin::ToPinyin;
 use serde::{Deserialize, Serialize};
 use tracing::{error, info, warn};
 use walkdir::WalkDir;
 
 const CONFIG_NAME: &str = "craftport.toml";
 const ABNORMAL_MARK: &str = ".abnormal";
+
+/// Reserve room for ".json" and a "-N" suffix within the 255-byte limit.
+const MAX_ID_BYTES: usize = 240;
+const SUFFIX_RESERVE: usize = 10;
+
+const MAX_NAME_LEN: usize = 180;
+
 pub const INSTALL_MARK: &str = ".installing";
 pub const FORBIDDEN_CHARS: &[char] = &['/', '\\', '<', '>', ':', '"', '|', '?', '*', '\0'];
 
@@ -176,6 +184,68 @@ impl InstanceConfig {
         Ok(())
     }
 
+    /// Generates a name for the instance.
+    ///
+    /// Uses the `is_taken` predicate to verify whether an ID is already occupied.
+    pub fn generate_instance_id(
+        name: &str,
+        fallback: &str,
+        is_taken: impl Fn(&str) -> bool,
+    ) -> String {
+        let mut base = Self::sanitize_instance_id(name);
+
+        if base.is_empty() {
+            base = Self::sanitize_instance_id(fallback);
+        }
+
+        if base.is_empty() {
+            base = "instance".to_string();
+        }
+
+        if !is_taken(&base) {
+            return base;
+        }
+
+        let mut suffix = 2u32;
+        loop {
+            let candidate = format!("{base}-{suffix}");
+            if !is_taken(&candidate) {
+                return candidate;
+            }
+            suffix += 1;
+        }
+    }
+
+    /// Checks if the name is valid. Unlike IDs, any non-control character is allowed.
+    pub fn validate_instance_name(name: &str) -> Result<()> {
+        let trimmed = name.trim();
+
+        if trimmed.is_empty() {
+            return Err(CoreError::InvalidInstanceName {
+                name: name.to_string(),
+                reason: "Instance name cannot be empty".to_string(),
+            });
+        }
+
+        if trimmed.chars().any(|c| c.is_control()) {
+            return Err(CoreError::InvalidInstanceName {
+                name: name.to_string(),
+                reason: "Instance name contains control characters".to_string(),
+            });
+        }
+
+        if trimmed.chars().count() > MAX_NAME_LEN {
+            return Err(CoreError::InvalidInstanceName {
+                name: name.to_string(),
+                reason: format!("Instance name too long, must less than {MAX_NAME_LEN} chars"),
+            });
+        }
+
+        Ok(())
+    }
+
+    /// Validates whether the ID is legal (restricted to the ASCII character set).
+    /// This check is performed only during creation, not when loading, to maintain compatibility with legacy instances.
     pub fn validate_instance_id(id: &str) -> Result<()> {
         if id.trim().is_empty() {
             return Err(CoreError::InvalidInstanceId {
@@ -198,13 +268,22 @@ impl InstanceConfig {
             });
         }
 
-        if id
+        if !id
             .chars()
-            .any(|c| FORBIDDEN_CHARS.contains(&c) || c.is_control())
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ' '))
         {
             return Err(CoreError::InvalidInstanceId {
                 id: id.to_string(),
-                reason: "Instance ID contains invalid path characters".to_string(),
+                reason:
+                    "Instance ID must contain only ASCII letters, digits, '.', '_', ' ' and '-'"
+                        .to_string(),
+            });
+        }
+
+        if id.len() > MAX_ID_BYTES {
+            return Err(CoreError::InvalidInstanceId {
+                id: id.to_string(),
+                reason: format!("Instance ID is too long (max {MAX_ID_BYTES} bytes)"),
             });
         }
 
@@ -218,21 +297,66 @@ impl InstanceConfig {
         }
     }
 
-    /// Removes characters forbidden in an instance ID and trims surrounding whitespace.
-    /// Returns an empty string if the sanitized result is still not a valid instance ID
+    /// Converts `name` into a valid ASCII string, transliterating Chinese characters into Pinyin.
+    /// Returns an empty string if the resulting string is not valid ASCII.
     pub fn sanitize_instance_id(raw: &str) -> String {
-        let cleaned: String = raw
-            .chars()
-            .filter(|c| !FORBIDDEN_CHARS.contains(c) && !c.is_control())
-            .collect();
+        let mut out = String::with_capacity(raw.len());
+        let mut pending_separator = false;
 
-        let trimmed = cleaned.trim();
+        for c in raw.chars() {
+            // Yes, I'm specifically optimizing for Chinese—even at the cost of pulling in yet another crate.
+            let pinyin = c.to_pinyin();
+            let is_pinyin = pinyin.is_some();
 
-        if Self::validate_instance_id(trimmed).is_ok() {
-            trimmed.to_string()
-        } else {
-            String::new()
+            let token = match pinyin {
+                Some(py) => py.plain(),
+                None => match deunicode::deunicode_char(c) {
+                    Some(ascii) => ascii,
+                    None => {
+                        pending_separator = true;
+                        continue;
+                    }
+                },
+            };
+
+            // Keep English words and pinyin separated by a space.
+            if is_pinyin
+                && out
+                    .as_bytes()
+                    .last()
+                    .is_some_and(|b| b.is_ascii_alphanumeric())
+            {
+                pending_separator = true;
+            }
+
+            for ch in token.chars() {
+                if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-') {
+                    if pending_separator && !out.is_empty() {
+                        out.push(' ');
+                    }
+                    pending_separator = false;
+                    out.push(ch);
+                } else {
+                    pending_separator = true;
+                }
+            }
+
+            // Separate adjacent pinyin syllables: "wo de shi jie", not "wodeshijie".
+            if is_pinyin {
+                pending_separator = true;
+            }
         }
+
+        if out.len() > MAX_ID_BYTES - SUFFIX_RESERVE {
+            out.truncate(MAX_ID_BYTES - SUFFIX_RESERVE);
+            out = out.trim_end().to_string();
+        }
+
+        if Self::validate_instance_id(&out).is_err() {
+            return String::new();
+        }
+
+        out
     }
 }
 
