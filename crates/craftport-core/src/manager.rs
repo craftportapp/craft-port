@@ -146,6 +146,13 @@ impl InstanceManager {
     pub fn instance_mut(&mut self, id: &str) -> Option<&mut Instance> {
         self.instances.iter_mut().find(|ins| ins.id() == id)
     }
+
+    /// Returns `true` when `id` is already used by an existing instance or by a
+    /// leftover directory under `versions_dir`.
+    pub fn is_id_taken(&self, id: &str) -> bool {
+        self.versions_dir.join(id).exists()
+            || self.instances.iter().any(|instance| instance.id() == id)
+    }
 }
 
 #[cfg(test)]
