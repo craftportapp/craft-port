@@ -484,6 +484,7 @@ dependencies = [
  "parking_lot",
  "pinyin",
  "reqwest",
+ "semver",
  "serde",
  "serde_json",
  "sha1",

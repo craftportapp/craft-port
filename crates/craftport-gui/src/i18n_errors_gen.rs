@@ -145,6 +145,16 @@ impl LocalizeError for craftport_core::CoreError {
                 name = name,
                 reason = reason
             ),
+            Self::UpdateCheckFailed { reason } => crate::t!(
+                "core-error-update-check-failed",
+                "Failed to check for updates: {reason}",
+                reason = reason
+            ),
+            Self::InvalidUpdateUrl { url } => crate::t!(
+                "core-error-invalid-update-url",
+                "Invalid release URL: {url}",
+                url = url
+            ),
         }
     }
 }

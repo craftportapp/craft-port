@@ -134,6 +134,11 @@ impl LauncherDirs {
     pub fn logs_dir(&self) -> PathBuf {
         self.data_dir.join("logs")
     }
+
+    /// Update cache file
+    pub fn update_check_cache_file(&self) -> PathBuf {
+        self.cache_dir.join("update-check.json")
+    }
 }
 
 #[cfg(test)]

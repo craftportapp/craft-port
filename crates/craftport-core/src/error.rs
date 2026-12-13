@@ -98,6 +98,12 @@ pub enum CoreError {
 
     #[error("Invalid instance name '{name}': {reason}")]
     InvalidInstanceName { name: String, reason: String },
+
+    #[error("Failed to check for updates: {reason}")]
+    UpdateCheckFailed { reason: String },
+
+    #[error("Invalid release URL: {url}")]
+    InvalidUpdateUrl { url: String },
 }
 
 pub type Result<T> = std::result::Result<T, CoreError>;

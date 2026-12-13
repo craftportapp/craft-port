@@ -8,6 +8,9 @@ authors.workspace = true
 homepage.workspace = true
 repository.workspace = true
 
+[features]
+update-check = ["craftport-core/update-check"]
+
 [[bin]]
 name = "craft-port"
 path = "src/main.rs"

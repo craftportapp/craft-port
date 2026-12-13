@@ -69,6 +69,9 @@ pub struct LauncherConfig {
     pub window_height: i32,
     /// Whether the window is maximized
     pub window_maximized: bool,
+    /// Whether to automatically check for updates daily.
+    #[cfg(feature = "update-check")]
+    pub auto_check_updates: bool,
 }
 
 impl Default for LauncherConfig {
@@ -94,6 +97,8 @@ impl Default for LauncherConfig {
             window_width: 860,
             window_height: 540,
             window_maximized: false,
+            #[cfg(feature = "update-check")]
+            auto_check_updates: true,
         }
     }
 }
@@ -142,6 +147,8 @@ impl LauncherConfig {
             window_width: 860,
             window_height: 540,
             window_maximized: false,
+            #[cfg(feature = "update-check")]
+            auto_check_updates: true,
         }
     }
 
@@ -325,6 +332,8 @@ mod tests {
                     window_width: 860,
                     window_height: 540,
                     window_maximized: false,
+                    #[cfg(feature = "update-check")]
+                    auto_check_updates: true,
                 };
 
                 let toml_str = toml::to_string_pretty(&config).expect("failed to serialize config");
