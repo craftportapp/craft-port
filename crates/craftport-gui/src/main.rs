@@ -16,7 +16,7 @@ use std::{path::Path, process::ExitCode};
 use craftport_core::LauncherDirs;
 use relm4::adw;
 
-use tracing::{error, info};
+use tracing::{error, info, warn};
 use tracing_appender::{
     non_blocking::WorkerGuard,
     rolling::{RollingFileAppender, Rotation},
@@ -86,8 +86,21 @@ fn register_icons() {
     }
 
     if let Some(display) = gtk::gdk::Display::default() {
-        gtk::IconTheme::for_display(&display)
-            .add_resource_path("/io/github/craftportapp/CraftPort/icons");
+        let icon_theme = gtk::IconTheme::for_display(&display);
+        icon_theme.add_resource_path("/io/github/craftportapp/CraftPort/icons");
+
+        // GTK only resolves symbolic icons along the active theme and its Inherits= chain.
+        // Fall back to Adwaita when the session points to a missing or incomplete icon theme.
+        let theme_name = icon_theme.theme_name();
+        if theme_name != "Adwaita" && !icon_theme.has_icon("application-x-addon-symbolic") {
+            warn!(
+                "Icon theme '{theme_name}' is missing standard symbolic icons, falling back to Adwaita"
+            );
+
+            if let Some(settings) = gtk::Settings::default() {
+                settings.set_gtk_icon_theme_name(Some("Adwaita"));
+            }
+        }
     }
 }
 
