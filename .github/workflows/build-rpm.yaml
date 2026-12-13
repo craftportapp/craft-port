@@ -34,7 +34,7 @@ jobs:
       image: fedora:44
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Resolve version
         id: ver
@@ -66,7 +66,7 @@ jobs:
             desktop-file-utils appstream tar gzip
 
       - name: Cache Cargo registry and target
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             .ci-cache/cargo-home/registry/index
@@ -118,7 +118,7 @@ jobs:
 
       - name: Upload rpm artifact
         if: inputs.package
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: pkg-rpm
           path: dist/*.rpm
