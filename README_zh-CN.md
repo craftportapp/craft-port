@@ -50,8 +50,6 @@
 
 ## 安装方式
 
-请从 [GitHub Releases](https://github.com/craftportapp/craft-port/releases) 页面下载最新安装包。
-
 > **注意**  
 > 原生包需要 GTK >= 4.22 和 libadwaita >= 1.9。较旧的 LTS 发行版请使用 **AppImage** 或 **Flatpak**。
 
@@ -63,7 +61,7 @@
 am -i craft-port
 ```
 
-或手动下载运行（无需安装）：
+或从 [GitHub Releases](https://github.com/craftportapp/craft-port/releases) 手动下载运行：
 
 ```bash
 chmod +x craft-port-*.AppImage
@@ -79,16 +77,10 @@ flatpak install --user craft-port-*.flatpak
 flatpak run io.github.craftportapp.CraftPort
 ```
 
-### Arch Linux（`.pkg.tar.zst`）
+### Arch Linux
 
 ```bash
 sudo pacman -U craft-port-*.pkg.tar.zst
-```
-
-### Debian / Ubuntu（Ubuntu 26.04+ / Debian Testing+）
-
-```bash
-sudo apt install ./craft-port_*.deb
 ```
 
 ### Fedora（Fedora 44+, Copr / .rpm）
@@ -105,6 +97,16 @@ sudo dnf install craft-port
 ```bash
 sudo dnf install ./craft-port-*.rpm
 ```
+
+### Debian / Ubuntu（Ubuntu 26.04+ / Debian Testing+）
+
+```bash
+sudo apt install ./craft-port_*.deb
+```
+
+### ARM64 / musl
+
+暂未提供预编译包，请[从源码构建](#从源码构建)。
 
 ## 从源码构建
 

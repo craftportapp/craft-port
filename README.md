@@ -50,8 +50,6 @@
 
 ## Installation
 
-Download the latest packages from the [GitHub Releases](https://github.com/craftportapp/craft-port/releases) page.
-
 > **Note**  
 > Native packages require GTK >= 4.22 and libadwaita >= 1.9. On older LTS distributions, use **AppImage** or **Flatpak**.
 
@@ -63,7 +61,7 @@ Install via AM (recommended):
 am -i craft-port
 ```
 
-Or download and run manually (no installation required):
+Or download from [GitHub Releases](https://github.com/craftportapp/craft-port/releases) and run manually:
 
 ```bash
 chmod +x craft-port-*.AppImage
@@ -79,16 +77,10 @@ flatpak install --user craft-port-*.flatpak
 flatpak run io.github.craftportapp.CraftPort
 ```
 
-### Arch Linux (`.pkg.tar.zst`)
+### Arch Linux
 
 ```bash
 sudo pacman -U craft-port-*.pkg.tar.zst
-```
-
-### Debian / Ubuntu (Ubuntu 26.04+ / Debian Testing+)
-
-```bash
-sudo apt install ./craft-port_*.deb
 ```
 
 ### Fedora (Fedora 44+, Copr / .rpm)
@@ -105,6 +97,16 @@ Or install the `.rpm` package manually from GitHub Releases:
 ```bash
 sudo dnf install ./craft-port-*.rpm
 ```
+
+### Debian / Ubuntu (Ubuntu 26.04+ / Debian Testing+)
+
+```bash
+sudo apt install ./craft-port_*.deb
+```
+
+### ARM64 / musl
+
+No prebuilt packages yet. Please [build from source](#building-from-source).
 
 ## Building from Source
 
