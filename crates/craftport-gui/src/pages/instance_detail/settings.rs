@@ -16,6 +16,7 @@ use relm4::{ComponentParts, SimpleComponent};
 use relm4::{SharedState, prelude::*};
 use tracing::error;
 
+use crate::i18n::LocalizeError;
 use crate::t;
 use crate::widgets::java_selector::{
     JavaSelectorInit, JavaSelectorInput, JavaSelectorOutput, JavaSelectorRow,
@@ -138,6 +139,17 @@ impl InstanceSettings {
             .instance(current)
             .map(|ins| ins.config.name.clone())
             .unwrap_or(t!("instance-settings-none", "None"))
+    }
+
+    fn current_id(&self) -> String {
+        let Some(current) = self.current.as_deref() else {
+            return t!("instance-settings-none", "None");
+        };
+        self.instances
+            .read()
+            .instance(current)
+            .map(|ins| ins.id().to_string())
+            .unwrap_or_else(|| t!("instance-settings-none", "None"))
     }
 
     /// Whether instance-specific settings are enabled for the current instance.
@@ -302,9 +314,8 @@ impl SimpleComponent for InstanceSettings {
 
                     connect_entry_activated[sender] => move |entry| {
                         let name = entry.text().trim().to_string();
-                        if !name.is_empty() {
-                            sender.input(InstanceSettingsInput::SetName(name));
-                        }
+                        sender.input(InstanceSettingsInput::SetName(name));
+
                     },
 
                     // Automatically save when focus leaves
@@ -312,12 +323,21 @@ impl SimpleComponent for InstanceSettings {
                         connect_leave[sender] => move |controller| {
                             if let Some(entry) = controller.widget().and_then(|w| w.downcast::<adw::EntryRow>().ok()) {
                                 let name = entry.text().trim().to_string();
-                                if !name.is_empty() {
-                                    sender.input(InstanceSettingsInput::SetName(name));
-                                }
+                                sender.input(InstanceSettingsInput::SetName(name));
+
                             }
                         }
                     },
+                },
+
+                add = &adw::ActionRow {
+                    add_css_class: "property",
+                    set_use_markup: false,
+                    set_subtitle_selectable: true,
+                    #[watch]
+                    set_title: &t!("instance-settings-id-title", "Instance ID"),
+                    #[watch]
+                    set_subtitle: &model.current_id(),
                 },
 
                 add = &adw::ActionRow {
@@ -808,22 +828,33 @@ impl SimpleComponent for InstanceSettings {
                 let Some(current) = self.current.as_deref() else {
                     return;
                 };
-                let changed = {
-                    let mut mgr = self.instances.write();
-                    if let Some(ins) = mgr.instance_mut(current) {
-                        if ins.config.name == name {
-                            false
-                        } else {
-                            ins.config.name = name;
-                            true
-                        }
-                    } else {
-                        false
+                let name = name.trim().to_string();
+
+                {
+                    let mgr = self.instances.read();
+                    let Some(ins) = mgr.instance(current) else {
+                        return;
+                    };
+                    if ins.config.name == name {
+                        return;
                     }
-                };
-                if changed {
-                    self.save_config(&sender);
                 }
+
+                if let Err(err) = InstanceConfig::validate_instance_name(&name) {
+                    error!("Invalid instance name: {err}");
+                    let _ = sender.output(InstanceSettingsOutput::ShowToast(err.to_i18n()));
+                    return;
+                }
+
+                {
+                    let mut mgr = self.instances.write();
+                    let Some(ins) = mgr.instance_mut(current) else {
+                        return;
+                    };
+                    ins.config.name = name;
+                }
+
+                self.save_config(&sender);
             }
             InstanceSettingsInput::SaveConfig => {
                 self.save_config(&sender);

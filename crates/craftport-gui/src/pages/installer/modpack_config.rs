@@ -5,6 +5,7 @@ use std::{path::PathBuf, sync::Arc};
 
 use crate::install::ModpackInstallSource;
 use crate::t;
+use craftport_core::manager::InstanceManager;
 use craftport_core::{InstanceConfig, LauncherConfig};
 use craftport_minecraft::{
     AssetItemData, AssetVersion, ModpackLoader, ModpackManifest, ProjectType, ReleaseType,
@@ -30,12 +31,14 @@ pub struct ModpackInit {
     pub config: Arc<SharedState<LauncherConfig>>,
     pub client: reqwest::Client,
     pub cache_dir: std::path::PathBuf,
+    pub mgr: Arc<SharedState<InstanceManager>>,
 }
 
 #[derive(Debug)]
 pub enum ModpackInput {
     Open(Box<ModpackSource>),
     NameChanged(String),
+    IdChanged(String),
     SetManualVersion(Box<AssetVersion>),
     OpenVersionSelect,
     ConfirmInstall,
@@ -52,6 +55,7 @@ pub enum ModpackOutput {
         versions: Vec<AssetVersion>,
     },
     Install {
+        id: String,
         name: String,
         source: ModpackInstallSource,
     },
@@ -69,13 +73,16 @@ pub enum ModpackCmdOutput {
 
 pub struct ModpackPage {
     config: Arc<SharedState<LauncherConfig>>,
+    mgr: Arc<SharedState<InstanceManager>>,
     client: reqwest::Client,
     cache_dir: PathBuf,
 
     source: Option<ModpackSource>,
     default_name: String,
     instance_name: String,
+    instance_id: String,
     name_entry: adw::EntryRow,
+    id_entry: adw::EntryRow,
 
     all_versions: Vec<AssetVersion>,
     /// It is None when initialized.
@@ -110,7 +117,15 @@ impl ModpackPage {
     }
 
     fn can_install(&self) -> bool {
-        if InstanceConfig::validate_instance_id(&self.effective_name()).is_err() {
+        if InstanceConfig::validate_instance_name(&self.effective_name()).is_err() {
+            return false;
+        }
+
+        let id = self.instance_id.trim();
+        if !id.is_empty()
+            && (InstanceConfig::validate_instance_id(id).is_err()
+                || self.mgr.read().is_id_taken(id))
+        {
             return false;
         }
 
@@ -257,6 +272,19 @@ impl ModpackPage {
         let version = self.selected_version.as_ref()?;
         super::manual_download_url(item, version)
     }
+
+    fn update_id_entry_style(&self) {
+        let id = self.instance_id.trim();
+        let is_invalid = !id.is_empty()
+            && (InstanceConfig::validate_instance_id(id).is_err()
+                || self.mgr.read().is_id_taken(id));
+
+        if is_invalid {
+            self.id_entry.add_css_class("error");
+        } else {
+            self.id_entry.remove_css_class("error");
+        }
+    }
 }
 
 #[relm4::component(pub)]
@@ -395,8 +423,26 @@ impl Component for ModpackPage {
                         set_subtitle: &model.files_count_text(),
                     },
 
-                }
+                },
 
+                adw::PreferencesGroup {
+                    adw::ExpanderRow {
+                        #[watch]
+                        set_title: &t!("instances-create-settings-advanced", "Advanced"),
+
+                        #[local_ref]
+                        add_row = id_entry -> adw::EntryRow {
+                            #[watch]
+                            set_title: &t!(
+                                "instances-create-settings-instance-id",
+                                "Instance ID (leave blank to auto-generate)"
+                            ),
+                            connect_changed[sender] => move |entry| {
+                                sender.input(ModpackInput::IdChanged(entry.text().to_string()));
+                            },
+                        },
+                    },
+                },
             },
         }
     }
@@ -411,12 +457,15 @@ impl Component for ModpackPage {
 
         let model = Self {
             config: init.config,
+            mgr: init.mgr,
             client: init.client,
             cache_dir: init.cache_dir,
             source: None,
             default_name: String::new(),
             instance_name: String::new(),
+            instance_id: String::new(),
             name_entry: adw::EntryRow::new(),
+            id_entry: adw::EntryRow::new(),
             all_versions: Vec::new(),
             selected_version: None,
             is_loading: false,
@@ -424,6 +473,7 @@ impl Component for ModpackPage {
         };
 
         let name_entry = &model.name_entry;
+        let id_entry = &model.id_entry;
         let widgets = view_output!();
 
         ComponentParts { model, widgets }
@@ -442,11 +492,14 @@ impl Component for ModpackPage {
                     ModpackSource::Online(item) => item.title.as_str(),
                     ModpackSource::Local { manifest, .. } => manifest.name.as_str(),
                 };
-                let sanitized = InstanceConfig::sanitize_instance_id(raw_name);
+                let sanitized = InstanceConfig::sanitize_instance_name(raw_name);
 
                 self.default_name = sanitized.clone();
                 self.instance_name = sanitized.clone();
+                self.instance_id.clear();
                 self.name_entry.set_text(&sanitized);
+                self.id_entry.set_text("");
+                self.update_id_entry_style();
 
                 let is_online = matches!(source.as_ref(), ModpackSource::Online(_));
                 self.source = Some(*source);
@@ -493,8 +546,19 @@ impl Component for ModpackPage {
                     None => return,
                 };
 
+                let name = self.effective_name();
+                let id = if self.instance_id.trim().is_empty() {
+                    let mgr = self.mgr.read();
+                    InstanceConfig::generate_instance_id(&name, &self.default_name, |candidate| {
+                        mgr.is_id_taken(candidate)
+                    })
+                } else {
+                    self.instance_id.trim().to_string()
+                };
+
                 let _ = sender.output(ModpackOutput::Install {
-                    name: self.effective_name(),
+                    id,
+                    name,
                     source: install_source,
                 });
             }
@@ -515,6 +579,10 @@ impl Component for ModpackPage {
                         err = err
                     )));
                 }
+            }
+            ModpackInput::IdChanged(id) => {
+                self.instance_id = id;
+                self.update_id_entry_style();
             }
             ModpackInput::Refresh => {}
         }
@@ -554,6 +622,7 @@ impl Component for ModpackPage {
 mod tests {
     use super::*;
     use craftport_minecraft::{AssetFile, ModpackFile, ModpackFileSource, ProjectHost};
+    use std::path::Path;
 
     fn sample_online_item() -> AssetItemData {
         AssetItemData {
@@ -649,14 +718,32 @@ mod tests {
         }
 
         let config = Arc::new(SharedState::new());
+        let mgr = Arc::new(SharedState::<InstanceManager>::new());
+        {
+            let mut guard = mgr.write();
+            guard.versions_dir = PathBuf::from("/nonexistent/craftport-modpack-test");
+            guard.instances.push(
+                craftport_core::Instance::new(
+                    "taken-pack",
+                    "Taken Pack",
+                    "1.21.1",
+                    Path::new("/nonexistent/craftport-modpack-test"),
+                )
+                .expect("failed to create test instance"),
+            );
+        }
+
         let mut page = ModpackPage {
             config,
+            mgr,
             client: reqwest::Client::new(),
             cache_dir: PathBuf::from("/tmp/cache"),
             source: None,
             default_name: "DefaultPack".to_string(),
             instance_name: String::new(),
+            instance_id: String::new(),
             name_entry: adw::EntryRow::new(),
+            id_entry: adw::EntryRow::new(),
             all_versions: Vec::new(),
             selected_version: None,
             is_loading: false,
@@ -694,11 +781,48 @@ mod tests {
         assert_eq!(page.pack_version_text(), "2.3.4");
         assert_eq!(page.files_count_text(), "1");
 
-        // Invalid instance name disables install in Local mode
-        page.instance_name = "invalid/name".to_string();
+        // Display names allow slashes and Unicode, while control chars and over-length disable install
+        page.instance_name = "Pack / v1".to_string();
+        assert!(page.can_install());
+        page.instance_name = "中文整合包".to_string();
+        assert!(page.can_install());
+        page.instance_name = "bad\nname".to_string();
+        assert!(!page.can_install());
+        page.instance_name = "a".repeat(181);
         assert!(!page.can_install());
         page.instance_name = "ValidLocalPack".to_string();
         assert!(page.can_install());
+
+        // Custom instance_id validation and entry styling
+        page.instance_id = "   ".to_string();
+        page.update_id_entry_style();
+        assert!(page.can_install());
+        assert!(!page.id_entry.has_css_class("error"));
+
+        page.instance_id = "custom-pack".to_string();
+        page.update_id_entry_style();
+        assert!(page.can_install());
+        assert!(!page.id_entry.has_css_class("error"));
+
+        page.instance_id = "bad/id".to_string();
+        page.update_id_entry_style();
+        assert!(!page.can_install());
+        assert!(page.id_entry.has_css_class("error"));
+
+        page.instance_id = "中文".to_string();
+        page.update_id_entry_style();
+        assert!(!page.can_install());
+        assert!(page.id_entry.has_css_class("error"));
+
+        page.instance_id = "taken-pack".to_string();
+        page.update_id_entry_style();
+        assert!(!page.can_install());
+        assert!(page.id_entry.has_css_class("error"));
+
+        page.instance_id.clear();
+        page.update_id_entry_style();
+        assert!(page.can_install());
+        assert!(!page.id_entry.has_css_class("error"));
 
         // Local loader variants
         for (loader, expected) in [

@@ -15,14 +15,21 @@ use craftport_minecraft::{
     AssetIndex, DownloadSource, ProjectType, VERSION_MANIFEST_URL, VersionEntry, VersionManifest,
     VersionMetadata, VersionType, download::DownloadTask, version::VersionPatch,
 };
+use pinyin::ToPinyin;
 use serde::{Deserialize, Serialize};
 use tracing::{error, info, warn};
 use walkdir::WalkDir;
 
 const CONFIG_NAME: &str = "craftport.toml";
 const ABNORMAL_MARK: &str = ".abnormal";
+
+/// Reserve room for ".json" and a "-N" suffix within the 255-byte limit.
+const MAX_ID_BYTES: usize = 240;
+const SUFFIX_RESERVE: usize = 10;
+
+const MAX_NAME_LEN: usize = 180;
+
 pub const INSTALL_MARK: &str = ".installing";
-pub const FORBIDDEN_CHARS: &[char] = &['/', '\\', '<', '>', ':', '"', '|', '?', '*', '\0'];
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -137,12 +144,14 @@ impl InstanceConfig {
         game_version: impl Into<String>,
     ) -> Result<Self> {
         let id = id.into();
+        let name = name.into().trim().to_string();
 
         Self::validate_instance_id(&id)?;
+        Self::validate_instance_name(&name)?;
 
         Ok(Self {
             id,
-            name: name.into(),
+            name,
             game_version: game_version.into(),
             created_at: SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
             ..Default::default()
@@ -176,6 +185,68 @@ impl InstanceConfig {
         Ok(())
     }
 
+    /// Generates an ID for the instance.
+    ///
+    /// Uses the `is_taken` predicate to verify whether an ID is already occupied.
+    pub fn generate_instance_id(
+        name: &str,
+        fallback: &str,
+        is_taken: impl Fn(&str) -> bool,
+    ) -> String {
+        let mut base = Self::sanitize_instance_id(name);
+
+        if base.is_empty() {
+            base = Self::sanitize_instance_id(fallback);
+        }
+
+        if base.is_empty() {
+            base = "instance".to_string();
+        }
+
+        if !is_taken(&base) {
+            return base;
+        }
+
+        let mut suffix = 2u32;
+        loop {
+            let candidate = format!("{base}-{suffix}");
+            if !is_taken(&candidate) {
+                return candidate;
+            }
+            suffix = suffix.wrapping_add(1);
+        }
+    }
+
+    /// Checks if the name is valid. Unlike IDs, any non-control character is allowed.
+    pub fn validate_instance_name(name: &str) -> Result<()> {
+        let trimmed = name.trim();
+
+        if trimmed.is_empty() {
+            return Err(CoreError::InvalidInstanceName {
+                name: name.to_string(),
+                reason: "Instance name cannot be empty".to_string(),
+            });
+        }
+
+        if trimmed.chars().any(|c| c.is_control()) {
+            return Err(CoreError::InvalidInstanceName {
+                name: name.to_string(),
+                reason: "Instance name contains control characters".to_string(),
+            });
+        }
+
+        if trimmed.chars().count() > MAX_NAME_LEN {
+            return Err(CoreError::InvalidInstanceName {
+                name: name.to_string(),
+                reason: format!("Instance name is too long (max {MAX_NAME_LEN} characters)"),
+            });
+        }
+
+        Ok(())
+    }
+
+    /// Validates whether the ID is legal (restricted to the ASCII character set).
+    /// This check is performed only during creation, not when loading, to maintain compatibility with legacy instances.
     pub fn validate_instance_id(id: &str) -> Result<()> {
         if id.trim().is_empty() {
             return Err(CoreError::InvalidInstanceId {
@@ -198,13 +269,22 @@ impl InstanceConfig {
             });
         }
 
-        if id
+        if !id
             .chars()
-            .any(|c| FORBIDDEN_CHARS.contains(&c) || c.is_control())
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ' '))
         {
             return Err(CoreError::InvalidInstanceId {
                 id: id.to_string(),
-                reason: "Instance ID contains invalid path characters".to_string(),
+                reason:
+                    "Instance ID must contain only ASCII letters, digits, '.', '_', ' ' and '-'"
+                        .to_string(),
+            });
+        }
+
+        if id.len() > MAX_ID_BYTES {
+            return Err(CoreError::InvalidInstanceId {
+                id: id.to_string(),
+                reason: format!("Instance ID is too long (max {MAX_ID_BYTES} bytes)"),
             });
         }
 
@@ -218,21 +298,94 @@ impl InstanceConfig {
         }
     }
 
-    /// Removes characters forbidden in an instance ID and trims surrounding whitespace.
-    /// Returns an empty string if the sanitized result is still not a valid instance ID
+    /// Converts name into a valid ASCII string, transliterating Chinese characters into Pinyin.
+    /// Returns an empty string if the resulting string is not valid ASCII.
     pub fn sanitize_instance_id(raw: &str) -> String {
-        let cleaned: String = raw
-            .chars()
-            .filter(|c| !FORBIDDEN_CHARS.contains(c) && !c.is_control())
-            .collect();
+        let mut out = String::with_capacity(raw.len());
+        let mut pending_separator = false;
 
-        let trimmed = cleaned.trim();
+        for c in raw.chars() {
+            // Yes, I'm specifically optimizing for Chinese—even at the cost of pulling in yet another crate.
+            let pinyin = c.to_pinyin();
+            let is_pinyin = pinyin.is_some();
 
-        if Self::validate_instance_id(trimmed).is_ok() {
-            trimmed.to_string()
-        } else {
-            String::new()
+            let token = match pinyin {
+                Some(py) => py.plain(),
+                None => match deunicode::deunicode_char(c) {
+                    Some(ascii) => ascii,
+                    None => {
+                        pending_separator = true;
+                        continue;
+                    }
+                },
+            };
+
+            // Keep English words and pinyin separated by a space.
+            if is_pinyin
+                && out
+                    .as_bytes()
+                    .last()
+                    .is_some_and(|b| b.is_ascii_alphanumeric())
+            {
+                pending_separator = true;
+            }
+
+            for ch in token.chars() {
+                if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-') {
+                    if pending_separator && !out.is_empty() {
+                        out.push(' ');
+                    }
+                    pending_separator = false;
+                    out.push(ch);
+                } else {
+                    pending_separator = true;
+                }
+            }
+
+            // Separate adjacent pinyin syllables: "wo de shi jie", not "wodeshijie".
+            if is_pinyin {
+                pending_separator = true;
+            }
         }
+
+        if out.len() > MAX_ID_BYTES - SUFFIX_RESERVE {
+            out.truncate(MAX_ID_BYTES - SUFFIX_RESERVE);
+            out = out.trim_end().to_string();
+        }
+
+        if Self::validate_instance_id(&out).is_err() {
+            return String::new();
+        }
+
+        out
+    }
+
+    /// Sanitizes `raw` into a valid instance display name by stripping control characters
+    /// and enforcing [`MAX_NAME_LEN`]. Returns an empty string if the result is empty or invalid.
+    pub fn sanitize_instance_name(raw: &str) -> String {
+        let mut out = String::with_capacity(raw.len());
+        let mut prev_space = false;
+
+        for c in raw.trim().chars() {
+            if c.is_control() {
+                if c.is_whitespace() && !prev_space && !out.is_empty() {
+                    out.push(' ');
+                    prev_space = true;
+                }
+                continue;
+            }
+            prev_space = c == ' ';
+            out.push(c);
+        }
+
+        let mut out: String = out.chars().take(MAX_NAME_LEN).collect();
+        out = out.trim_end().to_string();
+
+        if Self::validate_instance_name(&out).is_err() {
+            return String::new();
+        }
+
+        out
     }
 }
 
@@ -728,6 +881,8 @@ mod tests {
         assert!(InstanceConfig::validate_instance_id("1.20.4-fabric").is_ok());
         assert!(InstanceConfig::validate_instance_id("modpack.v1").is_ok());
         assert!(InstanceConfig::validate_instance_id("NormalName123").is_ok());
+        assert!(InstanceConfig::validate_instance_id("My Pack 1.21").is_ok());
+        assert!(InstanceConfig::validate_instance_id(&"a".repeat(MAX_ID_BYTES)).is_ok());
     }
 
     #[test]
@@ -749,6 +904,10 @@ mod tests {
         assert!(InstanceConfig::validate_instance_id("foo|bar").is_err());
         assert!(InstanceConfig::validate_instance_id("foo\0bar").is_err());
         assert!(InstanceConfig::validate_instance_id("foo\nbar").is_err());
+        assert!(InstanceConfig::validate_instance_id("我的世界").is_err());
+        assert!(InstanceConfig::validate_instance_id("Café").is_err());
+        assert!(InstanceConfig::validate_instance_id("pack🎮").is_err());
+        assert!(InstanceConfig::validate_instance_id(&"a".repeat(MAX_ID_BYTES + 1)).is_err());
     }
 
     #[test]
@@ -773,10 +932,35 @@ mod tests {
             "My Pack"
         );
 
-        // Forbidden characters and control characters are stripped
+        // Disallowed and control characters collapse into a single space separator
         assert_eq!(
             InstanceConfig::sanitize_instance_id("Pack/\\<>:\"|?*\0\n\t\x07v1"),
-            "Packv1"
+            "Pack v1"
+        );
+
+        // Chinese characters are transliterated to pinyin with space separation
+        assert_eq!(
+            InstanceConfig::sanitize_instance_id("我的世界"),
+            "wo de shi jie"
+        );
+        assert_eq!(
+            InstanceConfig::sanitize_instance_id("MC我的世界1.21"),
+            "MC wo de shi jie 1.21"
+        );
+
+        // Non-ASCII Latin characters are transliterated via deunicode
+        assert_eq!(InstanceConfig::sanitize_instance_id("Café"), "Cafe");
+
+        // Long inputs are truncated to reserve space for suffixes and trailing spaces are trimmed
+        assert_eq!(
+            InstanceConfig::sanitize_instance_id(&"a".repeat(250)),
+            "a".repeat(MAX_ID_BYTES - SUFFIX_RESERVE)
+        );
+        let with_trailing_space_at_limit =
+            format!("{} b", "a".repeat(MAX_ID_BYTES - SUFFIX_RESERVE - 1));
+        assert_eq!(
+            InstanceConfig::sanitize_instance_id(&with_trailing_space_at_limit),
+            "a".repeat(MAX_ID_BYTES - SUFFIX_RESERVE - 1)
         );
 
         // Inputs that remain invalid after sanitization return an empty string
@@ -787,6 +971,82 @@ mod tests {
         assert_eq!(InstanceConfig::sanitize_instance_id(".."), "");
         assert_eq!(InstanceConfig::sanitize_instance_id(" .? "), "");
         assert_eq!(InstanceConfig::sanitize_instance_id("*..*"), "");
+    }
+
+    #[test]
+    fn test_validate_instance_name() {
+        assert!(InstanceConfig::validate_instance_name("Vanilla 1.21").is_ok());
+        assert!(InstanceConfig::validate_instance_name("我的世界 / Pack #1").is_ok());
+        assert!(InstanceConfig::validate_instance_name("  Trimmed Name  ").is_ok());
+        assert!(InstanceConfig::validate_instance_name(&"a".repeat(MAX_NAME_LEN)).is_ok());
+        assert!(InstanceConfig::validate_instance_name(&"中".repeat(MAX_NAME_LEN)).is_ok());
+
+        for invalid in [
+            "",
+            "   ",
+            "line1\nline2",
+            "bad\0name",
+            "tab\tname",
+            &"a".repeat(MAX_NAME_LEN + 1),
+        ] {
+            let err = InstanceConfig::validate_instance_name(invalid);
+            assert!(
+                matches!(err, Err(CoreError::InvalidInstanceName { .. })),
+                "expected InvalidInstanceName for {invalid:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_sanitize_instance_name() {
+        assert_eq!(
+            InstanceConfig::sanitize_instance_name("  我的世界 / Pack  "),
+            "我的世界 / Pack"
+        );
+        assert_eq!(
+            InstanceConfig::sanitize_instance_name("Hello\t\nWorld"),
+            "Hello World"
+        );
+        assert_eq!(
+            InstanceConfig::sanitize_instance_name("Pack\0\x07v1"),
+            "Packv1"
+        );
+        assert_eq!(
+            InstanceConfig::sanitize_instance_name(&"中".repeat(MAX_NAME_LEN + 5)),
+            "中".repeat(MAX_NAME_LEN)
+        );
+        let with_trailing_space_at_limit = format!("{} b", "a".repeat(MAX_NAME_LEN - 1));
+        assert_eq!(
+            InstanceConfig::sanitize_instance_name(&with_trailing_space_at_limit),
+            "a".repeat(MAX_NAME_LEN - 1)
+        );
+
+        assert_eq!(InstanceConfig::sanitize_instance_name(""), "");
+        assert_eq!(InstanceConfig::sanitize_instance_name("   "), "");
+        assert_eq!(InstanceConfig::sanitize_instance_name("\0\n\t\x07"), "");
+    }
+
+    #[test]
+    fn test_generate_instance_id() {
+        assert_eq!(
+            InstanceConfig::generate_instance_id("我的世界", "fallback", |_| false),
+            "wo de shi jie"
+        );
+        assert_eq!(
+            InstanceConfig::generate_instance_id("???", "1.21.1-Fabric", |_| false),
+            "1.21.1-Fabric"
+        );
+        assert_eq!(
+            InstanceConfig::generate_instance_id("???", "..", |_| false),
+            "instance"
+        );
+
+        let taken = ["wo de shi jie", "wo de shi jie-2"];
+        assert_eq!(
+            InstanceConfig::generate_instance_id("我的世界", "fallback", |id| taken
+                .contains(&id)),
+            "wo de shi jie-3"
+        );
     }
 
     #[test]
@@ -848,6 +1108,22 @@ mod tests {
 
         let err = InstanceConfig::new("../invalid", "Invalid", "1.21");
         assert!(matches!(err, Err(CoreError::InvalidInstanceId { .. })));
+
+        let trimmed = InstanceConfig::new("trimmed-inst", "  Trimmed Name  ", "1.21")
+            .expect("should trim valid instance name");
+        assert_eq!(trimmed.name, "Trimmed Name");
+
+        let empty_name_err = InstanceConfig::new("valid-id", "   ", "1.21");
+        assert!(matches!(
+            empty_name_err,
+            Err(CoreError::InvalidInstanceName { .. })
+        ));
+
+        let control_name_err = InstanceConfig::new("valid-id", "bad\nname", "1.21");
+        assert!(matches!(
+            control_name_err,
+            Err(CoreError::InvalidInstanceName { .. })
+        ));
     }
 
     #[test]

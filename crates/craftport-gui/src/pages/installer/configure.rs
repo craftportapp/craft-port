@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use craftport_core::manager::InstanceManager;
 use libadwaita::prelude::*;
 
 use craftport_core::{InstanceConfig, LauncherConfig, ModLoader};
@@ -16,6 +17,7 @@ pub enum ConfigureInput {
     SetGameVersion(String),
     SetLoader(ModLoader, Option<String>),
     NameChanged(String),
+    IdChanged(String),
     BackClicked,
     CreateClicked,
     Refresh,
@@ -26,6 +28,7 @@ pub enum ConfigureOutput {
     Back,
     OpenLoader(ModLoader),
     Create {
+        id: String,
         name: String,
         loader: ModLoader,
         loader_version: Option<String>,
@@ -36,33 +39,48 @@ pub enum ConfigureOutput {
 
 pub struct ConfigureInit {
     pub config: Arc<SharedState<LauncherConfig>>,
+    pub mgr: Arc<SharedState<InstanceManager>>,
 }
 
 pub struct ConfigurePage {
+    mgr: Arc<SharedState<InstanceManager>>,
     game_version: String,
     instance_name: String,
+    instance_id: String,
     selected_loader: ModLoader,
     selected_loader_version: Option<String>,
     name_entry: adw::EntryRow,
+    id_entry: adw::EntryRow,
 }
 
 impl ConfigurePage {
+    fn default_name(&self) -> String {
+        if self.selected_loader == ModLoader::Vanilla {
+            self.game_version.clone()
+        } else {
+            format!("{}-{}", self.game_version, self.selected_loader.label())
+        }
+    }
+
     fn effective_name(&self) -> String {
         let trimmed = self.instance_name.trim();
         if !trimmed.is_empty() {
             trimmed.to_string()
         } else {
-            if self.selected_loader != ModLoader::Vanilla {
-                format!("{}-{}", self.game_version, self.selected_loader.label(),)
-            } else {
-                self.game_version.to_string()
-            }
+            self.default_name()
         }
     }
 
     fn can_create(&self) -> bool {
-        !self.game_version.is_empty()
-            && InstanceConfig::validate_instance_id(&self.effective_name()).is_ok()
+        if self.game_version.is_empty() {
+            return false;
+        }
+        if InstanceConfig::validate_instance_name(&self.effective_name()).is_err() {
+            return false;
+        }
+        let id = self.instance_id.trim();
+        id.is_empty()
+            || InstanceConfig::validate_instance_id(id).is_ok() && !self.mgr.read().is_id_taken(id)
     }
 
     fn loader_subtitle(&self, loader: ModLoader) -> String {
@@ -81,6 +99,19 @@ impl ConfigurePage {
                     selected = &self.selected_loader.label()
                 )
             }
+        }
+    }
+
+    fn update_id_entry_style(&self) {
+        let id = self.instance_id.trim();
+        let is_invalid = !id.is_empty()
+            && (InstanceConfig::validate_instance_id(id).is_err()
+                || self.mgr.read().is_id_taken(id));
+
+        if is_invalid {
+            self.id_entry.add_css_class("error");
+        } else {
+            self.id_entry.remove_css_class("error");
         }
     }
 
@@ -148,7 +179,6 @@ impl SimpleComponent for ConfigurePage {
                         #[watch]
                         set_subtitle: &model.game_version,
                     },
-
                 },
 
                 // Mod Loader settings group
@@ -218,7 +248,26 @@ impl SimpleComponent for ConfigurePage {
 
                     },
 
-                }
+                },
+
+               adw::PreferencesGroup {
+                    adw::ExpanderRow {
+                        #[watch]
+                        set_title: &t!("instances-create-settings-advanced", "Advanced"),
+
+                        #[local_ref]
+                        add_row = id_entry -> adw::EntryRow {
+                            #[watch]
+                            set_title: &t!(
+                                "instances-create-settings-instance-id",
+                                "Instance ID (leave blank to auto-generate)"
+                            ),
+                            connect_changed[sender] => move |entry| {
+                                sender.input(ConfigureInput::IdChanged(entry.text().to_string()));
+                            },
+                        },
+                    },
+                },
             }
         },
     }
@@ -232,14 +281,19 @@ impl SimpleComponent for ConfigurePage {
             .subscribe(sender.input_sender(), |_| ConfigureInput::Refresh);
 
         let model = ConfigurePage {
+            mgr: init.mgr,
             game_version: String::new(),
             instance_name: String::new(),
+            instance_id: String::new(),
             selected_loader: ModLoader::Vanilla,
             selected_loader_version: None,
             name_entry: adw::EntryRow::new(),
+            id_entry: adw::EntryRow::new(),
         };
 
-        let name_entry = model.name_entry.clone();
+        let name_entry = &model.name_entry;
+
+        let id_entry = &model.id_entry;
 
         let widgets = view_output!();
 
@@ -252,8 +306,18 @@ impl SimpleComponent for ConfigurePage {
                 let _ = sender.output(ConfigureOutput::Back);
             }
             ConfigureInput::CreateClicked => {
-                let name = self.effective_name().to_owned();
+                let name = self.effective_name();
+                let id = if self.instance_id.trim().is_empty() {
+                    let mgr = self.mgr.read();
+                    InstanceConfig::generate_instance_id(&name, &self.default_name(), |candidate| {
+                        mgr.is_id_taken(candidate)
+                    })
+                } else {
+                    self.instance_id.trim().to_string()
+                };
+
                 let _ = sender.output(ConfigureOutput::Create {
+                    id,
                     name,
                     loader: self.selected_loader,
                     loader_version: self.selected_loader_version.clone(),
@@ -262,17 +326,34 @@ impl SimpleComponent for ConfigurePage {
             ConfigureInput::NameChanged(name) => {
                 self.instance_name = name;
             }
+            ConfigureInput::IdChanged(id) => {
+                self.instance_id = id;
+                self.update_id_entry_style();
+            }
             ConfigureInput::Refresh => {}
             ConfigureInput::SetGameVersion(version) => {
                 self.game_version = version;
-                self.instance_name = String::new();
+                self.instance_name.clear();
+                self.instance_id.clear();
                 self.selected_loader = ModLoader::Vanilla;
                 self.selected_loader_version = None;
-                self.name_entry.set_text("");
+                self.name_entry.set_text(&self.default_name());
+                self.id_entry.set_text("");
+                self.update_id_entry_style();
             }
             ConfigureInput::SetLoader(loader, version) => {
+                let prev_default = self.default_name();
+                let should_sync_name =
+                    self.instance_name.trim().is_empty() || self.instance_name == prev_default;
+
                 self.selected_loader = loader;
                 self.selected_loader_version = version;
+
+                if should_sync_name {
+                    let next_default = self.default_name();
+                    self.instance_name = next_default.clone();
+                    self.name_entry.set_text(&next_default);
+                }
             }
         }
     }
@@ -281,6 +362,7 @@ impl SimpleComponent for ConfigurePage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::{Path, PathBuf};
 
     #[test]
     fn test_configure_page_logic() {
@@ -313,12 +395,30 @@ mod tests {
             return;
         }
 
+        let mgr = Arc::new(SharedState::<InstanceManager>::new());
+        {
+            let mut guard = mgr.write();
+            guard.versions_dir = PathBuf::from("/nonexistent/craftport-configure-test");
+            guard.instances.push(
+                craftport_core::Instance::new(
+                    "taken-id",
+                    "Taken",
+                    "1.21.1",
+                    Path::new("/nonexistent/craftport-configure-test"),
+                )
+                .expect("failed to create test instance"),
+            );
+        }
+
         let mut page = ConfigurePage {
+            mgr,
             game_version: String::new(),
             instance_name: String::new(),
+            instance_id: String::new(),
             selected_loader: ModLoader::Vanilla,
             selected_loader_version: None,
             name_entry: adw::EntryRow::new(),
+            id_entry: adw::EntryRow::new(),
         };
 
         // 1. effective_name tests
@@ -343,7 +443,7 @@ mod tests {
         page.selected_loader = ModLoader::NeoForge;
         assert_eq!(page.effective_name(), "1.21.1-NeoForge");
 
-        // 2. can_create tests
+        // 2. can_create tests (display name rules)
         page.game_version = "".to_string();
         page.instance_name = "valid-name".to_string();
         assert!(!page.can_create());
@@ -355,12 +455,53 @@ mod tests {
         assert!(page.can_create());
 
         page.instance_name = "invalid/name".to_string();
-        assert!(!page.can_create());
+        assert!(page.can_create());
 
         page.instance_name = "..".to_string();
+        assert!(page.can_create());
+
+        page.instance_name = "我的世界".to_string();
+        assert!(page.can_create());
+
+        page.instance_name = "bad\nname".to_string();
         assert!(!page.can_create());
 
-        // 3. loader compatibility and subtitle tests
+        page.instance_name = "a".repeat(181);
+        assert!(!page.can_create());
+
+        // 3. custom instance_id validation and entry styling
+        page.instance_name = "My Pack".to_string();
+        page.instance_id = "   ".to_string();
+        page.update_id_entry_style();
+        assert!(page.can_create());
+        assert!(!page.id_entry.has_css_class("error"));
+
+        page.instance_id = "custom-id_1.21".to_string();
+        page.update_id_entry_style();
+        assert!(page.can_create());
+        assert!(!page.id_entry.has_css_class("error"));
+
+        page.instance_id = "bad/id".to_string();
+        page.update_id_entry_style();
+        assert!(!page.can_create());
+        assert!(page.id_entry.has_css_class("error"));
+
+        page.instance_id = "中文id".to_string();
+        page.update_id_entry_style();
+        assert!(!page.can_create());
+        assert!(page.id_entry.has_css_class("error"));
+
+        page.instance_id = "taken-id".to_string();
+        page.update_id_entry_style();
+        assert!(!page.can_create());
+        assert!(page.id_entry.has_css_class("error"));
+
+        page.instance_id.clear();
+        page.update_id_entry_style();
+        assert!(page.can_create());
+        assert!(!page.id_entry.has_css_class("error"));
+
+        // 4. loader compatibility and subtitle tests
         page.selected_loader = ModLoader::Vanilla;
         assert!(page.is_loader_compatible(ModLoader::Fabric));
         assert!(page.is_loader_compatible(ModLoader::Quilt));

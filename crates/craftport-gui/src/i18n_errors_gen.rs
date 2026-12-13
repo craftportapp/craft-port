@@ -139,6 +139,12 @@ impl LocalizeError for craftport_core::CoreError {
                 path = path,
                 source = source
             ),
+            Self::InvalidInstanceName { name, reason } => crate::t!(
+                "core-error-invalid-instance-name",
+                "Invalid instance name '{name}': {reason}",
+                name = name,
+                reason = reason
+            ),
         }
     }
 }

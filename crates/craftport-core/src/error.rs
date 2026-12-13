@@ -95,6 +95,9 @@ pub enum CoreError {
         #[source]
         source: zip::result::ZipError,
     },
+
+    #[error("Invalid instance name '{name}': {reason}")]
+    InvalidInstanceName { name: String, reason: String },
 }
 
 pub type Result<T> = std::result::Result<T, CoreError>;
@@ -199,6 +202,15 @@ mod tests {
         assert_eq!(
             invalid_id.to_string(),
             "Invalid instance id 'bad/id': contains slash"
+        );
+
+        let invalid_name = CoreError::InvalidInstanceName {
+            name: "bad\nname".to_string(),
+            reason: "contains control characters".to_string(),
+        };
+        assert_eq!(
+            invalid_name.to_string(),
+            "Invalid instance name 'bad\nname': contains control characters"
         );
 
         let sys_time_err = std::time::UNIX_EPOCH
