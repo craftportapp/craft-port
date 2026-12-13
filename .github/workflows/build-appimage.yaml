@@ -29,7 +29,7 @@ jobs:
       image: archlinux:latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Resolve version
         id: ver
@@ -43,7 +43,7 @@ jobs:
 
       - name: Download Arch package artifact
         if: inputs.arch_artifact != ''
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: ${{ inputs.arch_artifact }}
           path: arch-pkg
@@ -95,7 +95,7 @@ jobs:
           bash packaging/appimage/build.sh
 
       - name: Upload AppImage artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: pkg-appimage
           path: dist/*.AppImage

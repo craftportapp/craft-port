@@ -32,7 +32,7 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Resolve version
         id: ver
@@ -59,7 +59,7 @@ jobs:
           sudo apt-get install -y flatpak flatpak-builder python3-pip
 
       - name: Cache Flatpak builder state
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ${{ runner.temp }}/flatpak-state/downloads
@@ -104,7 +104,7 @@ jobs:
 
       - name: Upload Flatpak artifact
         if: inputs.package
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: pkg-flatpak
           path: dist/*.flatpak
