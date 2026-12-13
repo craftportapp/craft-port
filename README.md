@@ -16,9 +16,6 @@
         </p>
 </div>
 
-> **Disclaimer**  
-> NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.
-
 ## Screenshots
 
 <table>
@@ -42,7 +39,6 @@
 
 ## Features
 
-- Native GTK 4 and libadwaita UI with automatic light/dark themes and English / Simplified Chinese localization
 - Non-blocking downloads in the Tasks view without blocking progress dialogs
 - Single-window design with in-window dialogs and navigation views, friendly to Wayland and tiling WMs
 - Supports ARM64 (`aarch64`) and musl distributions
@@ -54,10 +50,23 @@
 
 ## Installation
 
-Download the latest packages from the [GitHub Releases](https://github.com/craftportapp/craft-port/releases) page.
-
 > **Note**  
-> Craft Port uses newer GTK 4 (`>= 4.22`) and libadwaita (`>= 1.9`) APIs. If you are on an older LTS Linux distribution, please use **Flatpak** or **AppImage**.
+> Native packages require GTK >= 4.22 and libadwaita >= 1.9. On older LTS distributions, use **AppImage** or **Flatpak**.
+
+### AppImage
+
+Install via AM (recommended):
+
+```bash
+am -i craft-port
+```
+
+Or download from [GitHub Releases](https://github.com/craftportapp/craft-port/releases) and run manually:
+
+```bash
+chmod +x craft-port-*.AppImage
+./craft-port-*.AppImage
+```
 
 ### Flatpak
 
@@ -68,32 +77,13 @@ flatpak install --user craft-port-*.flatpak
 flatpak run io.github.craftportapp.CraftPort
 ```
 
-### AppImage (Portable)
-
-No installation required and compatible across distributions:
-
-```bash
-chmod +x craft-port-*.AppImage
-./craft-port-*.AppImage
-```
-
-### Arch Linux (`.pkg.tar.zst`)
+### Arch Linux
 
 ```bash
 sudo pacman -U craft-port-*.pkg.tar.zst
 ```
 
-### Debian / Ubuntu (`.deb`)
-
-Requires Ubuntu 26.04+ or Debian Testing/Sid (GTK `>= 4.22`, libadwaita `>= 1.9`):
-
-```bash
-sudo apt install ./craft-port_*.deb
-```
-
-### Fedora (Copr / `.rpm`)
-
-Requires Fedora 44+ (GTK `>= 4.22`, libadwaita `>= 1.9`).
+### Fedora (Fedora 44+, Copr / .rpm)
 
 Install via [Fedora Copr](https://copr.fedorainfracloud.org/coprs/zhenyan121/craft-port/) (recommended):
 
@@ -108,19 +98,24 @@ Or install the `.rpm` package manually from GitHub Releases:
 sudo dnf install ./craft-port-*.rpm
 ```
 
+### Debian / Ubuntu (Ubuntu 26.04+ / Debian Testing+)
+
+```bash
+sudo apt install ./craft-port_*.deb
+```
+
+### ARM64 / musl
+
+No prebuilt packages yet. Please [build from source](#building-from-source).
+
 ## Building from Source
 
 ### 1. Install System Dependencies
-
-Before building this project, make sure your environment meets the following requirements:
 
 - **Rust**: latest stable toolchain (supporting `edition = "2024"`)
 - **GTK 4** (`>= 4.22`) and **libadwaita** (`>= 1.9`) development libraries
 - **GLib / libxml2 tools**: `glib-compile-resources` and `xmllint` (for compiling embedded icon resources)
 - **OpenSSL**: development libraries (for HTTPS/TLS)
-
-> **Note**  
-> Because Craft Port uses newer GTK 4.22 and libadwaita 1.9 APIs, older LTS distributions may not ship sufficiently recent versions in their default repositories.
 
 **Arch Linux:**
 
@@ -183,3 +178,5 @@ cargo test --workspace --all-features
 ## License
 
 This project is open source under the GPL-3.0-or-later license. See `/LICENSE` for details.
+
+> NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.
