@@ -43,21 +43,14 @@
 ## 特性
 
 - 原生 GTK 4 和 libadwaita 界面，自动跟随系统浅色/深色主题，内置简体中文和英文
-- 在任务视图中异步下载游戏版本、模组加载器、模组、整合包和 Java，不弹阻塞式进度对话框
-- 单窗口设计，通过应用内对话框和导航视图交互，不创建独立顶层弹窗
-- 适配 Wayland 和平铺窗口管理器（Hyprland、Sway、Niri 等），原生 Wayland 支持且无多余浮动弹窗
+- 在任务视图中异步下载，不弹阻塞式进度对话框
+- 单窗口设计（应用内对话框与导航视图），适配 Wayland 和平铺窗口管理器
 - 支持 ARM64（`aarch64`）与 musl 发行版
-  - ARM64：内置 LWJGL 2/3 原生库补丁，自动替换或移除仅支持 x86_64 的原生库，并下载对应架构的 Java 运行时
-  - musl（非 Flatpak 环境）：默认启用系统原生库和系统内存分配器，自动检测并通过 `LD_PRELOAD` 注入 `gcompat`
-- 凭据不以明文落盘
-  - 微软 OAuth 令牌仅存入系统密钥环（Secret Service）并支持自动刷新
-  - 密钥环不可用时直接报错，不降级为明文存储
-- 支持 Vanilla、Fabric、Quilt、Forge、NeoForge，以及 Modrinth 和 CurseForge 整合包安装
-- 内置 Modrinth 和 CurseForge 下载中心
-  - 可浏览并下载模组、整合包、资源包和光影
-  - 支持手动下载兜底和 BMCLAPI 镜像
-- 内置 Java 管理：自动检测本地 Java，并可直接下载 Adoptium 和 Azul Zulu 运行时
-- 实例目录隔离，可单独配置内存上限、JVM 参数、环境变量、独立显卡和按日轮转的文件日志
+- 通过系统密钥环保存微软 OAuth 凭据，不以明文落盘
+- 支持 Vanilla、Fabric、Quilt、Forge、NeoForge，以及 Modrinth 和 CurseForge 整合包
+- 内置 Modrinth 和 CurseForge 下载中心（支持模组更新与 BMCLAPI 镜像）
+- 内置 Java 管理，支持检测本地运行时及下载 Adoptium / Azul Zulu
+- 独立隔离的实例目录，支持单独配置 JVM、环境变量、独立显卡和日志
 
 ## 安装方式
 
