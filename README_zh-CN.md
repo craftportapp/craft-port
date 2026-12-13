@@ -16,9 +16,6 @@
     </p>
 </div>
 
-> **免责声明**  
-> 本项目并非官方 Minecraft 产品，未获得 Mojang 或 Microsoft 的批准，亦与其无任何关联。
-
 ## 界面预览
 
 <table>
@@ -42,7 +39,6 @@
 
 ## 特性
 
-- 原生 GTK 4 和 libadwaita 界面，自动跟随系统浅色/深色主题，内置简体中文和英文
 - 在任务视图中异步下载，不弹阻塞式进度对话框
 - 单窗口设计（应用内对话框与导航视图），适配 Wayland 和平铺窗口管理器
 - 支持 ARM64（`aarch64`）与 musl 发行版
@@ -57,7 +53,22 @@
 请从 [GitHub Releases](https://github.com/craftportapp/craft-port/releases) 页面下载最新安装包。
 
 > **注意**  
-> Craft Port 使用了较新的 GTK 4（`>= 4.22`）和 libadwaita（`>= 1.9`）API。如果你使用的是较旧的 LTS 发行版，请优先选择 **Flatpak** 或 **AppImage**。
+> 原生包需要 GTK >= 4.22 和 libadwaita >= 1.9。较旧的 LTS 发行版请使用 **AppImage** 或 **Flatpak**。
+
+### AppImage
+
+通过 AM 安装（推荐）：
+
+```bash
+am -i craft-port
+```
+
+或手动下载运行（无需安装）：
+
+```bash
+chmod +x craft-port-*.AppImage
+./craft-port-*.AppImage
+```
 
 ### Flatpak
 
@@ -68,32 +79,19 @@ flatpak install --user craft-port-*.flatpak
 flatpak run io.github.craftportapp.CraftPort
 ```
 
-### AppImage（便携版）
-
-无需安装，下载即可跨发行版运行：
-
-```bash
-chmod +x craft-port-*.AppImage
-./craft-port-*.AppImage
-```
-
 ### Arch Linux（`.pkg.tar.zst`）
 
 ```bash
 sudo pacman -U craft-port-*.pkg.tar.zst
 ```
 
-### Debian / Ubuntu（`.deb`）
-
-需要 Ubuntu 26.04+ 或 Debian Testing/Sid（GTK `>= 4.22`，libadwaita `>= 1.9`）：
+### Debian / Ubuntu（Ubuntu 26.04+ / Debian Testing+）
 
 ```bash
 sudo apt install ./craft-port_*.deb
 ```
 
-### Fedora（Copr / `.rpm`）
-
-需要 Fedora 44+（GTK `>= 4.22`，libadwaita `>= 1.9`）。
+### Fedora（Fedora 44+, Copr / .rpm）
 
 通过 [Fedora Copr](https://copr.fedorainfracloud.org/coprs/zhenyan121/craft-port/) 安装（推荐）：
 
@@ -112,15 +110,10 @@ sudo dnf install ./craft-port-*.rpm
 
 ### 1. 安装系统依赖
 
-构建前请确保环境满足以下要求：
-
 - **Rust**：最新稳定版工具链（支持 `edition = "2024"`）
 - **GTK 4**（`>= 4.22`）与 **libadwaita**（`>= 1.9`）开发库
 - **GLib / libxml2 工具**：`glib-compile-resources` 与 `xmllint`（用于编译内嵌图标资源）
 - **OpenSSL**：开发库（用于 HTTPS/TLS）
-
-> **注意**  
-> 由于 Craft Port 使用了较新的 GTK 4.22 和 libadwaita 1.9 API，较旧的 LTS 发行版默认软件源可能未提供足够新的版本。
 
 **Arch Linux：**
 
@@ -183,3 +176,5 @@ cargo test --workspace --all-features
 ## 开源协议
 
 本项目基于 GPL-3.0-or-later 协议开源，详情请参阅 LICENSE。
+
+> 本项目并非官方 Minecraft 产品，未获得 Mojang 或 Microsoft 的批准，亦与其无任何关联。
