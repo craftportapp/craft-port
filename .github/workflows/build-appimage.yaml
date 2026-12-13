@@ -70,7 +70,7 @@ jobs:
           test -n "${CLIENT_ID:-}" || { echo "Missing CLIENT_ID secret" >&2; exit 1; }
           test -n "${CURSEFORGE_API_KEY:-}" || { echo "Missing CURSEFORGE_API_KEY secret" >&2; exit 1; }
           pacman -S --noconfirm base-devel rust cargo pkgconf gtk4 libadwaita glib2-devel libxml2 hicolor-icon-theme
-          cargo build --release --locked -p craftport-gui
+          cargo build --release --locked -p craftport-gui --features update-check
           install -Dm755 target/release/craft-port /usr/bin/craft-port
           install -Dm644 data/io.github.craftportapp.CraftPort.desktop \
             /usr/share/applications/io.github.craftportapp.CraftPort.desktop

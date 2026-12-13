@@ -15,6 +15,8 @@ pub mod mods;
 pub mod native_libs;
 pub mod system;
 pub mod task;
+#[cfg(feature = "update-check")]
+pub mod update;
 
 pub use config::LauncherConfig;
 pub use dirs::LauncherDirs;

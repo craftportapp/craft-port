@@ -15,6 +15,8 @@ use craftport_core::java::ManagedJavaVersion;
 use craftport_core::launch::{JavaSelection, LaunchCommand};
 use craftport_core::manager::InstanceManager;
 use craftport_core::native_libs::{NativeLibKind, SystemNativeLibs};
+#[cfg(feature = "update-check")]
+use craftport_core::update::ReleaseInfo;
 use craftport_core::{CoreError, LauncherConfig, LauncherDirs, launch};
 use craftport_minecraft::native_patch::NativePatchTable;
 use craftport_minecraft::{AssetIndex, download};
@@ -163,6 +165,11 @@ pub enum HomeInput {
     SelectAccount(usize),
     LaunchBypass(String),
     LaunchAllowJavaFallback,
+
+    #[cfg(feature = "update-check")]
+    UpdateAvailable(Option<ReleaseInfo>),
+    #[cfg(feature = "update-check")]
+    OpenUpdateRelease,
 }
 
 #[derive(Debug)]
@@ -198,6 +205,11 @@ pub struct HomePage {
     account_model: gtk::StringList,
     /// Prevent instance and account from generating redundant messages
     syncing: Rc<Cell<bool>>,
+
+    #[cfg(feature = "update-check")]
+    available_update: Option<ReleaseInfo>,
+    #[cfg(feature = "update-check")]
+    update_banner: adw::Banner,
 }
 
 pub struct HomeInit {
@@ -808,7 +820,7 @@ impl HomePage {
 
     /// Just build it directly here; no need to save the dialog or anything like that.
     fn present_java_dialog(
-        root: &adw::StatusPage,
+        root: &gtk::Box,
         sender: &ComponentSender<Self>,
         heading: &str,
         body: &str,
@@ -848,6 +860,23 @@ impl HomePage {
 
         dialog.present(Some(root));
     }
+
+    #[cfg(feature = "update-check")]
+    fn sync_update_banner(&self) {
+        let show = self.config.read().auto_check_updates;
+        if let Some(info) = self.available_update.as_ref().filter(|_| show) {
+            self.update_banner.set_title(&t!(
+                "home-update-banner-title",
+                "New version {version} is available",
+                version = info.version
+            ));
+            self.update_banner
+                .set_button_label(Some(&t!("home-update-banner-action", "View Release")));
+            self.update_banner.set_revealed(true);
+        } else {
+            self.update_banner.set_revealed(false);
+        }
+    }
 }
 
 #[relm4::component(pub)]
@@ -858,208 +887,211 @@ impl Component for HomePage {
     type CommandOutput = HomeCmdOutput;
 
     view! {
-        adw::StatusPage {
-            set_vexpand: true,
-            // Display compactly to prevent icons from becoming too large.
-            add_css_class: "compact",
-            set_icon_name: Some("input-gaming-symbolic"),
+        #[root]
+        #[name = "home_box"]
+        gtk::Box {
+            set_orientation: gtk::Orientation::Vertical,
+            adw::StatusPage {
+                set_vexpand: true,
+                // Display compactly to prevent icons from becoming too large.
+                add_css_class: "compact",
+                set_icon_name: Some("input-gaming-symbolic"),
 
-            #[wrap(Some)]
-            set_child = &adw::Clamp {
-                set_maximum_size: 420,
-                set_tightening_threshold: 360,
-
-                gtk::Box {
-
-                    set_orientation: gtk::Orientation::Vertical,
-                    set_spacing: 24,
+                #[wrap(Some)]
+                set_child = &adw::Clamp {
+                    set_maximum_size: 420,
+                    set_tightening_threshold: 360,
 
                     gtk::Box {
+
                         set_orientation: gtk::Orientation::Vertical,
-                        set_spacing: 6,
+                        set_spacing: 24,
 
-                        gtk::Label {
-                            add_css_class: "title-1",
-                            #[watch]
-                            set_label: &model.status_title(),
-                        },
-
-                        gtk::Label {
-                            add_css_class: "dim-label",
-                            #[watch]
-                            set_visible: model.mgr.read().active_instance().is_some(),
-                            #[watch]
-                            set_label: &model.status_subtitle().unwrap_or_default(),
-                        },
-                    },
-
-                    adw::PreferencesGroup {
-                        #[watch]
-                        set_sensitive: !model.stage.is_launching(),
-
-                        add = &adw::ActionRow {
-                            #[watch]
-                            set_title: &t!("navigation-page-instances", "Instances"),
-
-                            add_prefix = &gtk::Image {
-                                set_icon_name: Some("view-grid-symbolic"),
-                            },
-
-
-                            add_suffix = &gtk::Button {
-                                set_valign: gtk::Align::Center,
-                                add_css_class: "flat",
-                                set_icon_name: "emblem-system-symbolic",
-                                #[watch]
-                                set_tooltip_text: Some(&t!("home-page-tooltip-instance-settings", "Instance settings")),
-                                #[watch]
-                                set_sensitive: model.mgr.read().active_instance().is_some(),
-                                connect_clicked => HomeInput::OpenInstanceSettings,
-                            },
-
-                            #[name = "instance_dropdown"]
-                            add_suffix = &gtk::DropDown {
-                                add_css_class: "flat",
-                                add_css_class: "home-selector",
-                                set_valign: gtk::Align::Center,
-                                set_model: Some(&instance_model),
-                                #[watch]
-                                set_selected: model.active_instance_index(),
-                                #[watch]
-                                set_sensitive: !model.mgr.read().instances.is_empty(),
-
-                                connect_selected_notify[sender,syncing] => move |dropdown| {
-                                    if syncing.get() {
-                                        return;
-                                    }
-                                    let idx = dropdown.selected();
-                                    if idx != gtk::INVALID_LIST_POSITION {
-                                        sender.input(HomeInput::SelectInstance(idx as usize));
-                                    }
-                                },
-                            },
-
-                        },
-
-                        add = &adw::ActionRow {
-                            #[watch]
-                            set_title: &t!("navigation-page-accounts", "Accounts"),
-
-                            add_prefix = &gtk::Image {
-                                set_icon_name: Some("avatar-default-symbolic"),
-                            },
-
-                            #[name = "account_dropdown"]
-                            add_suffix = &gtk::DropDown {
-                                add_css_class: "flat",
-                                add_css_class: "home-selector",
-                                set_valign: gtk::Align::Center,
-                                set_model: Some(&account_model),
-                                #[watch]
-                                set_selected: model.active_account_index(),
-                                #[watch]
-                                set_sensitive: !model.accounts.read().accounts().is_empty(),
-
-                                connect_selected_notify[sender, syncing] => move |dropdown| {
-                                    if syncing.get() {
-                                        return;
-                                    }
-                                    let idx = dropdown.selected();
-                                    if idx != gtk::INVALID_LIST_POSITION {
-                                        sender.input(HomeInput::SelectAccount(idx as usize));
-                                    }
-                                },
-                            },
-
-                        },
-
-
-                    },
-
-                    // Use a Stack so that the button and the progress card switch in place at the same position.
-                    gtk::Stack {
-                        // Enable vertical equal-height: force the Stack's height to always be locked to the height of the tallest child.
-                        set_vhomogeneous: true,
-                        set_transition_type: gtk::StackTransitionType::Crossfade,
-                        set_transition_duration: 150,
-
-                        add_named[Some("button")] = &gtk::Box {
-                            set_halign: gtk::Align::Center,
-                            set_valign: gtk::Align::Center,
-
-                            set_margin_top: 8,
-                            set_margin_bottom: 8,
-
-                            gtk::Button {
-                                set_halign: gtk::Align::Center,
-                                add_css_class: "suggested-action",
-                                add_css_class: "pill",
-                                connect_clicked => HomeInput::LaunchClicked,
-
-                                gtk::Box {
-                                    set_spacing: 8,
-                                    set_halign: gtk::Align::Center,
-
-                                    gtk::Image {
-                                        set_icon_name: Some("media-playback-start-symbolic"),
-                                    },
-                                    gtk::Label {
-                                        #[watch]
-                                        set_label: &t!("home-page-button-start-game", "Start Game"),
-                                    },
-                                },
-                            },
-                        },
-
-                        add_named[Some("progress")] =& gtk::Box {
+                        gtk::Box {
                             set_orientation: gtk::Orientation::Vertical,
-                            set_spacing: 8,
-                            add_css_class: "card",
-                            gtk::Box {
+                            set_spacing: 6,
+
+                            gtk::Label {
+                                add_css_class: "title-1",
+                                #[watch]
+                                set_label: &model.status_title(),
+                            },
+
+                            gtk::Label {
+                                add_css_class: "dim-label",
+                                #[watch]
+                                set_visible: model.mgr.read().active_instance().is_some(),
+                                #[watch]
+                                set_label: &model.status_subtitle().unwrap_or_default(),
+                            },
+                        },
+
+                        adw::PreferencesGroup {
+                            #[watch]
+                            set_sensitive: !model.stage.is_launching(),
+
+                            add = &adw::ActionRow {
+                                #[watch]
+                                set_title: &t!("navigation-page-instances", "Instances"),
+
+                                add_prefix = &gtk::Image {
+                                    set_icon_name: Some("view-grid-symbolic"),
+                                },
+
+
+                                add_suffix = &gtk::Button {
+                                    set_valign: gtk::Align::Center,
+                                    add_css_class: "flat",
+                                    set_icon_name: "emblem-system-symbolic",
+                                    #[watch]
+                                    set_tooltip_text: Some(&t!("home-page-tooltip-instance-settings", "Instance settings")),
+                                    #[watch]
+                                    set_sensitive: model.mgr.read().active_instance().is_some(),
+                                    connect_clicked => HomeInput::OpenInstanceSettings,
+                                },
+
+                                #[name = "instance_dropdown"]
+                                add_suffix = &gtk::DropDown {
+                                    add_css_class: "flat",
+                                    add_css_class: "home-selector",
+                                    set_valign: gtk::Align::Center,
+                                    set_model: Some(&instance_model),
+                                    #[watch]
+                                    set_selected: model.active_instance_index(),
+                                    #[watch]
+                                    set_sensitive: !model.mgr.read().instances.is_empty(),
+
+                                    connect_selected_notify[sender,syncing] => move |dropdown| {
+                                        if syncing.get() {
+                                            return;
+                                        }
+                                        let idx = dropdown.selected();
+                                        if idx != gtk::INVALID_LIST_POSITION {
+                                            sender.input(HomeInput::SelectInstance(idx as usize));
+                                        }
+                                    },
+                                },
+
+                            },
+
+                            add = &adw::ActionRow {
+                                #[watch]
+                                set_title: &t!("navigation-page-accounts", "Accounts"),
+
+                                add_prefix = &gtk::Image {
+                                    set_icon_name: Some("avatar-default-symbolic"),
+                                },
+
+                                #[name = "account_dropdown"]
+                                add_suffix = &gtk::DropDown {
+                                    add_css_class: "flat",
+                                    add_css_class: "home-selector",
+                                    set_valign: gtk::Align::Center,
+                                    set_model: Some(&account_model),
+                                    #[watch]
+                                    set_selected: model.active_account_index(),
+                                    #[watch]
+                                    set_sensitive: !model.accounts.read().accounts().is_empty(),
+
+                                    connect_selected_notify[sender, syncing] => move |dropdown| {
+                                        if syncing.get() {
+                                            return;
+                                        }
+                                        let idx = dropdown.selected();
+                                        if idx != gtk::INVALID_LIST_POSITION {
+                                            sender.input(HomeInput::SelectAccount(idx as usize));
+                                        }
+                                    },
+                                },
+
+                            },
+
+
+                        },
+
+                        // Use a Stack so that the button and the progress card switch in place at the same position.
+                        gtk::Stack {
+                            // Enable vertical equal-height: force the Stack's height to always be locked to the height of the tallest child.
+                            set_vhomogeneous: true,
+                            set_transition_type: gtk::StackTransitionType::Crossfade,
+                            set_transition_duration: 150,
+
+                            add_named[Some("button")] = &gtk::Box {
+                                set_halign: gtk::Align::Center,
+                                set_valign: gtk::Align::Center,
+
+                                set_margin_top: 8,
+                                set_margin_bottom: 8,
+
+                                gtk::Button {
+                                    set_halign: gtk::Align::Center,
+                                    add_css_class: "suggested-action",
+                                    add_css_class: "pill",
+                                    connect_clicked => HomeInput::LaunchClicked,
+
+                                    gtk::Box {
+                                        set_spacing: 8,
+                                        set_halign: gtk::Align::Center,
+
+                                        gtk::Image {
+                                            set_icon_name: Some("media-playback-start-symbolic"),
+                                        },
+                                        gtk::Label {
+                                            #[watch]
+                                            set_label: &t!("home-page-button-start-game", "Start Game"),
+                                        },
+                                    },
+                                },
+                            },
+
+                            add_named[Some("progress")] =& gtk::Box {
                                 set_orientation: gtk::Orientation::Vertical,
                                 set_spacing: 8,
-                                set_margin_top: 14,
-                                set_margin_bottom: 14,
-                                set_margin_start: 16,
-                                set_margin_end: 16,
-
+                                add_css_class: "card",
                                 gtk::Box {
-                                    set_orientation: gtk::Orientation::Horizontal,
+                                    set_orientation: gtk::Orientation::Vertical,
                                     set_spacing: 8,
+                                    set_margin_top: 14,
+                                    set_margin_bottom: 14,
+                                    set_margin_start: 16,
+                                    set_margin_end: 16,
 
-                                    gtk::Label {
-                                        set_halign: gtk::Align::Start,
+                                    gtk::Box {
+                                        set_orientation: gtk::Orientation::Horizontal,
+                                        set_spacing: 8,
+
+                                        gtk::Label {
+                                            set_halign: gtk::Align::Start,
+                                            set_hexpand: true,
+                                            #[watch]
+                                            set_label: model.stage.status_text().as_deref().unwrap_or_default(),
+                                        },
+
+                                        gtk::Label {
+                                            set_halign: gtk::Align::End,
+                                            add_css_class: "dim-label",
+                                            add_css_class: "numeric",
+                                            #[watch]
+                                            set_label: &format!("{:.0}%", model.stage.fraction() * 100.0),
+                                        },
+
+                                    },
+
+                                    gtk::ProgressBar {
                                         set_hexpand: true,
                                         #[watch]
-                                        set_label: model.stage.status_text().as_deref().unwrap_or_default(),
+                                        set_fraction: model.stage.fraction(),
                                     },
+                                }
+                            },
 
-                                    gtk::Label {
-                                        set_halign: gtk::Align::End,
-                                        add_css_class: "dim-label",
-                                        add_css_class: "numeric",
-                                        #[watch]
-                                        set_label: &format!("{:.0}%", model.stage.fraction() * 100.0),
-                                    },
-
-                                },
-
-                                gtk::ProgressBar {
-                                    set_hexpand: true,
-                                    #[watch]
-                                    set_fraction: model.stage.fraction(),
-                                },
-                            }
+                            #[watch]
+                            set_visible_child_name: if model.stage.is_launching() { "progress" } else { "button" },
                         },
-
-                        #[watch]
-                        set_visible_child_name: if model.stage.is_launching() { "progress" } else { "button" },
-
-
                     },
                 },
-            },
-        }
+            }
+        },
     }
 
     fn init(
@@ -1080,6 +1112,19 @@ impl Component for HomePage {
 
         let syncing = Rc::new(Cell::new(false));
 
+        #[cfg(feature = "update-check")]
+        let update_banner = {
+            let banner = adw::Banner::new("");
+            banner.set_button_style(adw::BannerButtonStyle::Suggested);
+            banner.set_revealed(false);
+            let sender_c = sender.clone();
+            banner.connect_button_clicked(move |_| {
+                sender_c.input(HomeInput::OpenUpdateRelease);
+            });
+            banner.add_css_class("update-banner");
+            banner
+        };
+
         let mut model = HomePage {
             mgr: init.mgr,
             accounts: init.accounts,
@@ -1091,11 +1136,47 @@ impl Component for HomePage {
             instance_model: instance_model.clone(),
             account_model: account_model.clone(),
             syncing: Rc::clone(&syncing),
+
+            #[cfg(feature = "update-check")]
+            available_update: None,
+
+            #[cfg(feature = "update-check")]
+            update_banner,
         };
 
         model.refresh_models();
 
         let widgets = view_output!();
+
+        #[cfg(feature = "update-check")]
+        {
+            widgets.home_box.prepend(&model.update_banner);
+
+            let client = model.client.clone();
+            let cache_path = model.dirs.update_check_cache_file();
+            let config = Arc::clone(&model.config);
+            let sender_bg = sender.input_sender().clone();
+
+            tokio::spawn(async move {
+                let mut interval = tokio::time::interval(craftport_core::update::CHECK_TTL);
+                interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
+
+                loop {
+                    interval.tick().await;
+                    if !config.read().auto_check_updates {
+                        continue;
+                    }
+                    match craftport_core::update::check_for_updates(&client, &cache_path).await {
+                        Ok(release) => {
+                            let _ = sender_bg.send(HomeInput::UpdateAvailable(release));
+                        }
+                        Err(err) => {
+                            warn!("Failed to check for updates: {err}");
+                        }
+                    }
+                }
+            });
+        }
 
         // Libadwaita < 1.10 does not support `.flat` directly on `GtkDropDown`;
         // apply `.flat` to its internal toggle button for compatibility.
@@ -1133,6 +1214,8 @@ impl Component for HomePage {
             }
             HomeInput::Refresh => {
                 self.refresh_models();
+                #[cfg(feature = "update-check")]
+                self.sync_update_banner();
             }
             HomeInput::OpenInstanceSettings => {
                 if let Some(ins) = self.mgr.read().active_instance() {
@@ -1198,6 +1281,29 @@ impl Component for HomePage {
                         allow_java_fallback: true,
                     },
                 );
+            }
+
+            #[cfg(feature = "update-check")]
+            HomeInput::UpdateAvailable(release) => {
+                self.available_update = release;
+                self.sync_update_banner();
+            }
+
+            #[cfg(feature = "update-check")]
+            HomeInput::OpenUpdateRelease => {
+                if let Some(info) = self.available_update.as_ref()
+                    && let Err(err) = gtk::gio::AppInfo::launch_default_for_uri(
+                        &info.url,
+                        gtk::gio::AppLaunchContext::NONE,
+                    )
+                {
+                    error!("Failed to open release page '{}': {err}", info.url);
+                    let _ = sender.output(HomeOutput::ShowToast(t!(
+                        "home-error-open-release-url",
+                        "Failed to open browser: {err}",
+                        err = err
+                    )));
+                }
             }
         }
     }
@@ -1532,6 +1638,25 @@ mod tests {
 
         let input_bypass = HomeInput::LaunchBypass("inst_1".to_string());
         assert_eq!(format!("{input_bypass:?}"), "LaunchBypass(\"inst_1\")");
+
+        #[cfg(feature = "update-check")]
+        {
+            let info = ReleaseInfo {
+                version: "0.4.0".to_string(),
+                url: "https://github.com/craftportapp/craft-port/releases/tag/v0.4.0".to_string(),
+            };
+            let update_avail = HomeInput::UpdateAvailable(Some(info.clone()));
+            assert!(format!("{update_avail:?}").contains("UpdateAvailable(Some("));
+            assert!(format!("{update_avail:?}").contains("0.4.0"));
+            assert_eq!(
+                format!("{:?}", HomeInput::UpdateAvailable(None)),
+                "UpdateAvailable(None)"
+            );
+            assert_eq!(
+                format!("{:?}", HomeInput::OpenUpdateRelease),
+                "OpenUpdateRelease"
+            );
+        }
     }
 
     #[test]
@@ -1800,6 +1925,10 @@ mod tests {
             instance_model: gtk::StringList::new(&[]),
             account_model: gtk::StringList::new(&[]),
             syncing: Rc::new(Cell::new(false)),
+            #[cfg(feature = "update-check")]
+            available_update: None,
+            #[cfg(feature = "update-check")]
+            update_banner: adw::Banner::new("banner"),
         };
 
         assert_eq!(page.active_instance_index(), 0);
@@ -1809,5 +1938,83 @@ mod tests {
             page.status_subtitle(),
             Some("Minecraft 1.20.1 · Vanilla".to_string())
         );
+    }
+
+    #[cfg(feature = "update-check")]
+    #[test]
+    fn test_home_update_banner_sync_if_gtk_available() {
+        use std::path::PathBuf;
+
+        // Isolate GTK initialization in a single-test subprocess so it does not
+        // collide with other tests calling `gtk::init()` on different libtest threads.
+        if std::env::var_os("CRAFTPORT_HOME_UPDATE_BANNER_TEST_CHILD").is_none() {
+            let exe = std::env::current_exe().expect("failed to resolve current test executable");
+            let output = std::process::Command::new(exe)
+                .env("CRAFTPORT_HOME_UPDATE_BANNER_TEST_CHILD", "1")
+                .args([
+                    "--exact",
+                    "pages::home::tests::test_home_update_banner_sync_if_gtk_available",
+                    "--test-threads=1",
+                    "--nocapture",
+                ])
+                .output()
+                .expect("failed to spawn isolated GTK test subprocess");
+
+            assert!(
+                output.status.success(),
+                "isolated GTK test subprocess failed (status: {:?}):\nstdout:\n{}\nstderr:\n{}",
+                output.status,
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr),
+            );
+            return;
+        }
+
+        if gtk::init().is_err() {
+            return;
+        }
+
+        let dirs = LauncherDirs::with_paths(
+            PathBuf::from("/mock/config"),
+            PathBuf::from("/mock/data"),
+            PathBuf::from("/mock/cache"),
+        );
+
+        let config = Arc::new(SharedState::<LauncherConfig>::new());
+        config.write().auto_check_updates = true;
+
+        let mut page = HomePage {
+            mgr: Arc::new(SharedState::new()),
+            accounts: Arc::new(SharedState::new()),
+            config: Arc::clone(&config),
+            client: reqwest::Client::new(),
+            bulk_client: reqwest::Client::new(),
+            dirs,
+            stage: LaunchStage::Idle,
+            instance_model: gtk::StringList::new(&[]),
+            account_model: gtk::StringList::new(&[]),
+            syncing: Rc::new(Cell::new(false)),
+            available_update: None,
+            update_banner: adw::Banner::new("banner"),
+        };
+
+        // 1. No available update -> banner stays hidden
+        page.sync_update_banner();
+        assert!(!page.update_banner.is_revealed());
+
+        // 2. Available update with auto_check_updates = true -> banner revealed with version title
+        page.available_update = Some(ReleaseInfo {
+            version: "0.9.9".to_string(),
+            url: "https://github.com/craftportapp/craft-port/releases/tag/v0.9.9".to_string(),
+        });
+        page.sync_update_banner();
+        assert!(page.update_banner.is_revealed());
+        assert!(page.update_banner.title().contains("0.9.9"));
+        assert!(page.update_banner.button_label().is_some());
+
+        // 3. Disabling auto_check_updates hides the banner
+        config.write().auto_check_updates = false;
+        page.sync_update_banner();
+        assert!(!page.update_banner.is_revealed());
     }
 }

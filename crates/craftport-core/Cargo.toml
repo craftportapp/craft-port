@@ -3,6 +3,9 @@ name = "craftport-core"
 version.workspace = true
 edition.workspace = true
 
+[features]
+update-check = []
+
 [dependencies]
 craftport-minecraft = { workspace = true }
 craftport-auth = { workspace = true }
@@ -27,3 +30,4 @@ tar = { workspace = true }
 zip = { workspace = true }
 deunicode = { workspace = true }
 pinyin = { workspace = true }
+semver = { workspace = true }

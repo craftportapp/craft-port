@@ -98,6 +98,12 @@ pub enum CoreError {
 
     #[error("Invalid instance name '{name}': {reason}")]
     InvalidInstanceName { name: String, reason: String },
+
+    #[error("Failed to check for updates: {reason}")]
+    UpdateCheckFailed { reason: String },
+
+    #[error("Invalid release URL: {url}")]
+    InvalidUpdateUrl { url: String },
 }
 
 pub type Result<T> = std::result::Result<T, CoreError>;
@@ -295,6 +301,22 @@ mod tests {
         assert_eq!(
             zip_err.to_string(),
             "Zip archive error at path '/tmp/crash.zip': specified file not found in archive"
+        );
+    }
+
+    #[test]
+    fn test_update_error_display() {
+        let failed = CoreError::UpdateCheckFailed {
+            reason: "HTTP 503".to_string(),
+        };
+        assert_eq!(failed.to_string(), "Failed to check for updates: HTTP 503");
+
+        let invalid_url = CoreError::InvalidUpdateUrl {
+            url: "https://evil.example/release".to_string(),
+        };
+        assert_eq!(
+            invalid_url.to_string(),
+            "Invalid release URL: https://evil.example/release"
         );
     }
 }

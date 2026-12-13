@@ -37,6 +37,8 @@ pub struct SettingsPage {
     max_memory_dirty: bool,
     cf_api_key: String,
     cf_api_key_busy: bool,
+    #[cfg(feature = "update-check")]
+    update_check_row: adw::SwitchRow,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,6 +69,8 @@ pub enum SettingsInput {
     SetAutoMemory(bool),
     SetUseSystemNativeLibs(bool),
     SetUseSystemAllocator(bool),
+    #[cfg(feature = "update-check")]
+    SetAutoCheckUpdates(bool),
     ImportJava,
     JavaImported(Result<JavaInstallation, String>),
     JavaScanned(Vec<JavaInstallation>),
@@ -140,6 +144,22 @@ impl SettingsPage {
         };
         if changed {
             self.save_config(sender);
+        }
+    }
+
+    #[cfg(feature = "update-check")]
+    fn sync_update_check_row(&self) {
+        self.update_check_row.set_title(&t!(
+            "settings-launcher-auto-update-title",
+            "Check for Updates Automatically"
+        ));
+        self.update_check_row.set_subtitle(&t!(
+            "settings-launcher-auto-update-subtitle",
+            "Check daily for new stable releases on GitHub"
+        ));
+        let active = self.config.read().auto_check_updates;
+        if self.update_check_row.is_active() != active {
+            self.update_check_row.set_active(active);
         }
     }
 }
@@ -490,6 +510,7 @@ impl SimpleComponent for SettingsPage {
                 },
             },
 
+            #[name = "launcher_group"]
             adw::PreferencesGroup {
                 #[watch]
                 set_title: &t!("settings-launcher-title","Launcher"),
@@ -560,6 +581,17 @@ impl SimpleComponent for SettingsPage {
             }
         });
 
+        #[cfg(feature = "update-check")]
+        let update_check_row = {
+            let row = adw::SwitchRow::new();
+            row.set_active(init.config.read().auto_check_updates);
+            let sender_c = sender.clone();
+            row.connect_active_notify(move |row| {
+                sender_c.input(SettingsInput::SetAutoCheckUpdates(row.is_active()));
+            });
+            row
+        };
+
         let mut model = SettingsPage {
             config: init.config,
             dirs: init.dirs,
@@ -568,12 +600,20 @@ impl SimpleComponent for SettingsPage {
             max_memory_dirty: false,
             cf_api_key: String::new(),
             cf_api_key_busy: true,
+            #[cfg(feature = "update-check")]
+            update_check_row,
         };
 
         model.sync_java_selector();
         model.refresh_language_model();
 
+        #[cfg(feature = "update-check")]
+        model.sync_update_check_row();
+
         let widgets = view_output!();
+
+        #[cfg(feature = "update-check")]
+        widgets.launcher_group.add(&model.update_check_row);
 
         ComponentParts { model, widgets }
     }
@@ -664,6 +704,8 @@ impl SimpleComponent for SettingsPage {
             SettingsInput::Refresh => {
                 self.sync_java_selector();
                 self.refresh_language_model();
+                #[cfg(feature = "update-check")]
+                self.sync_update_check_row();
             }
             SettingsInput::SetForceWayland(val) => {
                 self.update_field(val, |c| &mut c.force_wayland, &sender);
@@ -890,6 +932,10 @@ impl SimpleComponent for SettingsPage {
             }
             SettingsInput::SetUseSystemAllocator(val) => {
                 self.update_field(val, |c| &mut c.use_system_allocator, &sender);
+            }
+            #[cfg(feature = "update-check")]
+            SettingsInput::SetAutoCheckUpdates(val) => {
+                self.update_field(val, |c| &mut c.auto_check_updates, &sender);
             }
         }
     }

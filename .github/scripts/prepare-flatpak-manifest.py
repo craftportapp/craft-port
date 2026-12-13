@@ -30,6 +30,13 @@ for module in manifest.get("modules", []):
         else:
             new_sources.append(src)
     module["sources"] = new_sources
+    if os.environ.get("ENABLE_UPDATE_CHECK") == "1" and module.get("name") == "craft-port":
+        module["build-commands"] = [
+            f"{cmd} --features update-check"
+            if cmd == "cargo --offline build --release --locked -p craftport-gui"
+            else cmd
+            for cmd in module.get("build-commands", [])
+        ]
 
 with manifest_out.open("w", encoding="utf-8") as f:
     json.dump(manifest, f, indent=2)

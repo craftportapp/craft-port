@@ -69,6 +69,9 @@ pub struct LauncherConfig {
     pub window_height: i32,
     /// Whether the window is maximized
     pub window_maximized: bool,
+    /// Whether to automatically check for updates daily.
+    #[cfg(feature = "update-check")]
+    pub auto_check_updates: bool,
 }
 
 impl Default for LauncherConfig {
@@ -94,6 +97,8 @@ impl Default for LauncherConfig {
             window_width: 860,
             window_height: 540,
             window_maximized: false,
+            #[cfg(feature = "update-check")]
+            auto_check_updates: true,
         }
     }
 }
@@ -142,6 +147,8 @@ impl LauncherConfig {
             window_width: 860,
             window_height: 540,
             window_maximized: false,
+            #[cfg(feature = "update-check")]
+            auto_check_updates: true,
         }
     }
 
@@ -279,6 +286,8 @@ mod tests {
         assert_eq!(config.window_width, 860);
         assert_eq!(config.window_height, 540);
         assert!(!config.window_maximized);
+        #[cfg(feature = "update-check")]
+        assert!(config.auto_check_updates);
     }
 
     #[test]
@@ -325,6 +334,8 @@ mod tests {
                     window_width: 860,
                     window_height: 540,
                     window_maximized: false,
+                    #[cfg(feature = "update-check")]
+                    auto_check_updates: true,
                 };
 
                 let toml_str = toml::to_string_pretty(&config).expect("failed to serialize config");
@@ -364,6 +375,8 @@ mod tests {
         assert_eq!(config.window_width, 860);
         assert_eq!(config.window_height, 540);
         assert!(!config.window_maximized);
+        #[cfg(feature = "update-check")]
+        assert!(config.auto_check_updates);
     }
 
     #[test]
@@ -406,6 +419,8 @@ mod tests {
         assert_eq!(config.window_width, 860);
         assert_eq!(config.window_height, 540);
         assert!(!config.window_maximized);
+        #[cfg(feature = "update-check")]
+        assert!(config.auto_check_updates);
         assert!((16..=64).contains(&config.max_concurrent_downloads));
         if craftport_common::region::is_mainland_china() {
             assert_eq!(config.download_source, DownloadSource::Bmclapi);
@@ -786,5 +801,20 @@ mod tests {
         assert!(!config.remove_java(Path::new("/jvm/nonexistent/bin/java")));
         assert_eq!(config.java_list, vec![java17.clone()]);
         assert_eq!(config.default_java, Some(java17.path));
+    }
+
+    #[cfg(feature = "update-check")]
+    #[test]
+    fn test_auto_check_updates_serde_roundtrip() {
+        let config = LauncherConfig {
+            auto_check_updates: false,
+            ..Default::default()
+        };
+
+        let toml_str = toml::to_string_pretty(&config).expect("failed to serialize config");
+        let deserialized: LauncherConfig =
+            toml::from_str(&toml_str).expect("failed to deserialize config");
+        assert!(!deserialized.auto_check_updates);
+        assert_eq!(deserialized, config);
     }
 }
