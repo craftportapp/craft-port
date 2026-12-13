@@ -73,7 +73,7 @@ jobs:
         env:
           CLIENT_ID: ${{ secrets.CLIENT_ID }}
           CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
-        run: cargo build --release --locked -p craftport-gui
+        run: cargo build --release --locked -p craftport-gui --features update-check
 
       - name: Install cargo-deb
         if: inputs.package

@@ -80,6 +80,7 @@ jobs:
         env:
           CLIENT_ID: ${{ inputs.package && secrets.CLIENT_ID || '' }}
           CURSEFORGE_API_KEY: ${{ inputs.package && secrets.CURSEFORGE_API_KEY || '' }}
+          ENABLE_UPDATE_CHECK: "1"
         run: python3 .github/scripts/prepare-flatpak-manifest.py
 
       - name: Build Flatpak

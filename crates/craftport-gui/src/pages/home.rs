@@ -1139,22 +1139,13 @@ impl Component for HomePage {
 
             #[cfg(feature = "update-check")]
             available_update: None,
-            /*
-            #[cfg(feature = "update-check")]
-            available_update: Some(craftport_core::update::ReleaseInfo {
-                version: "0.9.9".to_string(),
-                url: "https://github.com/craftportapp/craft-port/releases".to_string(),
-            }),
-            */
+
             #[cfg(feature = "update-check")]
             update_banner,
         };
 
         model.refresh_models();
-        /*
-        #[cfg(feature = "update-check")]
-        model.sync_update_banner();
-        */
+
         let widgets = view_output!();
 
         #[cfg(feature = "update-check")]
