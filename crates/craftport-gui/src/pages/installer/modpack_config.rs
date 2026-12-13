@@ -337,26 +337,6 @@ impl Component for ModpackPage {
                             sender.input(ModpackInput::NameChanged(entry.text().to_string()));
                         },
                     },
-
-                    adw::ExpanderRow {
-                        #[watch]
-                        set_title: &t!("instances-create-settings-advanced", "Advanced"),
-                        #[watch]
-                        set_subtitle: &t!(
-                            "instances-create-settings-advanced-subtitle",
-                            "Leave Instance ID blank to generate it automatically"
-                        ),
-
-                        #[local_ref]
-                        add_row = id_entry -> adw::EntryRow {
-                        #[watch]
-                        set_title: &t!("instances-create-settings-instance-id", "Instance ID"),
-                        connect_changed[sender] => move |entry| {
-                            sender.input(ModpackInput::IdChanged(entry.text().to_string()));
-                        },
-                    },
-                },
-
                 },
 
                 // Version selector is only shown for online modpacks
@@ -443,8 +423,26 @@ impl Component for ModpackPage {
                         set_subtitle: &model.files_count_text(),
                     },
 
-                }
+                },
 
+                adw::PreferencesGroup {
+                    adw::ExpanderRow {
+                        #[watch]
+                        set_title: &t!("instances-create-settings-advanced", "Advanced"),
+
+                        #[local_ref]
+                        add_row = id_entry -> adw::EntryRow {
+                            #[watch]
+                            set_title: &t!(
+                                "instances-create-settings-instance-id",
+                                "Instance ID (leave blank to auto-generate)"
+                            ),
+                            connect_changed[sender] => move |entry| {
+                                sender.input(ModpackInput::IdChanged(entry.text().to_string()));
+                            },
+                        },
+                    },
+                },
             },
         }
     }

@@ -737,12 +737,10 @@ instances-create-refresh-version = 刷新版本列表
 instances-create-search-versions = 搜索版本...
 # Source: Advanced
 instances-create-settings-advanced = 高级
-# Source: Leave Instance ID blank to generate it automatically
-instances-create-settings-advanced-subtitle = 留空实例 ID 时将自动生成
 # Source: Game Version
 instances-create-settings-game-version = 游戏版本
-# Source: Instance ID
-instances-create-settings-instance-id = 实例 ID
+# Source: Instance ID (leave blank to auto-generate)
+instances-create-settings-instance-id = 实例 ID（留空则自动生成）
 # Source: Instance Name
 instances-create-settings-instance-name = 实例名称
 # Source: Mod Loader

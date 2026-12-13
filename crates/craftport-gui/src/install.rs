@@ -447,7 +447,7 @@ pub fn spawn_install(
         t!(
             "tasks-install-instance",
             "Install {version}",
-            version = instance.id()
+            version = instance.config.name,
         ),
         stage_labels,
         move |task_id, task_mgr| {

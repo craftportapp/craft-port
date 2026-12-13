@@ -173,26 +173,6 @@ impl SimpleComponent for ConfigurePage {
                         },
                     },
 
-                    adw::ExpanderRow {
-                        #[watch]
-                        set_title: &t!("instances-create-settings-advanced", "Advanced"),
-                        #[watch]
-                        set_subtitle: &t!(
-                            "instances-create-settings-advanced-subtitle",
-                            "Leave Instance ID blank to generate it automatically"
-                        ),
-
-                        #[local_ref]
-                        add_row = id_entry -> adw::EntryRow {
-                            #[watch]
-                            set_title: &t!("instances-create-settings-instance-id", "Instance ID"),
-                            connect_changed[sender] => move |entry| {
-                                    sender.input(ConfigureInput::IdChanged(entry.text().to_string()
-                                ));
-                            },
-                        },
-                    },
-
                     adw::ActionRow {
                         #[watch]
                         set_title: &t!("instances-create-settings-game-version", "Game Version"),
@@ -268,7 +248,26 @@ impl SimpleComponent for ConfigurePage {
 
                     },
 
-                }
+                },
+
+               adw::PreferencesGroup {
+                    adw::ExpanderRow {
+                        #[watch]
+                        set_title: &t!("instances-create-settings-advanced", "Advanced"),
+
+                        #[local_ref]
+                        add_row = id_entry -> adw::EntryRow {
+                            #[watch]
+                            set_title: &t!(
+                                "instances-create-settings-instance-id",
+                                "Instance ID (leave blank to auto-generate)"
+                            ),
+                            connect_changed[sender] => move |entry| {
+                                sender.input(ConfigureInput::IdChanged(entry.text().to_string()));
+                            },
+                        },
+                    },
+                },
             }
         },
     }
