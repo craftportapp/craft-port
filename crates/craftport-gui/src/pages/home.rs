@@ -167,7 +167,7 @@ pub enum HomeInput {
     LaunchAllowJavaFallback,
 
     #[cfg(feature = "update-check")]
-    UpdateAvailable(Option<craftport_core::update::ReleaseInfo>),
+    UpdateAvailable(Option<ReleaseInfo>),
     #[cfg(feature = "update-check")]
     OpenUpdateRelease,
 }

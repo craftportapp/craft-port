@@ -32,16 +32,44 @@ fn parse_version(raw: &str) -> Result<semver::Version> {
 }
 
 fn validate_release_url(url: &str) -> Result<()> {
-    if url.starts_with(RELEASE_URL_PREFIX)
-        && url.len() > RELEASE_URL_PREFIX.len()
-        && !url.chars().any(|c| c.is_whitespace() || c.is_control())
-    {
-        Ok(())
-    } else {
-        Err(CoreError::InvalidUpdateUrl {
-            url: url.to_string(),
-        })
+    let invalid = || CoreError::InvalidUpdateUrl {
+        url: url.to_string(),
+    };
+
+    if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(invalid());
     }
+
+    let parsed = reqwest::Url::parse(url).map_err(|_| invalid())?;
+    if parsed.scheme() != "https"
+        || parsed.host_str() != Some("github.com")
+        || parsed.port().is_some()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        return Err(invalid());
+    }
+
+    let Some(rest) = parsed
+        .path()
+        .strip_prefix("/craftportapp/craft-port/releases/")
+    else {
+        return Err(invalid());
+    };
+    if rest.is_empty() || !parsed.as_str().starts_with(RELEASE_URL_PREFIX) {
+        return Err(invalid());
+    }
+
+    // Reject percent-encoded traversal or separator bytes in path segments.
+
+    let lower_rest = rest.to_ascii_lowercase();
+    if lower_rest.contains("%2e") || lower_rest.contains("%2f") || lower_rest.contains("%5c") {
+        return Err(invalid());
+    }
+
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
