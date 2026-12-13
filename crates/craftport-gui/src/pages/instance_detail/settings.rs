@@ -140,6 +140,17 @@ impl InstanceSettings {
             .unwrap_or(t!("instance-settings-none", "None"))
     }
 
+    fn current_id(&self) -> String {
+        let Some(current) = self.current.as_deref() else {
+            return t!("instance-settings-none", "None");
+        };
+        self.instances
+            .read()
+            .instance(current)
+            .map(|ins| ins.id().to_string())
+            .unwrap_or_else(|| t!("instance-settings-none", "None"))
+    }
+
     /// Whether instance-specific settings are enabled for the current instance.
     fn is_custom_enabled(&self) -> bool {
         let Some(current) = self.current.as_deref() else {
@@ -318,6 +329,16 @@ impl SimpleComponent for InstanceSettings {
                             }
                         }
                     },
+                },
+
+                add = &adw::ActionRow {
+                    add_css_class: "property",
+                    set_use_markup: false,
+                    set_subtitle_selectable: true,
+                    #[watch]
+                    set_title: &t!("instance-settings-id-title", "Instance ID"),
+                    #[watch]
+                    set_subtitle: &model.current_id(),
                 },
 
                 add = &adw::ActionRow {

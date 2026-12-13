@@ -232,6 +232,7 @@ pub enum InstallerInput {
     },
 
     InstallModpack {
+        id: String,
         name: String,
         source: ModpackInstallSource,
     },
@@ -255,6 +256,7 @@ pub enum InstallerOutput {
     },
 
     InstallModpack {
+        id: String,
         name: String,
         source: ModpackInstallSource,
     },
@@ -278,7 +280,7 @@ pub struct InstallerPage {
 }
 
 impl InstallerPage {
-    fn validate_new_instance(&self, id: &str) -> Result<(), String> {
+    fn validate_new_instance_id(&self, id: &str) -> Result<(), String> {
         if self.active_install.lock().is_some() {
             return Err(t!(
                 "instances-create-error-active-install",
@@ -287,10 +289,10 @@ impl InstallerPage {
         }
 
         if let Err(err) = InstanceConfig::validate_instance_id(id) {
-            error!("Failed to create instance: {err}");
+            error!("Failed to create instance id: {err}");
             return Err(t!(
-                "instances-create-error-create-instance",
-                "Failed to create instance: {err}",
+                "instances-create-error-create-instance-id",
+                "Failed to create instance id: {err}",
                 err = err
             ));
         }
@@ -299,6 +301,26 @@ impl InstallerPage {
 
         if mgr.is_id_taken(id) {
             return Err(CoreError::InstanceAlreadyExists { id: id.to_string() }.to_i18n());
+        }
+
+        Ok(())
+    }
+
+    fn validate_new_instance_name(&self, name: &str) -> Result<(), String> {
+        if self.active_install.lock().is_some() {
+            return Err(t!(
+                "instances-create-error-active-install",
+                "Another installation is already in progress"
+            ));
+        }
+
+        if let Err(err) = InstanceConfig::validate_instance_name(name) {
+            error!("Failed to create instance name: {err}");
+            return Err(t!(
+                "instances-create-error-create-instance-name",
+                "Failed to create instance name: {err}",
+                err = err
+            ));
         }
 
         Ok(())
@@ -408,11 +430,12 @@ impl Component for InstallerPage {
                 config: Arc::clone(&init.config),
                 client: init.client.clone(),
                 cache_dir: init.cache_dir.clone(),
+                mgr: Arc::clone(&init.mgr),
             })
             .forward(sender.input_sender(), |msg| match msg {
                 ModpackOutput::Back => InstallerInput::CancelClicked,
-                ModpackOutput::Install { name, source } => {
-                    InstallerInput::InstallModpack { name, source }
+                ModpackOutput::Install { id, name, source } => {
+                    InstallerInput::InstallModpack { id, name, source }
                 }
                 ModpackOutput::OpenVersionSelect { title, versions } => {
                     InstallerInput::OpenVersionSelect {
@@ -483,7 +506,12 @@ impl Component for InstallerPage {
                 loader,
                 loader_version,
             } => {
-                if let Err(msg) = self.validate_new_instance(&name) {
+                if let Err(msg) = self.validate_new_instance_id(&id) {
+                    let _ = sender.output(InstallerOutput::ShowToast(msg));
+                    return;
+                }
+
+                if let Err(msg) = self.validate_new_instance_name(&name) {
                     let _ = sender.output(InstallerOutput::ShowToast(msg));
                     return;
                 }
@@ -624,8 +652,13 @@ impl Component for InstallerPage {
                     self.step = InstallerStep::AssetConfig;
                 }
             },
-            InstallerInput::InstallModpack { name, source } => {
-                if let Err(msg) = self.validate_new_instance(&name) {
+            InstallerInput::InstallModpack { id, name, source } => {
+                if let Err(msg) = self.validate_new_instance_name(&name) {
+                    let _ = sender.output(InstallerOutput::ShowToast(msg));
+                    return;
+                }
+
+                if let Err(msg) = self.validate_new_instance_id(&id) {
                     let _ = sender.output(InstallerOutput::ShowToast(msg));
                     return;
                 }
@@ -633,7 +666,7 @@ impl Component for InstallerPage {
                 info!("Queued modpack installation for instance '{name}'");
 
                 self.step = InstallerStep::Configure;
-                let _ = sender.output(InstallerOutput::InstallModpack { name, source });
+                let _ = sender.output(InstallerOutput::InstallModpack { id, name, source });
             }
             InstallerInput::OpenLocalModpack { path, manifest } => {
                 self.modpack_config

@@ -638,6 +638,7 @@ async fn resolve_modpack_metadata(
 
 pub fn spawn_modpack_install(
     tasks: &Arc<TaskManager>,
+    instance_id: String,
     instance_name: String,
     source: ModpackInstallSource,
     ctx: InstallContext,
@@ -700,6 +701,7 @@ pub fn spawn_modpack_install(
         move |task_id, task_mgr| {
             let core_stages = core_stages.clone();
             let instance_name = instance_name.clone();
+            let instance_id = instance_id.clone();
             let source = source.clone();
             let instance_mgr = Arc::clone(&ctx.mgr);
             let active_install = Arc::clone(&ctx.active_install);
@@ -715,7 +717,7 @@ pub fn spawn_modpack_install(
 
             async move {
                 let mut instance =
-                    Instance::new(&instance_name, &instance_name, "", &env.dirs.versions_dir())
+                    Instance::new(&instance_id, &instance_name, "", &env.dirs.versions_dir())
                         .map_err(|e| e.to_i18n())?;
 
                 let guard = InstallGuard::acquire(&active_install, &instance)?;

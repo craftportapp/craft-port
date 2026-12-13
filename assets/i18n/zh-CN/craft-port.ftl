@@ -135,6 +135,8 @@ core-error-instance-not-found = 未找到实例 '{ $id }'
 core-error-invalid-file-name = 无效的文件名：{ $name }
 # Source: Invalid instance id '{ $id }': { $reason }
 core-error-invalid-instance-id = 无效的实例 ID '{ $id }'：{ $reason }
+# Source: Invalid instance name '{ $name }': { $reason }
+core-error-invalid-instance-name = 无效的实例名称 '{ $name }'：{ $reason }
 # Source: Invalid memory configuration: min { $min_mb } MB cannot exceed max { $max_mb } MB
 core-error-invalid-memory-config = 无效的内存配置：最小值 { $min_mb } MB 不能超过最大值 { $max_mb } MB
 # Source: I/O error at path '{ $path }': { $source }
@@ -681,6 +683,8 @@ instance-settings-disable-default-lwjgl-title = 禁用默认 LWJGL
 instance-settings-error-save-configuration = 保存实例 { $id } 配置失败：{ $err }
 # Source: Extra JVM Arguments
 instance-settings-extra-jvm-args-title = 额外 JVM 参数
+# Source: Instance ID
+instance-settings-id-title = 实例 ID
 # Source: Instance Name
 instance-settings-name-title = 实例名称
 # Source: None
@@ -705,6 +709,10 @@ instances-create-button-create = 开始安装
 instances-create-error-active-install = 已有另一个安装任务正在进行中
 # Source: Failed to create instance: { $err }
 instances-create-error-create-instance = 创建实例失败：{ $err }
+# Source: Failed to create instance id: { $err }
+instances-create-error-create-instance-id = 创建实例 ID 失败：{ $err }
+# Source: Failed to create instance name: { $err }
+instances-create-error-create-instance-name = 创建实例名称失败：{ $err }
 # Source: Please select a Minecraft version
 instances-create-error-empty-version = 请选择 Minecraft 版本
 # Source: Not implemented or unsupported loader
@@ -727,8 +735,14 @@ instances-create-none = 无
 instances-create-refresh-version = 刷新版本列表
 # Source: Search versions...
 instances-create-search-versions = 搜索版本...
+# Source: Advanced
+instances-create-settings-advanced = 高级
+# Source: Leave Instance ID blank to generate it automatically
+instances-create-settings-advanced-subtitle = 留空实例 ID 时将自动生成
 # Source: Game Version
 instances-create-settings-game-version = 游戏版本
+# Source: Instance ID
+instances-create-settings-instance-id = 实例 ID
 # Source: Instance Name
 instances-create-settings-instance-name = 实例名称
 # Source: Mod Loader

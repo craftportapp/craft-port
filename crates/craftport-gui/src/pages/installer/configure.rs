@@ -17,6 +17,7 @@ pub enum ConfigureInput {
     SetGameVersion(String),
     SetLoader(ModLoader, Option<String>),
     NameChanged(String),
+    IdChanged(String),
     BackClicked,
     CreateClicked,
     Refresh,
@@ -49,6 +50,7 @@ pub struct ConfigurePage {
     selected_loader: ModLoader,
     selected_loader_version: Option<String>,
     name_entry: adw::EntryRow,
+    id_entry: adw::EntryRow,
 }
 
 impl ConfigurePage {
@@ -77,7 +79,8 @@ impl ConfigurePage {
             return false;
         }
         let id = self.instance_id.trim();
-        id.is_empty() || InstanceConfig::validate_instance_id(id).is_ok()
+        id.is_empty()
+            || InstanceConfig::validate_instance_id(id).is_ok() && !self.mgr.read().is_id_taken(id)
     }
 
     fn loader_subtitle(&self, loader: ModLoader) -> String {
@@ -96,6 +99,19 @@ impl ConfigurePage {
                     selected = &self.selected_loader.label()
                 )
             }
+        }
+    }
+
+    fn update_id_entry_style(&self) {
+        let id = self.instance_id.trim();
+        let is_invalid = !id.is_empty()
+            && (InstanceConfig::validate_instance_id(id).is_err()
+                || self.mgr.read().is_id_taken(id));
+
+        if is_invalid {
+            self.id_entry.add_css_class("error");
+        } else {
+            self.id_entry.remove_css_class("error");
         }
     }
 
@@ -157,13 +173,32 @@ impl SimpleComponent for ConfigurePage {
                         },
                     },
 
+                    adw::ExpanderRow {
+                        #[watch]
+                        set_title: &t!("instances-create-settings-advanced", "Advanced"),
+                        #[watch]
+                        set_subtitle: &t!(
+                            "instances-create-settings-advanced-subtitle",
+                            "Leave Instance ID blank to generate it automatically"
+                        ),
+
+                        #[local_ref]
+                        add_row = id_entry -> adw::EntryRow {
+                            #[watch]
+                            set_title: &t!("instances-create-settings-instance-id", "Instance ID"),
+                            connect_changed[sender] => move |entry| {
+                                    sender.input(ConfigureInput::IdChanged(entry.text().to_string()
+                                ));
+                            },
+                        },
+                    },
+
                     adw::ActionRow {
                         #[watch]
                         set_title: &t!("instances-create-settings-game-version", "Game Version"),
                         #[watch]
                         set_subtitle: &model.game_version,
                     },
-
                 },
 
                 // Mod Loader settings group
@@ -254,9 +289,12 @@ impl SimpleComponent for ConfigurePage {
             selected_loader: ModLoader::Vanilla,
             selected_loader_version: None,
             name_entry: adw::EntryRow::new(),
+            id_entry: adw::EntryRow::new(),
         };
 
-        let name_entry = model.name_entry.clone();
+        let name_entry = &model.name_entry;
+
+        let id_entry = &model.id_entry;
 
         let widgets = view_output!();
 
@@ -289,13 +327,20 @@ impl SimpleComponent for ConfigurePage {
             ConfigureInput::NameChanged(name) => {
                 self.instance_name = name;
             }
+            ConfigureInput::IdChanged(id) => {
+                self.instance_id = id;
+                self.update_id_entry_style();
+            }
             ConfigureInput::Refresh => {}
             ConfigureInput::SetGameVersion(version) => {
                 self.game_version = version;
-                self.instance_name = String::new();
+                self.instance_name.clear();
+                self.instance_id.clear();
                 self.selected_loader = ModLoader::Vanilla;
                 self.selected_loader_version = None;
-                self.name_entry.set_text("");
+                self.name_entry.set_text(&self.default_name());
+                self.id_entry.set_text("");
+                self.update_id_entry_style();
             }
             ConfigureInput::SetLoader(loader, version) => {
                 self.selected_loader = loader;

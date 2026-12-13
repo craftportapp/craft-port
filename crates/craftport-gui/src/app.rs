@@ -240,6 +240,7 @@ pub enum AppMsg {
         target: InstallTarget,
     },
     InstallModpack {
+        id: String,
         name: String,
         source: ModpackInstallSource,
     },
@@ -656,8 +657,8 @@ impl SimpleComponent for AppModel {
                     version,
                     target,
                 },
-                InstallerOutput::InstallModpack { name, source } => {
-                    AppMsg::InstallModpack { name, source }
+                InstallerOutput::InstallModpack { id, name, source } => {
+                    AppMsg::InstallModpack { id, name, source }
                 }
                 InstallerOutput::LaunchBypass(id) => AppMsg::LaunchBypass(id),
             });
@@ -909,9 +910,10 @@ impl SimpleComponent for AppModel {
 
                 self.toast_overlay.add_toast(toast);
             }
-            AppMsg::InstallModpack { name, source } => {
+            AppMsg::InstallModpack { id, name, source } => {
                 spawn_modpack_install(
                     &self.tasks,
+                    id,
                     name,
                     source,
                     self.install_context(),

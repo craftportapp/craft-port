@@ -358,6 +358,34 @@ impl InstanceConfig {
 
         out
     }
+
+    /// Sanitizes `raw` into a valid instance display name by stripping control characters
+    /// and enforcing [`MAX_NAME_LEN`]. Returns an empty string if the result is empty or invalid.
+    pub fn sanitize_instance_name(raw: &str) -> String {
+        let mut out = String::with_capacity(raw.len());
+        let mut prev_space = false;
+
+        for c in raw.trim().chars() {
+            if c.is_control() {
+                if c.is_whitespace() && !prev_space && !out.is_empty() {
+                    out.push(' ');
+                    prev_space = true;
+                }
+                continue;
+            }
+            prev_space = c == ' ';
+            out.push(c);
+        }
+
+        let mut out: String = out.chars().take(MAX_NAME_LEN).collect();
+        out = out.trim_end().to_string();
+
+        if Self::validate_instance_name(&out).is_err() {
+            return String::new();
+        }
+
+        out
+    }
 }
 
 #[derive(Debug, Clone)]
