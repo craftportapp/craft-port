@@ -16,6 +16,7 @@ use relm4::{ComponentParts, SimpleComponent};
 use relm4::{SharedState, prelude::*};
 use tracing::error;
 
+use crate::i18n::LocalizeError;
 use crate::t;
 use crate::widgets::java_selector::{
     JavaSelectorInit, JavaSelectorInput, JavaSelectorOutput, JavaSelectorRow,
@@ -313,9 +314,8 @@ impl SimpleComponent for InstanceSettings {
 
                     connect_entry_activated[sender] => move |entry| {
                         let name = entry.text().trim().to_string();
-                        if !name.is_empty() {
-                            sender.input(InstanceSettingsInput::SetName(name));
-                        }
+                        sender.input(InstanceSettingsInput::SetName(name));
+
                     },
 
                     // Automatically save when focus leaves
@@ -323,9 +323,8 @@ impl SimpleComponent for InstanceSettings {
                         connect_leave[sender] => move |controller| {
                             if let Some(entry) = controller.widget().and_then(|w| w.downcast::<adw::EntryRow>().ok()) {
                                 let name = entry.text().trim().to_string();
-                                if !name.is_empty() {
-                                    sender.input(InstanceSettingsInput::SetName(name));
-                                }
+                                sender.input(InstanceSettingsInput::SetName(name));
+
                             }
                         }
                     },
@@ -829,22 +828,33 @@ impl SimpleComponent for InstanceSettings {
                 let Some(current) = self.current.as_deref() else {
                     return;
                 };
-                let changed = {
-                    let mut mgr = self.instances.write();
-                    if let Some(ins) = mgr.instance_mut(current) {
-                        if ins.config.name == name {
-                            false
-                        } else {
-                            ins.config.name = name;
-                            true
-                        }
-                    } else {
-                        false
+                let name = name.trim().to_string();
+
+                {
+                    let mgr = self.instances.read();
+                    let Some(ins) = mgr.instance(current) else {
+                        return;
+                    };
+                    if ins.config.name == name {
+                        return;
                     }
-                };
-                if changed {
-                    self.save_config(&sender);
                 }
+
+                if let Err(err) = InstanceConfig::validate_instance_name(&name) {
+                    error!("Invalid instance name: {err}");
+                    let _ = sender.output(InstanceSettingsOutput::ShowToast(err.to_i18n()));
+                    return;
+                }
+
+                {
+                    let mut mgr = self.instances.write();
+                    let Some(ins) = mgr.instance_mut(current) else {
+                        return;
+                    };
+                    ins.config.name = name;
+                }
+
+                self.save_config(&sender);
             }
             InstanceSettingsInput::SaveConfig => {
                 self.save_config(&sender);

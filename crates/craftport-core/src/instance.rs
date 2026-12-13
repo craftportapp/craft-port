@@ -30,7 +30,6 @@ const SUFFIX_RESERVE: usize = 10;
 const MAX_NAME_LEN: usize = 180;
 
 pub const INSTALL_MARK: &str = ".installing";
-pub const FORBIDDEN_CHARS: &[char] = &['/', '\\', '<', '>', ':', '"', '|', '?', '*', '\0'];
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -145,12 +144,14 @@ impl InstanceConfig {
         game_version: impl Into<String>,
     ) -> Result<Self> {
         let id = id.into();
+        let name = name.into().trim().to_string();
 
         Self::validate_instance_id(&id)?;
+        Self::validate_instance_name(&name)?;
 
         Ok(Self {
             id,
-            name: name.into(),
+            name,
             game_version: game_version.into(),
             created_at: SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
             ..Default::default()
@@ -184,7 +185,7 @@ impl InstanceConfig {
         Ok(())
     }
 
-    /// Generates a name for the instance.
+    /// Generates an ID for the instance.
     ///
     /// Uses the `is_taken` predicate to verify whether an ID is already occupied.
     pub fn generate_instance_id(
@@ -212,7 +213,7 @@ impl InstanceConfig {
             if !is_taken(&candidate) {
                 return candidate;
             }
-            suffix += 1;
+            suffix = suffix.wrapping_add(1);
         }
     }
 
@@ -237,7 +238,7 @@ impl InstanceConfig {
         if trimmed.chars().count() > MAX_NAME_LEN {
             return Err(CoreError::InvalidInstanceName {
                 name: name.to_string(),
-                reason: format!("Instance name too long, must less than {MAX_NAME_LEN} chars"),
+                reason: format!("Instance name is too long (max {MAX_NAME_LEN} characters)"),
             });
         }
 
@@ -297,7 +298,7 @@ impl InstanceConfig {
         }
     }
 
-    /// Converts `name` into a valid ASCII string, transliterating Chinese characters into Pinyin.
+    /// Converts name into a valid ASCII string, transliterating Chinese characters into Pinyin.
     /// Returns an empty string if the resulting string is not valid ASCII.
     pub fn sanitize_instance_id(raw: &str) -> String {
         let mut out = String::with_capacity(raw.len());

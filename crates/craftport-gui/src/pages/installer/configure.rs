@@ -306,7 +306,7 @@ impl SimpleComponent for ConfigurePage {
                 let _ = sender.output(ConfigureOutput::Back);
             }
             ConfigureInput::CreateClicked => {
-                let name = self.effective_name().to_owned();
+                let name = self.effective_name();
                 let id = if self.instance_id.trim().is_empty() {
                     let mgr = self.mgr.read();
                     InstanceConfig::generate_instance_id(&name, &self.default_name(), |candidate| {
@@ -342,8 +342,18 @@ impl SimpleComponent for ConfigurePage {
                 self.update_id_entry_style();
             }
             ConfigureInput::SetLoader(loader, version) => {
+                let prev_default = self.default_name();
+                let should_sync_name =
+                    self.instance_name.trim().is_empty() || self.instance_name == prev_default;
+
                 self.selected_loader = loader;
                 self.selected_loader_version = version;
+
+                if should_sync_name {
+                    let next_default = self.default_name();
+                    self.instance_name = next_default.clone();
+                    self.name_entry.set_text(&next_default);
+                }
             }
         }
     }
