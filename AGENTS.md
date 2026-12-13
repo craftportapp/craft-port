@@ -45,7 +45,9 @@ Before delivering any changes, you must run the following commands from the work
 
 - `cargo fmt --all -- --check`
 - `cargo clippy --workspace --all-targets -- -D warnings`
+- `cargo clippy --workspace --all-targets --all-features -- -D warnings`
 - `cargo test --workspace`
+- `cargo test --workspace --all-features`
 
 **All three checks must pass across the entire workspace before the work can be considered complete.**
 

@@ -1638,6 +1638,25 @@ mod tests {
 
         let input_bypass = HomeInput::LaunchBypass("inst_1".to_string());
         assert_eq!(format!("{input_bypass:?}"), "LaunchBypass(\"inst_1\")");
+
+        #[cfg(feature = "update-check")]
+        {
+            let info = ReleaseInfo {
+                version: "0.4.0".to_string(),
+                url: "https://github.com/craftportapp/craft-port/releases/tag/v0.4.0".to_string(),
+            };
+            let update_avail = HomeInput::UpdateAvailable(Some(info.clone()));
+            assert!(format!("{update_avail:?}").contains("UpdateAvailable(Some("));
+            assert!(format!("{update_avail:?}").contains("0.4.0"));
+            assert_eq!(
+                format!("{:?}", HomeInput::UpdateAvailable(None)),
+                "UpdateAvailable(None)"
+            );
+            assert_eq!(
+                format!("{:?}", HomeInput::OpenUpdateRelease),
+                "OpenUpdateRelease"
+            );
+        }
     }
 
     #[test]
@@ -1919,5 +1938,83 @@ mod tests {
             page.status_subtitle(),
             Some("Minecraft 1.20.1 · Vanilla".to_string())
         );
+    }
+
+    #[cfg(feature = "update-check")]
+    #[test]
+    fn test_home_update_banner_sync_if_gtk_available() {
+        use std::path::PathBuf;
+
+        // Isolate GTK initialization in a single-test subprocess so it does not
+        // collide with other tests calling `gtk::init()` on different libtest threads.
+        if std::env::var_os("CRAFTPORT_HOME_UPDATE_BANNER_TEST_CHILD").is_none() {
+            let exe = std::env::current_exe().expect("failed to resolve current test executable");
+            let output = std::process::Command::new(exe)
+                .env("CRAFTPORT_HOME_UPDATE_BANNER_TEST_CHILD", "1")
+                .args([
+                    "--exact",
+                    "pages::home::tests::test_home_update_banner_sync_if_gtk_available",
+                    "--test-threads=1",
+                    "--nocapture",
+                ])
+                .output()
+                .expect("failed to spawn isolated GTK test subprocess");
+
+            assert!(
+                output.status.success(),
+                "isolated GTK test subprocess failed (status: {:?}):\nstdout:\n{}\nstderr:\n{}",
+                output.status,
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr),
+            );
+            return;
+        }
+
+        if gtk::init().is_err() {
+            return;
+        }
+
+        let dirs = LauncherDirs::with_paths(
+            PathBuf::from("/mock/config"),
+            PathBuf::from("/mock/data"),
+            PathBuf::from("/mock/cache"),
+        );
+
+        let config = Arc::new(SharedState::<LauncherConfig>::new());
+        config.write().auto_check_updates = true;
+
+        let mut page = HomePage {
+            mgr: Arc::new(SharedState::new()),
+            accounts: Arc::new(SharedState::new()),
+            config: Arc::clone(&config),
+            client: reqwest::Client::new(),
+            bulk_client: reqwest::Client::new(),
+            dirs,
+            stage: LaunchStage::Idle,
+            instance_model: gtk::StringList::new(&[]),
+            account_model: gtk::StringList::new(&[]),
+            syncing: Rc::new(Cell::new(false)),
+            available_update: None,
+            update_banner: adw::Banner::new("banner"),
+        };
+
+        // 1. No available update -> banner stays hidden
+        page.sync_update_banner();
+        assert!(!page.update_banner.is_revealed());
+
+        // 2. Available update with auto_check_updates = true -> banner revealed with version title
+        page.available_update = Some(ReleaseInfo {
+            version: "0.9.9".to_string(),
+            url: "https://github.com/craftportapp/craft-port/releases/tag/v0.9.9".to_string(),
+        });
+        page.sync_update_banner();
+        assert!(page.update_banner.is_revealed());
+        assert!(page.update_banner.title().contains("0.9.9"));
+        assert!(page.update_banner.button_label().is_some());
+
+        // 3. Disabling auto_check_updates hides the banner
+        config.write().auto_check_updates = false;
+        page.sync_update_banner();
+        assert!(!page.update_banner.is_revealed());
     }
 }

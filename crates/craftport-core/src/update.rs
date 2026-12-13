@@ -243,3 +243,445 @@ pub async fn check_for_updates(
     )
     .await
 }
+
+#[cfg(test)]
+mod tests {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use craftport_common::fs::TempDirGuard;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    use super::*;
+
+    fn test_client() -> reqwest::Client {
+        reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("create test client")
+    }
+
+    async fn spawn_mock_http_server(
+        responses: Vec<Vec<u8>>,
+    ) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock server");
+        let addr = listener.local_addr().expect("get mock server addr");
+        let url = format!("http://{addr}/repos/craftportapp/craft-port/releases/latest");
+
+        let handle = tokio::spawn(async move {
+            let mut requests = Vec::with_capacity(responses.len());
+            for response in responses {
+                let (mut stream, _) = listener.accept().await.expect("accept connection");
+                let mut raw = Vec::new();
+                let mut buf = [0u8; 1024];
+                loop {
+                    let n = stream.read(&mut buf).await.expect("read request");
+                    if n == 0 {
+                        break;
+                    }
+                    raw.extend_from_slice(&buf[..n]);
+                    if raw.windows(4).any(|w| w == b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                requests.push(String::from_utf8_lossy(&raw).into_owned());
+                stream
+                    .write_all(&response)
+                    .await
+                    .expect("write mock response");
+                stream.flush().await.expect("flush mock response");
+            }
+            requests
+        });
+
+        (url, handle)
+    }
+
+    fn http_response(status: &str, headers: &[(&str, &str)], body: &[u8]) -> Vec<u8> {
+        let mut head = format!("HTTP/1.1 {status}\r\n");
+        for (name, value) in headers {
+            head.push_str(&format!("{name}: {value}\r\n"));
+        }
+        head.push_str(&format!(
+            "Content-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        ));
+        let mut bytes = head.into_bytes();
+        bytes.extend_from_slice(body);
+        bytes
+    }
+
+    #[test]
+    fn test_parse_version_valid_and_invalid() {
+        assert_eq!(
+            parse_version("0.3.0").expect("plain version"),
+            semver::Version::new(0, 3, 0)
+        );
+        assert_eq!(
+            parse_version("  v1.2.3  ").expect("lowercase v with whitespace"),
+            semver::Version::new(1, 2, 3)
+        );
+        assert_eq!(
+            parse_version("V2.0.0-rc.1").expect("uppercase V prerelease"),
+            semver::Version::parse("2.0.0-rc.1").expect("parse expected")
+        );
+
+        for invalid in ["", "   ", "v", "1.2", "not-a-version"] {
+            assert!(
+                matches!(
+                    parse_version(invalid),
+                    Err(CoreError::UpdateCheckFailed { .. })
+                ),
+                "expected UpdateCheckFailed for {invalid:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_validate_release_url_accepts_valid_and_rejects_unsafe() {
+        let valid_urls = [
+            "https://github.com/craftportapp/craft-port/releases/tag/v0.4.0",
+            "https://github.com/craftportapp/craft-port/releases/latest",
+        ];
+        for url in valid_urls {
+            assert!(
+                validate_release_url(url).is_ok(),
+                "expected valid URL: {url}"
+            );
+        }
+
+        let invalid_urls = [
+            // Missing suffix
+            "https://github.com/craftportapp/craft-port/releases/",
+            "https://github.com/craftportapp/craft-port/releases",
+            // Path traversal and backslash tricks
+            "https://github.com/craftportapp/craft-port/releases/../../other/repo",
+            "https://github.com/craftportapp/craft-port/releases/./../other/repo",
+            "https://github.com/craftportapp/craft-port/releases/..\\..\\other",
+            "https://github.com/craftportapp/craft-port/releases/%2e%2e/other",
+            "https://github.com/craftportapp/craft-port/releases/tag/%2E%2E",
+            "https://github.com/craftportapp/craft-port/releases/tag/v1%2fother",
+            "https://github.com/craftportapp/craft-port/releases/tag/v1%5cother",
+            // Scheme, host, port, userinfo, query, fragment
+            "http://github.com/craftportapp/craft-port/releases/tag/v0.4.0",
+            "https://evil.example/craftportapp/craft-port/releases/tag/v0.4.0",
+            "https://github.com:8443/craftportapp/craft-port/releases/tag/v0.4.0",
+            "https://user@github.com/craftportapp/craft-port/releases/tag/v0.4.0",
+            "https://github.com/craftportapp/craft-port/releases/tag/v0.4.0?next=evil",
+            "https://github.com/craftportapp/craft-port/releases/tag/v0.4.0#frag",
+            // Whitespace and control characters
+            "https://github.com/craftportapp/craft-port/releases/tag/v0.4.0 ",
+            "https://github.com/\ncraftportapp/craft-port/releases/tag/v0.4.0",
+            "https://github.com/craftportapp/craft-port/releases/tag/v0.4.0\x00",
+        ];
+        for url in invalid_urls {
+            assert!(
+                matches!(
+                    validate_release_url(url),
+                    Err(CoreError::InvalidUpdateUrl { .. })
+                ),
+                "expected InvalidUpdateUrl for {url:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_update_cache_state_newer_release() {
+        let current = semver::Version::new(0, 3, 0);
+        let valid_url = "https://github.com/craftportapp/craft-port/releases/tag/v0.4.0";
+
+        let newer = UpdateCacheState {
+            etag: Some("\"etag-1\"".to_string()),
+            latest_version: Some("v0.4.0".to_string()),
+            release_url: Some(valid_url.to_string()),
+        };
+        assert_eq!(
+            newer.newer_release(&current),
+            Some(ReleaseInfo {
+                version: "0.4.0".to_string(),
+                url: valid_url.to_string(),
+            })
+        );
+
+        let same = UpdateCacheState {
+            latest_version: Some("0.3.0".to_string()),
+            release_url: Some(valid_url.to_string()),
+            ..Default::default()
+        };
+        assert_eq!(same.newer_release(&current), None);
+
+        let older = UpdateCacheState {
+            latest_version: Some("0.2.9".to_string()),
+            release_url: Some(valid_url.to_string()),
+            ..Default::default()
+        };
+        assert_eq!(older.newer_release(&current), None);
+
+        let prerelease = UpdateCacheState {
+            latest_version: Some("0.4.0-rc.1".to_string()),
+            release_url: Some(valid_url.to_string()),
+            ..Default::default()
+        };
+        assert_eq!(prerelease.newer_release(&current), None);
+
+        let tampered_url = UpdateCacheState {
+            latest_version: Some("0.4.0".to_string()),
+            release_url: Some(
+                "https://github.com/craftportapp/craft-port/releases/../../evil".to_string(),
+            ),
+            ..Default::default()
+        };
+        assert_eq!(tampered_url.newer_release(&current), None);
+
+        let invalid_version = UpdateCacheState {
+            latest_version: Some("bad-ver".to_string()),
+            release_url: Some(valid_url.to_string()),
+            ..Default::default()
+        };
+        assert_eq!(invalid_version.newer_release(&current), None);
+    }
+
+    #[tokio::test]
+    async fn test_read_bounded_body_accepts_and_enforces_limit() {
+        let client = test_client();
+
+        // 1. Small body succeeds
+        let ok_resp = http_response("200 OK", &[], b"hello");
+        // 2. Content-Length exceeding MAX_RESPONSE_BYTES fails early
+        let oversized_len = MAX_RESPONSE_BYTES + 1;
+        let oversized_cl_resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {oversized_len}\r\nConnection: close\r\n\r\n"
+        )
+        .into_bytes();
+        // 3. Chunked stream without Content-Length exceeding MAX_RESPONSE_BYTES fails mid-stream
+        let half = MAX_RESPONSE_BYTES / 2 + 128;
+        let chunk_payload = vec![b'a'; half];
+        let mut chunked_resp =
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n".to_vec();
+        for _ in 0..2 {
+            chunked_resp.extend_from_slice(format!("{half:x}\r\n").as_bytes());
+            chunked_resp.extend_from_slice(&chunk_payload);
+            chunked_resp.extend_from_slice(b"\r\n");
+        }
+        chunked_resp.extend_from_slice(b"0\r\n\r\n");
+
+        let (url, server) =
+            spawn_mock_http_server(vec![ok_resp, oversized_cl_resp, chunked_resp]).await;
+
+        let resp1 = client.get(&url).send().await.expect("send small request");
+        assert_eq!(
+            read_bounded_body(resp1).await.expect("read small body"),
+            b"hello"
+        );
+
+        let resp2 = client
+            .get(&url)
+            .send()
+            .await
+            .expect("send oversized content-length request");
+        assert!(matches!(
+            read_bounded_body(resp2).await,
+            Err(CoreError::UpdateCheckFailed { .. })
+        ));
+
+        let resp3 = client.get(&url).send().await.expect("send chunked request");
+        assert!(matches!(
+            read_bounded_body(resp3).await,
+            Err(CoreError::UpdateCheckFailed { .. })
+        ));
+
+        let _ = server.await;
+    }
+
+    #[tokio::test]
+    async fn test_check_for_updates_uses_fresh_cache_without_network() {
+        let temp = TempDirGuard::create_in_temp("update_fresh_cache").expect("create temp dir");
+        let cache_path = temp.path().join("update-check.json");
+
+        let state = UpdateCacheState {
+            etag: Some("\"etag-fresh\"".to_string()),
+            latest_version: Some("0.5.0".to_string()),
+            release_url: Some(
+                "https://github.com/craftportapp/craft-port/releases/tag/v0.5.0".to_string(),
+            ),
+        };
+        Cached::new(state, CHECK_TTL)
+            .expect("create cache")
+            .save_to_file(&cache_path)
+            .expect("save cache");
+
+        let result = check_for_updates_with(
+            &test_client(),
+            &cache_path,
+            "0.3.0",
+            "http://127.0.0.1:9/unused",
+        )
+        .await
+        .expect("should load fresh cache without network");
+
+        assert_eq!(
+            result,
+            Some(ReleaseInfo {
+                version: "0.5.0".to_string(),
+                url: "https://github.com/craftportapp/craft-port/releases/tag/v0.5.0".to_string(),
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn test_check_for_updates_expired_cache_304_refreshes_ttl_and_etag() {
+        let temp = TempDirGuard::create_in_temp("update_304").expect("create temp dir");
+        let cache_path = temp.path().join("update-check.json");
+
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system time")
+            .as_secs();
+        let expired = Cached {
+            cached_at: now.saturating_sub(CHECK_TTL.as_secs() + 60),
+            ttl_secs: CHECK_TTL.as_secs(),
+            data: UpdateCacheState {
+                etag: Some("\"etag-old\"".to_string()),
+                latest_version: Some("0.4.0".to_string()),
+                release_url: Some(
+                    "https://github.com/craftportapp/craft-port/releases/tag/v0.4.0".to_string(),
+                ),
+            },
+        };
+        expired
+            .save_to_file(&cache_path)
+            .expect("save expired cache");
+
+        let not_modified = http_response("304 Not Modified", &[("ETag", "\"etag-new\"")], b"");
+        let (url, server) = spawn_mock_http_server(vec![not_modified]).await;
+
+        let result = check_for_updates_with(&test_client(), &cache_path, "0.3.0", &url)
+            .await
+            .expect("304 should succeed using cached release info");
+
+        let recorded = server.await.expect("join server");
+        let req_lower = recorded[0].to_ascii_lowercase();
+        assert!(req_lower.contains("if-none-match: \"etag-old\""));
+        assert!(req_lower.contains("accept: application/vnd.github+json"));
+        assert!(req_lower.contains("x-github-api-version: 2022-11-28"));
+
+        assert_eq!(
+            result,
+            Some(ReleaseInfo {
+                version: "0.4.0".to_string(),
+                url: "https://github.com/craftportapp/craft-port/releases/tag/v0.4.0".to_string(),
+            })
+        );
+
+        let reloaded =
+            Cached::<UpdateCacheState>::load_from_file(&cache_path).expect("load refreshed cache");
+        assert!(reloaded.is_fresh().expect("check freshness"));
+        assert_eq!(reloaded.data.etag.as_deref(), Some("\"etag-new\""));
+    }
+
+    #[tokio::test]
+    async fn test_check_for_updates_200_updates_cache_and_clears_on_prerelease_or_draft() {
+        let temp = TempDirGuard::create_in_temp("update_200").expect("create temp dir");
+        let cache_path = temp.path().join("update-check.json");
+
+        let release_json = serde_json::json!({
+            "tag_name": "v0.4.0",
+            "html_url": "https://github.com/craftportapp/craft-port/releases/tag/v0.4.0",
+            "draft": false,
+            "prerelease": false
+        });
+        let ok_resp = http_response(
+            "200 OK",
+            &[
+                ("ETag", "\"etag-v4\""),
+                ("Content-Type", "application/json"),
+            ],
+            release_json.to_string().as_bytes(),
+        );
+
+        let prerelease_json = serde_json::json!({
+            "tag_name": "v0.5.0-rc.1",
+            "html_url": "https://github.com/craftportapp/craft-port/releases/tag/v0.5.0-rc.1",
+            "draft": false,
+            "prerelease": true
+        });
+        let prerelease_resp = http_response(
+            "200 OK",
+            &[
+                ("ETag", "\"etag-rc\""),
+                ("Content-Type", "application/json"),
+            ],
+            prerelease_json.to_string().as_bytes(),
+        );
+
+        let (url, server) = spawn_mock_http_server(vec![ok_resp, prerelease_resp]).await;
+        let client = test_client();
+
+        // First call caches stable release v0.4.0
+        let first = check_for_updates_with(&client, &cache_path, "0.3.0", &url)
+            .await
+            .expect("stable release check succeeds");
+        assert_eq!(
+            first,
+            Some(ReleaseInfo {
+                version: "0.4.0".to_string(),
+                url: "https://github.com/craftportapp/craft-port/releases/tag/v0.4.0".to_string(),
+            })
+        );
+
+        // Expire cache manually and verify prerelease clears cached version
+        let mut cached =
+            Cached::<UpdateCacheState>::load_from_file(&cache_path).expect("load saved cache");
+        cached.cached_at = 0;
+        cached.save_to_file(&cache_path).expect("expire cache");
+
+        let second = check_for_updates_with(&client, &cache_path, "0.3.0", &url)
+            .await
+            .expect("prerelease check succeeds with None");
+        assert_eq!(second, None);
+
+        let reloaded =
+            Cached::<UpdateCacheState>::load_from_file(&cache_path).expect("reload cache");
+        assert_eq!(reloaded.data.etag.as_deref(), Some("\"etag-rc\""));
+        assert_eq!(reloaded.data.latest_version, None);
+        assert_eq!(reloaded.data.release_url, None);
+
+        let _ = server.await;
+    }
+
+    #[tokio::test]
+    async fn test_check_for_updates_handles_http_error_and_invalid_url() {
+        let temp = TempDirGuard::create_in_temp("update_errors").expect("create temp dir");
+        let cache_path = temp.path().join("update-check.json");
+
+        let err_resp = http_response("503 Service Unavailable", &[], b"");
+        let bad_url_json = serde_json::json!({
+            "tag_name": "v0.4.0",
+            "html_url": "https://github.com/craftportapp/craft-port/releases/../../evil/repo",
+            "draft": false,
+            "prerelease": false
+        });
+        let bad_url_resp = http_response(
+            "200 OK",
+            &[("Content-Type", "application/json")],
+            bad_url_json.to_string().as_bytes(),
+        );
+
+        let (url, server) = spawn_mock_http_server(vec![err_resp, bad_url_resp]).await;
+        let client = test_client();
+
+        let err1 = check_for_updates_with(&client, &cache_path, "0.3.0", &url)
+            .await
+            .expect_err("HTTP 503 should error");
+        assert!(matches!(err1, CoreError::UpdateCheckFailed { .. }));
+
+        let err2 = check_for_updates_with(&client, &cache_path, "0.3.0", &url)
+            .await
+            .expect_err("traversal html_url should error");
+        assert!(matches!(err2, CoreError::InvalidUpdateUrl { .. }));
+
+        let _ = server.await;
+    }
+}

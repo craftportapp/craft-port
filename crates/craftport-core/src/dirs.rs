@@ -165,6 +165,10 @@ mod tests {
         assert_eq!(dirs.accounts_file(), config_dir.join("accounts.toml"));
         assert_eq!(dirs.runtimes_dir(), data_dir.join("runtimes"));
         assert_eq!(dirs.logs_dir(), data_dir.join("logs"));
+        assert_eq!(
+            dirs.update_check_cache_file(),
+            cache_dir.join("update-check.json")
+        );
     }
 
     #[test]
