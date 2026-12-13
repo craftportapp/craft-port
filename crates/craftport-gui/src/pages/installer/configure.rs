@@ -361,128 +361,186 @@ impl SimpleComponent for ConfigurePage {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use std::path::{Path, PathBuf};
 
-    /*
-        use super::*;
-        #[test]
-        fn test_configure_page_logic() {
-            // Isolate GTK initialization in a single-test subprocess so it does not
-            // collide with other tests calling `gtk::init()` on different libtest threads.
-            if std::env::var_os("CRAFTPORT_CONFIGURE_GTK_TEST_CHILD").is_none() {
-                let exe = std::env::current_exe().expect("failed to resolve current test executable");
-                let output = std::process::Command::new(exe)
-                    .env("CRAFTPORT_CONFIGURE_GTK_TEST_CHILD", "1")
-                    .args([
-                        "--exact",
-                        "pages::installer::configure::tests::test_configure_page_logic",
-                        "--test-threads=1",
-                        "--nocapture",
-                    ])
-                    .output()
-                    .expect("failed to spawn isolated GTK test subprocess");
+    #[test]
+    fn test_configure_page_logic() {
+        // Isolate GTK initialization in a single-test subprocess so it does not
+        // collide with other tests calling `gtk::init()` on different libtest threads.
+        if std::env::var_os("CRAFTPORT_CONFIGURE_GTK_TEST_CHILD").is_none() {
+            let exe = std::env::current_exe().expect("failed to resolve current test executable");
+            let output = std::process::Command::new(exe)
+                .env("CRAFTPORT_CONFIGURE_GTK_TEST_CHILD", "1")
+                .args([
+                    "--exact",
+                    "pages::installer::configure::tests::test_configure_page_logic",
+                    "--test-threads=1",
+                    "--nocapture",
+                ])
+                .output()
+                .expect("failed to spawn isolated GTK test subprocess");
 
-                assert!(
-                    output.status.success(),
-                    "isolated GTK test subprocess failed (status: {:?}):\nstdout:\n{}\nstderr:\n{}",
-                    output.status,
-                    String::from_utf8_lossy(&output.stdout),
-                    String::from_utf8_lossy(&output.stderr),
-                );
-                return;
-            }
-
-            if gtk::init().is_err() {
-                return;
-            }
-
-            let mut page = ConfigurePage {
-                game_version: String::new(),
-                instance_name: String::new(),
-                selected_loader: ModLoader::Vanilla,
-                selected_loader_version: None,
-                name_entry: adw::EntryRow::new(),
-            };
-
-            // 1. effective_name tests
-            page.game_version = "1.21.1".to_string();
-
-            page.instance_name = "  My Custom Instance  ".to_string();
-            assert_eq!(page.effective_name(), "My Custom Instance");
-
-            page.instance_name = "   ".to_string();
-            page.selected_loader = ModLoader::Vanilla;
-            assert_eq!(page.effective_name(), "1.21.1");
-
-            page.selected_loader = ModLoader::Fabric;
-            assert_eq!(page.effective_name(), "1.21.1-Fabric");
-
-            page.selected_loader = ModLoader::Quilt;
-            assert_eq!(page.effective_name(), "1.21.1-Quilt");
-
-            page.selected_loader = ModLoader::Forge;
-            assert_eq!(page.effective_name(), "1.21.1-Forge");
-
-            page.selected_loader = ModLoader::NeoForge;
-            assert_eq!(page.effective_name(), "1.21.1-NeoForge");
-
-            // 2. can_create tests
-            page.game_version = "".to_string();
-            page.instance_name = "valid-name".to_string();
-            assert!(!page.can_create());
-
-            page.game_version = "1.21.1".to_string();
-            assert!(page.can_create());
-
-            page.instance_name = "   ".to_string();
-            assert!(page.can_create());
-
-            page.instance_name = "invalid/name".to_string();
-            assert!(!page.can_create());
-
-            page.instance_name = "..".to_string();
-            assert!(!page.can_create());
-
-            // 3. loader compatibility and subtitle tests
-            page.selected_loader = ModLoader::Vanilla;
-            assert!(page.is_loader_compatible(ModLoader::Fabric));
-            assert!(page.is_loader_compatible(ModLoader::Quilt));
-            assert!(page.is_loader_compatible(ModLoader::Vanilla));
-            assert_eq!(page.loader_subtitle(ModLoader::Fabric), "None");
-            assert_eq!(page.loader_subtitle(ModLoader::Quilt), "None");
-
-            page.selected_loader = ModLoader::Fabric;
-            page.selected_loader_version = Some("0.16.10".to_string());
-            assert!(page.is_loader_compatible(ModLoader::Fabric));
-            assert_eq!(page.loader_subtitle(ModLoader::Fabric), "0.16.10");
-
-            assert!(!page.is_loader_compatible(ModLoader::Forge));
-            assert!(page.loader_subtitle(ModLoader::Forge).contains("Forge"));
-            assert!(page.loader_subtitle(ModLoader::Forge).contains("Fabric"));
-
-            assert!(!page.is_loader_compatible(ModLoader::NeoForge));
             assert!(
-                page.loader_subtitle(ModLoader::NeoForge)
-                    .contains("NeoForge")
+                output.status.success(),
+                "isolated GTK test subprocess failed (status: {:?}):\nstdout:\n{}\nstderr:\n{}",
+                output.status,
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr),
             );
-            assert!(page.loader_subtitle(ModLoader::NeoForge).contains("Fabric"));
-
-            assert!(!page.is_loader_compatible(ModLoader::Quilt));
-            assert!(page.loader_subtitle(ModLoader::Quilt).contains("Quilt"));
-            assert!(page.loader_subtitle(ModLoader::Quilt).contains("Fabric"));
-
-            page.selected_loader = ModLoader::NeoForge;
-            page.selected_loader_version = Some("21.1.72".to_string());
-            assert!(page.is_loader_compatible(ModLoader::NeoForge));
-            assert_eq!(page.loader_subtitle(ModLoader::NeoForge), "21.1.72");
-            assert!(!page.is_loader_compatible(ModLoader::Forge));
-
-            page.selected_loader = ModLoader::Quilt;
-            page.selected_loader_version = Some("0.26.4".to_string());
-            assert!(page.is_loader_compatible(ModLoader::Quilt));
-            assert_eq!(page.loader_subtitle(ModLoader::Quilt), "0.26.4");
-            assert!(!page.is_loader_compatible(ModLoader::Fabric));
-            assert!(page.loader_subtitle(ModLoader::Fabric).contains("Fabric"));
-            assert!(page.loader_subtitle(ModLoader::Fabric).contains("Quilt"));
+            return;
         }
-    */
+
+        if gtk::init().is_err() {
+            return;
+        }
+
+        let mgr = Arc::new(SharedState::<InstanceManager>::new());
+        {
+            let mut guard = mgr.write();
+            guard.versions_dir = PathBuf::from("/nonexistent/craftport-configure-test");
+            guard.instances.push(
+                craftport_core::Instance::new(
+                    "taken-id",
+                    "Taken",
+                    "1.21.1",
+                    Path::new("/nonexistent/craftport-configure-test"),
+                )
+                .expect("failed to create test instance"),
+            );
+        }
+
+        let mut page = ConfigurePage {
+            mgr,
+            game_version: String::new(),
+            instance_name: String::new(),
+            instance_id: String::new(),
+            selected_loader: ModLoader::Vanilla,
+            selected_loader_version: None,
+            name_entry: adw::EntryRow::new(),
+            id_entry: adw::EntryRow::new(),
+        };
+
+        // 1. effective_name tests
+        page.game_version = "1.21.1".to_string();
+
+        page.instance_name = "  My Custom Instance  ".to_string();
+        assert_eq!(page.effective_name(), "My Custom Instance");
+
+        page.instance_name = "   ".to_string();
+        page.selected_loader = ModLoader::Vanilla;
+        assert_eq!(page.effective_name(), "1.21.1");
+
+        page.selected_loader = ModLoader::Fabric;
+        assert_eq!(page.effective_name(), "1.21.1-Fabric");
+
+        page.selected_loader = ModLoader::Quilt;
+        assert_eq!(page.effective_name(), "1.21.1-Quilt");
+
+        page.selected_loader = ModLoader::Forge;
+        assert_eq!(page.effective_name(), "1.21.1-Forge");
+
+        page.selected_loader = ModLoader::NeoForge;
+        assert_eq!(page.effective_name(), "1.21.1-NeoForge");
+
+        // 2. can_create tests (display name rules)
+        page.game_version = "".to_string();
+        page.instance_name = "valid-name".to_string();
+        assert!(!page.can_create());
+
+        page.game_version = "1.21.1".to_string();
+        assert!(page.can_create());
+
+        page.instance_name = "   ".to_string();
+        assert!(page.can_create());
+
+        page.instance_name = "invalid/name".to_string();
+        assert!(page.can_create());
+
+        page.instance_name = "..".to_string();
+        assert!(page.can_create());
+
+        page.instance_name = "我的世界".to_string();
+        assert!(page.can_create());
+
+        page.instance_name = "bad\nname".to_string();
+        assert!(!page.can_create());
+
+        page.instance_name = "a".repeat(181);
+        assert!(!page.can_create());
+
+        // 3. custom instance_id validation and entry styling
+        page.instance_name = "My Pack".to_string();
+        page.instance_id = "   ".to_string();
+        page.update_id_entry_style();
+        assert!(page.can_create());
+        assert!(!page.id_entry.has_css_class("error"));
+
+        page.instance_id = "custom-id_1.21".to_string();
+        page.update_id_entry_style();
+        assert!(page.can_create());
+        assert!(!page.id_entry.has_css_class("error"));
+
+        page.instance_id = "bad/id".to_string();
+        page.update_id_entry_style();
+        assert!(!page.can_create());
+        assert!(page.id_entry.has_css_class("error"));
+
+        page.instance_id = "中文id".to_string();
+        page.update_id_entry_style();
+        assert!(!page.can_create());
+        assert!(page.id_entry.has_css_class("error"));
+
+        page.instance_id = "taken-id".to_string();
+        page.update_id_entry_style();
+        assert!(!page.can_create());
+        assert!(page.id_entry.has_css_class("error"));
+
+        page.instance_id.clear();
+        page.update_id_entry_style();
+        assert!(page.can_create());
+        assert!(!page.id_entry.has_css_class("error"));
+
+        // 4. loader compatibility and subtitle tests
+        page.selected_loader = ModLoader::Vanilla;
+        assert!(page.is_loader_compatible(ModLoader::Fabric));
+        assert!(page.is_loader_compatible(ModLoader::Quilt));
+        assert!(page.is_loader_compatible(ModLoader::Vanilla));
+        assert_eq!(page.loader_subtitle(ModLoader::Fabric), "None");
+        assert_eq!(page.loader_subtitle(ModLoader::Quilt), "None");
+
+        page.selected_loader = ModLoader::Fabric;
+        page.selected_loader_version = Some("0.16.10".to_string());
+        assert!(page.is_loader_compatible(ModLoader::Fabric));
+        assert_eq!(page.loader_subtitle(ModLoader::Fabric), "0.16.10");
+
+        assert!(!page.is_loader_compatible(ModLoader::Forge));
+        assert!(page.loader_subtitle(ModLoader::Forge).contains("Forge"));
+        assert!(page.loader_subtitle(ModLoader::Forge).contains("Fabric"));
+
+        assert!(!page.is_loader_compatible(ModLoader::NeoForge));
+        assert!(
+            page.loader_subtitle(ModLoader::NeoForge)
+                .contains("NeoForge")
+        );
+        assert!(page.loader_subtitle(ModLoader::NeoForge).contains("Fabric"));
+
+        assert!(!page.is_loader_compatible(ModLoader::Quilt));
+        assert!(page.loader_subtitle(ModLoader::Quilt).contains("Quilt"));
+        assert!(page.loader_subtitle(ModLoader::Quilt).contains("Fabric"));
+
+        page.selected_loader = ModLoader::NeoForge;
+        page.selected_loader_version = Some("21.1.72".to_string());
+        assert!(page.is_loader_compatible(ModLoader::NeoForge));
+        assert_eq!(page.loader_subtitle(ModLoader::NeoForge), "21.1.72");
+        assert!(!page.is_loader_compatible(ModLoader::Forge));
+
+        page.selected_loader = ModLoader::Quilt;
+        page.selected_loader_version = Some("0.26.4".to_string());
+        assert!(page.is_loader_compatible(ModLoader::Quilt));
+        assert_eq!(page.loader_subtitle(ModLoader::Quilt), "0.26.4");
+        assert!(!page.is_loader_compatible(ModLoader::Fabric));
+        assert!(page.loader_subtitle(ModLoader::Fabric).contains("Fabric"));
+        assert!(page.loader_subtitle(ModLoader::Fabric).contains("Quilt"));
+    }
 }

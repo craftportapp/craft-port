@@ -471,4 +471,32 @@ mod tests {
         assert_eq!(mgr.instances[0].id(), "ready_inst");
         assert!(in_progress.dir.exists());
     }
+
+    #[test]
+    fn test_manager_is_id_taken() {
+        let temp =
+            TempDirGuard::create_in_temp("is_id_taken").expect("failed to create temp test dir");
+        let versions_dir = temp.path().join("versions");
+        let config_dir = temp.path().join("config");
+        fs::create_dir_all(&versions_dir).unwrap();
+        fs::create_dir_all(&config_dir).unwrap();
+
+        save_test_instance(
+            "existing_inst",
+            "Existing Instance",
+            "1.21.1",
+            &versions_dir,
+        );
+        fs::create_dir_all(versions_dir.join("leftover_dir")).unwrap();
+
+        let mut mgr = InstanceManager::load(versions_dir, config_dir).unwrap();
+        let memory_only =
+            Instance::new("memory_only", "Memory Only", "1.21.1", &mgr.versions_dir).unwrap();
+        mgr.instances.push(memory_only);
+
+        assert!(mgr.is_id_taken("existing_inst"));
+        assert!(mgr.is_id_taken("leftover_dir"));
+        assert!(mgr.is_id_taken("memory_only"));
+        assert!(!mgr.is_id_taken("available_id"));
+    }
 }

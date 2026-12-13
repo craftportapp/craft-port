@@ -204,6 +204,15 @@ mod tests {
             "Invalid instance id 'bad/id': contains slash"
         );
 
+        let invalid_name = CoreError::InvalidInstanceName {
+            name: "bad\nname".to_string(),
+            reason: "contains control characters".to_string(),
+        };
+        assert_eq!(
+            invalid_name.to_string(),
+            "Invalid instance name 'bad\nname': contains control characters"
+        );
+
         let sys_time_err = std::time::UNIX_EPOCH
             .duration_since(std::time::SystemTime::now())
             .expect_err("system time should be after epoch");

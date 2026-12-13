@@ -881,6 +881,8 @@ mod tests {
         assert!(InstanceConfig::validate_instance_id("1.20.4-fabric").is_ok());
         assert!(InstanceConfig::validate_instance_id("modpack.v1").is_ok());
         assert!(InstanceConfig::validate_instance_id("NormalName123").is_ok());
+        assert!(InstanceConfig::validate_instance_id("My Pack 1.21").is_ok());
+        assert!(InstanceConfig::validate_instance_id(&"a".repeat(MAX_ID_BYTES)).is_ok());
     }
 
     #[test]
@@ -902,6 +904,10 @@ mod tests {
         assert!(InstanceConfig::validate_instance_id("foo|bar").is_err());
         assert!(InstanceConfig::validate_instance_id("foo\0bar").is_err());
         assert!(InstanceConfig::validate_instance_id("foo\nbar").is_err());
+        assert!(InstanceConfig::validate_instance_id("我的世界").is_err());
+        assert!(InstanceConfig::validate_instance_id("Café").is_err());
+        assert!(InstanceConfig::validate_instance_id("pack🎮").is_err());
+        assert!(InstanceConfig::validate_instance_id(&"a".repeat(MAX_ID_BYTES + 1)).is_err());
     }
 
     #[test]
@@ -926,10 +932,35 @@ mod tests {
             "My Pack"
         );
 
-        // Forbidden characters and control characters are stripped
+        // Disallowed and control characters collapse into a single space separator
         assert_eq!(
             InstanceConfig::sanitize_instance_id("Pack/\\<>:\"|?*\0\n\t\x07v1"),
-            "Packv1"
+            "Pack v1"
+        );
+
+        // Chinese characters are transliterated to pinyin with space separation
+        assert_eq!(
+            InstanceConfig::sanitize_instance_id("我的世界"),
+            "wo de shi jie"
+        );
+        assert_eq!(
+            InstanceConfig::sanitize_instance_id("MC我的世界1.21"),
+            "MC wo de shi jie 1.21"
+        );
+
+        // Non-ASCII Latin characters are transliterated via deunicode
+        assert_eq!(InstanceConfig::sanitize_instance_id("Café"), "Cafe");
+
+        // Long inputs are truncated to reserve space for suffixes and trailing spaces are trimmed
+        assert_eq!(
+            InstanceConfig::sanitize_instance_id(&"a".repeat(250)),
+            "a".repeat(MAX_ID_BYTES - SUFFIX_RESERVE)
+        );
+        let with_trailing_space_at_limit =
+            format!("{} b", "a".repeat(MAX_ID_BYTES - SUFFIX_RESERVE - 1));
+        assert_eq!(
+            InstanceConfig::sanitize_instance_id(&with_trailing_space_at_limit),
+            "a".repeat(MAX_ID_BYTES - SUFFIX_RESERVE - 1)
         );
 
         // Inputs that remain invalid after sanitization return an empty string
@@ -940,6 +971,82 @@ mod tests {
         assert_eq!(InstanceConfig::sanitize_instance_id(".."), "");
         assert_eq!(InstanceConfig::sanitize_instance_id(" .? "), "");
         assert_eq!(InstanceConfig::sanitize_instance_id("*..*"), "");
+    }
+
+    #[test]
+    fn test_validate_instance_name() {
+        assert!(InstanceConfig::validate_instance_name("Vanilla 1.21").is_ok());
+        assert!(InstanceConfig::validate_instance_name("我的世界 / Pack #1").is_ok());
+        assert!(InstanceConfig::validate_instance_name("  Trimmed Name  ").is_ok());
+        assert!(InstanceConfig::validate_instance_name(&"a".repeat(MAX_NAME_LEN)).is_ok());
+        assert!(InstanceConfig::validate_instance_name(&"中".repeat(MAX_NAME_LEN)).is_ok());
+
+        for invalid in [
+            "",
+            "   ",
+            "line1\nline2",
+            "bad\0name",
+            "tab\tname",
+            &"a".repeat(MAX_NAME_LEN + 1),
+        ] {
+            let err = InstanceConfig::validate_instance_name(invalid);
+            assert!(
+                matches!(err, Err(CoreError::InvalidInstanceName { .. })),
+                "expected InvalidInstanceName for {invalid:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_sanitize_instance_name() {
+        assert_eq!(
+            InstanceConfig::sanitize_instance_name("  我的世界 / Pack  "),
+            "我的世界 / Pack"
+        );
+        assert_eq!(
+            InstanceConfig::sanitize_instance_name("Hello\t\nWorld"),
+            "Hello World"
+        );
+        assert_eq!(
+            InstanceConfig::sanitize_instance_name("Pack\0\x07v1"),
+            "Packv1"
+        );
+        assert_eq!(
+            InstanceConfig::sanitize_instance_name(&"中".repeat(MAX_NAME_LEN + 5)),
+            "中".repeat(MAX_NAME_LEN)
+        );
+        let with_trailing_space_at_limit = format!("{} b", "a".repeat(MAX_NAME_LEN - 1));
+        assert_eq!(
+            InstanceConfig::sanitize_instance_name(&with_trailing_space_at_limit),
+            "a".repeat(MAX_NAME_LEN - 1)
+        );
+
+        assert_eq!(InstanceConfig::sanitize_instance_name(""), "");
+        assert_eq!(InstanceConfig::sanitize_instance_name("   "), "");
+        assert_eq!(InstanceConfig::sanitize_instance_name("\0\n\t\x07"), "");
+    }
+
+    #[test]
+    fn test_generate_instance_id() {
+        assert_eq!(
+            InstanceConfig::generate_instance_id("我的世界", "fallback", |_| false),
+            "wo de shi jie"
+        );
+        assert_eq!(
+            InstanceConfig::generate_instance_id("???", "1.21.1-Fabric", |_| false),
+            "1.21.1-Fabric"
+        );
+        assert_eq!(
+            InstanceConfig::generate_instance_id("???", "..", |_| false),
+            "instance"
+        );
+
+        let taken = ["wo de shi jie", "wo de shi jie-2"];
+        assert_eq!(
+            InstanceConfig::generate_instance_id("我的世界", "fallback", |id| taken
+                .contains(&id)),
+            "wo de shi jie-3"
+        );
     }
 
     #[test]
@@ -1001,6 +1108,22 @@ mod tests {
 
         let err = InstanceConfig::new("../invalid", "Invalid", "1.21");
         assert!(matches!(err, Err(CoreError::InvalidInstanceId { .. })));
+
+        let trimmed = InstanceConfig::new("trimmed-inst", "  Trimmed Name  ", "1.21")
+            .expect("should trim valid instance name");
+        assert_eq!(trimmed.name, "Trimmed Name");
+
+        let empty_name_err = InstanceConfig::new("valid-id", "   ", "1.21");
+        assert!(matches!(
+            empty_name_err,
+            Err(CoreError::InvalidInstanceName { .. })
+        ));
+
+        let control_name_err = InstanceConfig::new("valid-id", "bad\nname", "1.21");
+        assert!(matches!(
+            control_name_err,
+            Err(CoreError::InvalidInstanceName { .. })
+        ));
     }
 
     #[test]
