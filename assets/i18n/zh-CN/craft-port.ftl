@@ -139,6 +139,8 @@ core-error-invalid-instance-id = 无效的实例 ID '{ $id }'：{ $reason }
 core-error-invalid-instance-name = 无效的实例名称 '{ $name }'：{ $reason }
 # Source: Invalid memory configuration: min { $min_mb } MB cannot exceed max { $max_mb } MB
 core-error-invalid-memory-config = 无效的内存配置：最小值 { $min_mb } MB 不能超过最大值 { $max_mb } MB
+# Source: Invalid release URL: { $url }
+core-error-invalid-update-url = 无效的发布页面 URL：{ $url }
 # Source: I/O error at path '{ $path }': { $source }
 core-error-io = 路径 '{ $path }' 处发生 I/O 错误：{ $source }
 # Source: Java archive checksum mismatch: expected { $expected }, got { $actual }
@@ -171,6 +173,8 @@ core-error-project-dirs-unavailable = 无法确定标准应用目录
 core-error-system-time = 系统时钟错误：{ $arg0 }
 # Source: Unsupported CPU architecture: { $arch }
 core-error-unsupported-architecture = 不支持的 CPU 架构：{ $arch }
+# Source: Failed to check for updates: { $reason }
+core-error-update-check-failed = 检查更新失败：{ $reason }
 # Source: Zip archive error at path '{ $path }': { $source }
 core-error-zip = 路径 '{ $path }' 处的 Zip 归档错误：{ $source }
 # Source: Close
@@ -309,6 +313,8 @@ download-navigation-page-resource-pack = 资源包
 download-navigation-page-shader = 光影
 # Source: Download Center
 download-page-title = 下载中心
+# Source: Failed to open browser: { $err }
+home-error-open-release-url = 打开浏览器失败：{ $err }
 # Source: Start Game
 home-page-button-start-game = 启动游戏
 # Source: Please select an instance
@@ -319,6 +325,10 @@ home-page-error-save-accounts = 保存账户失败：{ $err }
 home-page-no-instance = 未选择实例
 # Source: Instance settings
 home-page-tooltip-instance-settings = 实例设置
+# Source: View Release
+home-update-banner-action = 前往下载
+# Source: New version { $version } is available
+home-update-banner-title = 发现新版本 { $version }
 # Source: Another installation is already in progress
 install-error-already-in-progress = 已有另一个安装任务正在进行中
 # Source: Failed to resolve forge version { $raw }
@@ -1015,6 +1025,10 @@ settings-java-runtime-subtitle = 根据游戏版本自动匹配
 settings-java-runtime-title = Java 运行时
 # Source: Java
 settings-java-title = Java
+# Source: Check daily for new stable releases on GitHub
+settings-launcher-auto-update-subtitle = 每天从 GitHub 检查新的正式版本
+# Source: Check for Updates Automatically
+settings-launcher-auto-update-title = 自动检查更新
 # Source: Close Launcher On Launch
 settings-launcher-close-title = 启动时关闭启动器
 # Source: Set the display language.

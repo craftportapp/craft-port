@@ -18,7 +18,7 @@ const GITHUB_LATEST_RELEASE_URL: &str =
 
 const RELEASE_URL_PREFIX: &str = "https://github.com/craftportapp/craft-port/releases/";
 
-const CHECK_TTL: Duration = Duration::from_secs(24 * 3600);
+pub const CHECK_TTL: Duration = Duration::from_secs(24 * 3600);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024; // 1MB
 
