@@ -1673,7 +1673,7 @@ mod tests {
             PathBuf::from("/mock/cache"),
         );
 
-        let page = HomePage {
+        let mut page = HomePage {
             mgr: Arc::clone(&mgr_state),
             accounts: Arc::clone(&accounts_state),
             config: Arc::new(SharedState::new()),
@@ -1696,11 +1696,14 @@ mod tests {
         assert_eq!(page.status_title(), "No instance selected");
         assert_eq!(page.status_subtitle(), None);
 
-        // 2. Populate instances and test active_instance_index / status_title / status_subtitle
+        // 2. Populate instances and test active_instance_index / refresh_models / status fields
         let dummy_dir = Path::new("/mock/instances");
-        let inst1 =
+        let mut inst1 =
             craftport_core::instance::Instance::new("inst_1", "Instance One", "1.20.1", dummy_dir)
                 .unwrap();
+        inst1.config.created_at = 100;
+        inst1.config.last_play_at = 200;
+
         let mut inst2 = craftport_core::instance::Instance::new(
             "inst_2",
             "Fabric Instance",
@@ -1709,6 +1712,8 @@ mod tests {
         )
         .unwrap();
         inst2.config.mod_loader = craftport_core::ModLoader::Fabric;
+        inst2.config.created_at = 300;
+        inst2.config.last_play_at = 100;
 
         {
             let mut mgr = mgr_state.write();
@@ -1717,6 +1722,17 @@ mod tests {
             mgr.config.active_id = Some("inst_1".to_string());
         }
 
+        // Default sort (LastPlayed descending) places inst_1 (200) before inst_2 (100).
+        page.refresh_models();
+        assert_eq!(page.instance_model.n_items(), 2);
+        assert_eq!(
+            page.instance_model.string(0).as_deref(),
+            Some("Instance One")
+        );
+        assert_eq!(
+            page.instance_model.string(1).as_deref(),
+            Some("Fabric Instance")
+        );
         assert_eq!(page.active_instance_index(), 0);
         assert_eq!(page.status_title(), "Instance One");
         assert_eq!(
@@ -1731,6 +1747,26 @@ mod tests {
             page.status_subtitle(),
             Some("Minecraft 1.21.1 · Fabric".to_string())
         );
+
+        // Switching sort order updates both the dropdown model and active_instance_index.
+        {
+            let mut mgr = mgr_state.write();
+            mgr.config.sort_by = craftport_core::InstancesSortBy::Name;
+            mgr.config.sort_order = craftport_core::SortOrder::Ascending;
+        }
+        page.refresh_models();
+        assert_eq!(
+            page.instance_model.string(0).as_deref(),
+            Some("Fabric Instance")
+        );
+        assert_eq!(
+            page.instance_model.string(1).as_deref(),
+            Some("Instance One")
+        );
+        assert_eq!(page.active_instance_index(), 0);
+
+        mgr_state.write().config.active_id = Some("inst_1".to_string());
+        assert_eq!(page.active_instance_index(), 1);
 
         mgr_state.write().config.active_id = Some("missing".to_string());
         assert_eq!(page.active_instance_index(), gtk::INVALID_LIST_POSITION);

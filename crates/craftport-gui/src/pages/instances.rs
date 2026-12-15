@@ -246,11 +246,93 @@ impl SimpleComponent for InstancesPage {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
+
+    fn make_instance(mod_loader: ModLoader, version_type: Option<VersionType>) -> Instance {
+        let mut instance = Instance::new("test-inst", "Test", "1.21.1", Path::new("/versions"))
+            .expect("should create in-memory instance");
+        instance.config.mod_loader = mod_loader;
+        instance.config.version_type = version_type;
+        instance
+    }
 
     #[test]
     fn test_instances_view_as_str_and_default() {
         assert_eq!(InstancesViewMode::default(), InstancesViewMode::List);
         assert_eq!(InstancesViewMode::List.as_str(), "list");
+        assert_eq!(InstancesViewMode::Grid.as_str(), "grid");
+    }
+
+    #[test]
+    fn test_instance_icon_vanilla_version_types() {
+        assert_eq!(
+            instance_icon(&make_instance(
+                ModLoader::Vanilla,
+                Some(VersionType::Release)
+            )),
+            "craftport-grass-block"
+        );
+        assert_eq!(
+            instance_icon(&make_instance(ModLoader::Vanilla, None)),
+            "craftport-grass-block"
+        );
+        assert_eq!(
+            instance_icon(&make_instance(
+                ModLoader::Vanilla,
+                Some(VersionType::Snapshot)
+            )),
+            "craftport-dirt"
+        );
+        assert_eq!(
+            instance_icon(&make_instance(
+                ModLoader::Vanilla,
+                Some(VersionType::OldBeta)
+            )),
+            "craftport-dirt"
+        );
+        assert_eq!(
+            instance_icon(&make_instance(
+                ModLoader::Vanilla,
+                Some(VersionType::OldAlpha)
+            )),
+            "craftport-dirt"
+        );
+    }
+
+    #[test]
+    fn test_instance_icon_mod_loaders_take_precedence() {
+        let loaders = [
+            (ModLoader::Fabric, "craftport-fabric"),
+            (ModLoader::Forge, "craftport-forge"),
+            (ModLoader::NeoForge, "craftport-neoforge"),
+            (ModLoader::Quilt, "craftport-quilt"),
+        ];
+        let version_types = [
+            None,
+            Some(VersionType::Release),
+            Some(VersionType::Snapshot),
+            Some(VersionType::OldBeta),
+            Some(VersionType::OldAlpha),
+        ];
+
+        for (loader, expected_icon) in loaders {
+            for version_type in version_types {
+                assert_eq!(
+                    instance_icon(&make_instance(loader, version_type)),
+                    expected_icon
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_loader_badge_class() {
+        assert_eq!(loader_badge_class(ModLoader::Vanilla), None);
+        assert_eq!(loader_badge_class(ModLoader::Fabric), Some("fabric"));
+        assert_eq!(loader_badge_class(ModLoader::Forge), Some("forge"));
+        assert_eq!(loader_badge_class(ModLoader::NeoForge), Some("neoforge"));
+        assert_eq!(loader_badge_class(ModLoader::Quilt), Some("quilt"));
     }
 }

@@ -304,17 +304,13 @@ mod tests {
     use std::path::Path;
 
     use craftport_core::ModLoader;
-    use craftport_minecraft::VersionType;
-
-    use crate::pages::instances::instance_icon;
 
     use super::*;
 
-    fn make_row(mod_loader: ModLoader, version_type: Option<VersionType>) -> InstanceRow {
-        let mut instance = Instance::new("test-inst", "Test", "1.21.1", Path::new("/versions"))
+    fn make_row(game_version: &str, mod_loader: ModLoader) -> InstanceRow {
+        let mut instance = Instance::new("test-inst", "Test", game_version, Path::new("/versions"))
             .expect("should create in-memory instance");
         instance.config.mod_loader = mod_loader;
-        instance.config.version_type = version_type;
 
         InstanceRow {
             instance,
@@ -323,28 +319,17 @@ mod tests {
     }
 
     #[test]
-    fn test_instance_row_icon_mod_loaders_take_precedence() {
-        let loaders = [
-            (ModLoader::Fabric, "craftport-fabric"),
-            (ModLoader::Forge, "craftport-forge"),
-            (ModLoader::NeoForge, "craftport-neoforge"),
-            (ModLoader::Quilt, "craftport-quilt"),
-        ];
-        let version_types = [
-            None,
-            Some(VersionType::Release),
-            Some(VersionType::Snapshot),
-            Some(VersionType::OldBeta),
-            Some(VersionType::OldAlpha),
+    fn test_instance_row_subtitle() {
+        let cases = [
+            ("1.21.1", ModLoader::Vanilla, "1.21.1 • Vanilla"),
+            ("1.20.4", ModLoader::Fabric, "1.20.4 • Fabric"),
+            ("1.19.2", ModLoader::Forge, "1.19.2 • Forge"),
+            ("1.21.4", ModLoader::NeoForge, "1.21.4 • NeoForge"),
+            ("1.20.1", ModLoader::Quilt, "1.20.1 • Quilt"),
         ];
 
-        for (loader, expected_icon) in loaders {
-            for version_type in version_types {
-                assert_eq!(
-                    instance_icon(&make_row(loader, version_type).instance),
-                    expected_icon
-                );
-            }
+        for (version, loader, expected) in cases {
+            assert_eq!(make_row(version, loader).subtitle(), expected);
         }
     }
 }

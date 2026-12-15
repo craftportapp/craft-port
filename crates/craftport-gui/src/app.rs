@@ -1407,6 +1407,91 @@ mod tests {
     }
 
     #[test]
+    fn test_populate_instances_menu_structure_and_actions() {
+        let menu = gtk::gio::Menu::new();
+        AppModel::populate_instances_menu(&menu);
+
+        let menu_model = menu.upcast_ref::<gtk::gio::MenuModel>();
+        assert_eq!(menu_model.n_items(), 2);
+        assert_eq!(
+            menu_item_string_attr(menu_model, 0, gtk::gio::MENU_ATTRIBUTE_LABEL).as_deref(),
+            Some("Sort")
+        );
+        assert_eq!(
+            menu_item_string_attr(menu_model, 1, gtk::gio::MENU_ATTRIBUTE_LABEL),
+            None
+        );
+
+        let sort_by = menu
+            .item_link(0, gtk::gio::MENU_LINK_SECTION)
+            .expect("first item should be the sort-by section");
+        let expected_sort_by = [
+            ("Last Played", "last_played"),
+            ("Name", "name"),
+            ("Date Created", "created"),
+        ];
+        assert_eq!(sort_by.n_items(), expected_sort_by.len() as i32);
+        for (i, (label, target)) in expected_sort_by.into_iter().enumerate() {
+            let idx = i as i32;
+            assert_eq!(
+                menu_item_string_attr(&sort_by, idx, gtk::gio::MENU_ATTRIBUTE_LABEL).as_deref(),
+                Some(label)
+            );
+            assert_eq!(
+                menu_item_string_attr(&sort_by, idx, gtk::gio::MENU_ATTRIBUTE_ACTION).as_deref(),
+                Some("win.instances-sort-by")
+            );
+            assert_eq!(
+                menu_item_string_attr(&sort_by, idx, gtk::gio::MENU_ATTRIBUTE_TARGET).as_deref(),
+                Some(target)
+            );
+        }
+
+        let sort_order = menu
+            .item_link(1, gtk::gio::MENU_LINK_SECTION)
+            .expect("second item should be the sort-order section");
+        let expected_sort_order = [("Descending", "descending"), ("Ascending", "ascending")];
+        assert_eq!(sort_order.n_items(), expected_sort_order.len() as i32);
+        for (i, (label, target)) in expected_sort_order.into_iter().enumerate() {
+            let idx = i as i32;
+            assert_eq!(
+                menu_item_string_attr(&sort_order, idx, gtk::gio::MENU_ATTRIBUTE_LABEL).as_deref(),
+                Some(label)
+            );
+            assert_eq!(
+                menu_item_string_attr(&sort_order, idx, gtk::gio::MENU_ATTRIBUTE_ACTION).as_deref(),
+                Some("win.instances-sort-order")
+            );
+            assert_eq!(
+                menu_item_string_attr(&sort_order, idx, gtk::gio::MENU_ATTRIBUTE_TARGET).as_deref(),
+                Some(target)
+            );
+        }
+    }
+
+    #[test]
+    fn test_populate_instances_menu_clears_previous_items_on_refresh() {
+        let menu = gtk::gio::Menu::new();
+        menu.append(Some("Stale Entry"), Some("win.stale"));
+        assert_eq!(menu.n_items(), 1);
+
+        AppModel::populate_instances_menu(&menu);
+        AppModel::populate_instances_menu(&menu);
+
+        assert_eq!(menu.n_items(), 2);
+
+        let sort_by = menu
+            .item_link(0, gtk::gio::MENU_LINK_SECTION)
+            .expect("first item should be the sort-by section");
+        assert_eq!(sort_by.n_items(), 3);
+
+        let sort_order = menu
+            .item_link(1, gtk::gio::MENU_LINK_SECTION)
+            .expect("second item should be the sort-order section");
+        assert_eq!(sort_order.n_items(), 2);
+    }
+
+    #[test]
     fn test_save_window_state_persists_changed_size_and_maximized() {
         let temp = craftport_common::fs::TempDirGuard::create_in_temp("window_state_save")
             .expect("failed to create temp test dir");
