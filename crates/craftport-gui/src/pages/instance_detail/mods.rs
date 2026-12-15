@@ -155,7 +155,8 @@ pub enum ModsInput {
     /// Search & status filter bar.
     SearchChanged(String),
     FilterChanged(ModStatusFilter),
-
+    OpenModDownload(String),
+    OpenModDownloadCurrent,
     /// Local `.jar` / `.jar.disabled` import (file dialog or drag-and-drop).
     OpenImportDialog,
     ImportFiles(Vec<PathBuf>),
@@ -189,6 +190,7 @@ pub enum ModsInput {
 #[derive(Debug)]
 pub enum ModsOutput {
     ShowToast(String),
+    OpenModDownload(String),
     CheckingUpdates(bool),
 }
 
@@ -1534,15 +1536,27 @@ impl Component for ModsPage {
                         )),
 
                         #[wrap(Some)]
-                        set_child = &gtk::Button {
+                        set_child = &gtk::Box {
+                            set_orientation: gtk::Orientation::Horizontal,
                             set_halign: gtk::Align::Center,
-                            add_css_class: "pill",
-                            add_css_class: "suggested-action",
-                              #[watch]
-                            set_sensitive: !model.is_busy(),
-                            #[watch]
-                            set_label: &t!("instance-mods-button-import", "Import Mods"),
-                            connect_clicked => ModsInput::OpenImportDialog,
+                            set_spacing: 12,
+
+                            gtk::Button {
+                                add_css_class: "pill",
+                                add_css_class: "suggested-action",
+                                #[watch]
+                                set_label: &t!("instance-mods-download", "Get Mods"),
+                                connect_clicked => ModsInput::OpenModDownload(String::new()),
+                            },
+
+                            gtk::Button {
+                                add_css_class: "pill",
+                                #[watch]
+                                set_sensitive: !model.is_busy(),
+                                #[watch]
+                                set_label: &t!("instance-mods-button-import", "Import Mods"),
+                                connect_clicked => ModsInput::OpenImportDialog,
+                            },
                         },
 
                     },
@@ -1553,10 +1567,21 @@ impl Component for ModsPage {
                         #[watch]
                         set_title: &t!("instance-mods-no-match-title", "No Matching Mods"),
                         #[watch]
-                          set_description: Some(&t!(
+                        set_description: Some(&t!(
                             "instance-mods-no-match-description",
                             "Try adjusting your search or filter"
                         )),
+
+                        #[wrap(Some)]
+                            set_child = &gtk::Button {
+                            set_halign: gtk::Align::Center,
+                            add_css_class: "pill",
+                            add_css_class: "suggested-action",
+                            #[watch]
+                            set_label: &t!("instance-mods-download", "Get Mods"),
+                            connect_clicked => ModsInput::OpenModDownloadCurrent,
+                        },
+
                     },
 
                     add_named[Some("error")] = &adw::StatusPage {
@@ -1802,7 +1827,17 @@ impl Component for ModsPage {
                 self.mod_list.notify_filter_changed(0);
                 self.prune_hidden_selection();
             }
-
+            ModsInput::OpenModDownload(query) => {
+                let _ = sender.output(ModsOutput::OpenModDownload(query));
+            }
+            ModsInput::OpenModDownloadCurrent => {
+                let query = self
+                    .filter_state
+                    .try_borrow()
+                    .map(|s| s.query.clone())
+                    .unwrap_or_default();
+                let _ = sender.output(ModsOutput::OpenModDownload(query));
+            }
             ModsInput::SelectionModeChanged(active) => {
                 if !active {
                     let had_selection = !self.selected.borrow().is_empty();

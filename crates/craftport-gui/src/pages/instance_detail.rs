@@ -141,12 +141,14 @@ pub enum InstanceDetailInput {
     ImportMods,
     CheckModUpdates,
     SetCheckingUpdates(bool),
+    OpenModDownload(String),
     Refresh,
 }
 
 #[derive(Debug)]
 pub enum InstanceDetailOutput {
     ShowToast(String),
+    OpenModDownload(String),
     Back,
 }
 
@@ -212,25 +214,44 @@ impl SimpleComponent for InstanceDetail {
                 set_child = &adw::ToolbarView {
 
                     add_top_bar = &adw::HeaderBar {
-                        pack_end = &gtk::Button {
+
+                        pack_start = &gtk::Button {
+                            add_css_class: "flat",
                             #[watch]
                             set_visible: model.show_mods_actions(),
                             #[watch]
                             set_tooltip_text: Some(&t!(
-                                "instance-mods-import-tooltip",
-                                "Import local mods (.jar, .jar.disabled)"
+                                "instance-mods-download-tooltip",
+                                "Browse and download mods"
                             )),
-                            connect_clicked => InstanceDetailInput::ImportMods,
+                            connect_clicked => InstanceDetailInput::OpenModDownload(String::new()),
+
+                            adw::ButtonContent {
+                                set_icon_name: "list-add-symbolic",
+                                #[watch]
+                                set_label: &t!("instance-mods-download", "Get Mods"),
+                            },
+
+                        },
+
+                        pack_end = &gtk::Button {
+                            add_css_class: "flat",
+
+                            #[watch]
+                            set_visible: model.show_mods_actions(),
+
+                            connect_clicked[sender] => move |_| {
+                                sender.input(InstanceDetailInput::ImportMods);
+                            },
 
                             adw::ButtonContent {
                                 set_icon_name: "document-open-symbolic",
                                 #[watch]
                                 set_label: &t!("instance-mods-import", "Import"),
                             },
-
                         },
 
-                        pack_end = &gtk::Button {
+                       pack_end = &gtk::Button {
                             #[watch]
                             set_visible: model.show_mods_actions(),
                             #[watch]
@@ -271,7 +292,6 @@ impl SimpleComponent for InstanceDetail {
                             },
 
                         },
-
                     },
 
                     #[wrap(Some)]
@@ -445,6 +465,7 @@ impl SimpleComponent for InstanceDetail {
                 ModsOutput::CheckingUpdates(checking) => {
                     InstanceDetailInput::SetCheckingUpdates(checking)
                 }
+                ModsOutput::OpenModDownload(query) => InstanceDetailInput::OpenModDownload(query),
             });
 
         let model = Self {
@@ -536,6 +557,9 @@ impl SimpleComponent for InstanceDetail {
             }
             InstanceDetailInput::SetCheckingUpdates(checking) => {
                 self.checking_updates = checking;
+            }
+            InstanceDetailInput::OpenModDownload(query) => {
+                let _ = sender.output(InstanceDetailOutput::OpenModDownload(query));
             }
         }
     }
