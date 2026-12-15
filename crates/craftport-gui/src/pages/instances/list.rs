@@ -3,14 +3,16 @@
 
 use std::sync::Arc;
 
-use craftport_core::{Instance, LauncherConfig, ModLoader, manager::InstanceManager};
+use craftport_core::{Instance, LauncherConfig, manager::InstanceManager};
 
-use craftport_minecraft::VersionType;
 use libadwaita::prelude::*;
 use relm4::{SharedState, prelude::*};
 use tracing::error;
 
-use crate::t;
+use crate::{
+    pages::instances::{instance_icon, show_delete_instance_dialog},
+    t,
+};
 
 #[derive(Debug, Clone)]
 pub struct InstanceRow {
@@ -37,21 +39,6 @@ impl InstanceRow {
             self.instance.config.game_version,
             self.instance.config.mod_loader.label()
         )
-    }
-
-    fn icon(&self) -> &'static str {
-        match self.instance.config.mod_loader {
-            ModLoader::Fabric => "craftport-fabric",
-            ModLoader::Forge => "craftport-forge",
-            ModLoader::NeoForge => "craftport-neoforge",
-            ModLoader::Quilt => "craftport-quilt",
-            ModLoader::Vanilla => match self.instance.config.version_type {
-                Some(VersionType::OldAlpha)
-                | Some(VersionType::OldBeta)
-                | Some(VersionType::Snapshot) => "craftport-dirt",
-                Some(VersionType::Release) | None => "craftport-grass-block",
-            },
-        }
     }
 }
 
@@ -83,7 +70,7 @@ impl FactoryComponent for InstanceRow {
             add_prefix = &gtk::Image {
                 set_pixel_size: 40,
                 set_valign: gtk::Align::Center,
-                set_icon_name: Some(self.icon()),
+                set_icon_name: Some(instance_icon(&self.instance)),
             },
 
             #[name = "select_check"]
@@ -109,49 +96,23 @@ impl FactoryComponent for InstanceRow {
             },
 
             add_suffix = &gtk::Button {
-
                 set_icon_name: "user-trash-symbolic",
                 set_valign: gtk::Align::Center,
                 add_css_class: "flat",
                 #[watch]
                 set_tooltip_text: Some(&t!("list-tooltip-remove","Remove instance")),
-                connect_clicked[delete_dialog, row] => move |_| {
-                    delete_dialog.present(Some(&row));
+                connect_clicked[
+                    sender,
+                    row,
+                    id = self.instance.id().to_owned(),
+                    name = self.instance.config.name.clone(),
+                ] => move |_| {
+                    let sender = sender.clone();
+                    let id = id.clone();
+                    show_delete_instance_dialog(&row, &name, move || { let _ = sender.output(InstanceRowOutput::Remove(id.clone())); });
                 },
             },
-
-
-
         },
-
-        #[name = "delete_dialog"]
-        adw::AlertDialog {
-            #[watch]
-            set_heading: Some(&t!("delete-dialog-heading","Delete Instance")),
-            #[watch]
-            set_body: &t!("delete-dialog-body","Are you sure you want to delete instance \"{name}\"?", name = self.instance.config.name),
-
-            add_response: ("cancel", &t!("delete-dialog-cancel","Cancel")),
-            add_response: ("delete",  &t!("delete-dialog-delete","Delete")),
-
-            #[watch]
-            set_response_label: ("cancel", &t!("delete-dialog-cancel","Cancel")),
-            #[watch]
-            set_response_label: ("delete",  &t!("delete-dialog-delete","Delete")),
-
-            set_response_appearance: ("delete", adw::ResponseAppearance::Destructive),
-            set_default_response: Some("cancel"),
-            set_close_response: "cancel",
-
-            connect_response: (Some("delete"), {
-                let sender = sender.clone();
-                let id = self.instance.id().to_owned();
-                move |_, _| {
-                    let _ = sender.output(InstanceRowOutput::Remove(id.clone()));
-                }
-            }),
-
-        }
     }
 
     fn init_model(
@@ -331,6 +292,11 @@ impl SimpleComponent for ListPage {
 mod tests {
     use std::path::Path;
 
+    use craftport_core::ModLoader;
+    use craftport_minecraft::VersionType;
+
+    use crate::pages::instances::instance_icon;
+
     use super::*;
 
     fn make_row(mod_loader: ModLoader, version_type: Option<VersionType>) -> InstanceRow {
@@ -343,30 +309,6 @@ mod tests {
             instance,
             is_active: false,
         }
-    }
-
-    #[test]
-    fn test_instance_row_icon_vanilla_version_types() {
-        assert_eq!(
-            make_row(ModLoader::Vanilla, Some(VersionType::Release)).icon(),
-            "craftport-grass-block"
-        );
-        assert_eq!(
-            make_row(ModLoader::Vanilla, None).icon(),
-            "craftport-grass-block"
-        );
-        assert_eq!(
-            make_row(ModLoader::Vanilla, Some(VersionType::Snapshot)).icon(),
-            "craftport-dirt"
-        );
-        assert_eq!(
-            make_row(ModLoader::Vanilla, Some(VersionType::OldBeta)).icon(),
-            "craftport-dirt"
-        );
-        assert_eq!(
-            make_row(ModLoader::Vanilla, Some(VersionType::OldAlpha)).icon(),
-            "craftport-dirt"
-        );
     }
 
     #[test]
@@ -387,7 +329,10 @@ mod tests {
 
         for (loader, expected_icon) in loaders {
             for version_type in version_types {
-                assert_eq!(make_row(loader, version_type).icon(), expected_icon);
+                assert_eq!(
+                    instance_icon(&make_row(loader, version_type).instance),
+                    expected_icon
+                );
             }
         }
     }
