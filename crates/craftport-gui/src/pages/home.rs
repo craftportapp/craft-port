@@ -768,7 +768,7 @@ impl HomePage {
 
         let mgr = self.mgr.read();
         let inst_names: Vec<&str> = mgr
-            .instances
+            .sorted_instances()
             .iter()
             .map(|i| i.config.name.as_str())
             .collect();
@@ -804,7 +804,7 @@ impl HomePage {
         mgr.config
             .active_id
             .as_deref()
-            .and_then(|id| mgr.instances.iter().position(|i| i.id() == id))
+            .and_then(|id| mgr.sorted_instances().iter().position(|i| i.id() == id))
             .map(|pos| pos as u32)
             .unwrap_or(gtk::INVALID_LIST_POSITION)
     }
@@ -1233,7 +1233,7 @@ impl Component for HomePage {
                 // Otherwise, it will form an infinite loop with refresh model
                 let target_id = {
                     let mgr = self.mgr.read();
-                    let Some(id) = mgr.instances.get(idx).map(|i| i.id()) else {
+                    let Some(id) = mgr.sorted_instances().get(idx).map(|i| i.id()) else {
                         return;
                     };
                     if mgr.config.active_id.as_deref() == Some(id) {
