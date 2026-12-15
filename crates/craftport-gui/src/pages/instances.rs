@@ -97,10 +97,12 @@ fn build_instance_menu(
             .build(),
     ));
     launch_btn.connect_clicked({
-        let popover = popover.clone();
+        let popover_weak = popover.downgrade();
         let on_action = std::rc::Rc::clone(&on_action);
         move |_| {
-            popover.popdown();
+            if let Some(popover) = popover_weak.upgrade() {
+                popover.popdown();
+            }
             on_action(InstanceMenuAction::Launch);
         }
     });
@@ -117,14 +119,18 @@ fn build_instance_menu(
     ));
 
     delete_btn.connect_clicked({
-        let popover = popover.clone();
-        let parent = parent.clone();
+        let popover_weak = popover.downgrade();
+        let parent_weak = parent.as_ref().downgrade();
         move |_| {
-            popover.popdown();
-            let on_action = std::rc::Rc::clone(&on_action);
-            show_delete_instance_dialog(&parent, &instance_name, move || {
-                on_action(InstanceMenuAction::Remove);
-            });
+            if let Some(popover) = popover_weak.upgrade() {
+                popover.popdown();
+            }
+            if let Some(parent) = parent_weak.upgrade() {
+                let on_action = std::rc::Rc::clone(&on_action);
+                show_delete_instance_dialog(&parent, &instance_name, move || {
+                    on_action(InstanceMenuAction::Remove);
+                });
+            }
         }
     });
 

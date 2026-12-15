@@ -384,6 +384,7 @@ instances-create-settings-title = Instance Settings
 instances-list-description = Select an instance to launch Minecraft
 instances-list-title = Instances
 instances-menu-sort = Sort
+instances-menu-view-options = View Options
 instances-sort-ascending = Ascending
 instances-sort-created = Date Created
 instances-sort-descending = Descending

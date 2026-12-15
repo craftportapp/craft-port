@@ -767,6 +767,8 @@ instances-list-description = 选择一个用于启动 Minecraft 的实例
 instances-list-title = 实例
 # Source: Sort
 instances-menu-sort = 排序
+# Source: View Options
+instances-menu-view-options = 视图选项
 # Source: Ascending
 instances-sort-ascending = 升序
 # Source: Date Created

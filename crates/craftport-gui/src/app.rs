@@ -447,6 +447,8 @@ impl SimpleComponent for AppModel {
                                             InstancesViewMode::List => "view-grid-symbolic",
                                             InstancesViewMode::Grid => "view-list-symbolic",
                                         },
+                                        #[watch]
+                                        set_dropdown_tooltip: &t!("instances-menu-view-options", "View Options"),
                                         set_menu_model: Some(&model.instances_menu),
                                         connect_clicked => AppMsg::ToggleInstancesView,
                                     },
