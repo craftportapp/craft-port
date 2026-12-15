@@ -180,9 +180,7 @@ mod tests {
             return;
         }
 
-        if adw::init().is_err() {
-            return;
-        }
+        adw::init().expect("adw::init failed in isolated test subprocess");
 
         let dirs = mock_dirs();
         let info = build_debug_info(&dirs);
@@ -248,9 +246,7 @@ mod tests {
             return;
         }
 
-        if adw::init().is_err() {
-            return;
-        }
+        adw::init().expect("adw::init failed in isolated test subprocess");
 
         let info = build_debug_info(&mock_dirs());
         assert!(
@@ -269,9 +265,7 @@ mod tests {
             return;
         }
 
-        if adw::init().is_err() {
-            return;
-        }
+        adw::init().expect("adw::init failed in isolated test subprocess");
 
         let info = build_debug_info(&mock_dirs());
         assert!(
@@ -290,9 +284,7 @@ mod tests {
             return;
         }
 
-        if adw::init().is_err() {
-            return;
-        }
+        adw::init().expect("adw::init failed in isolated test subprocess");
 
         let info = build_debug_info(&mock_dirs());
         assert!(

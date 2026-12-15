@@ -127,47 +127,64 @@ mod tests {
     #[test]
     fn test_language_loader_initialization_safety() {
         let loader = &*LANGUAGE_LOADER;
-        let res = loader.get("nonexistent.key");
-        assert!(!res.is_empty());
+        assert_eq!(loader.get("navigation-page-home"), "Home");
+
+        let missing = loader.get("nonexistent.key");
+        assert!(missing.contains("nonexistent.key"));
     }
 
     #[test]
     fn test_apply_language_all_variants() {
-        let variants = [
-            Language::System,
-            Language::English,
-            Language::SimplifiedChinese,
-        ];
-
-        for lang in variants {
+        // Use isolated loader instances so changing language does not race with or
+        // mutate the global LANGUAGE_LOADER used by other tests.
+        for (lang, expected) in [
+            (Language::English, Some("Home")),
+            (Language::SimplifiedChinese, Some("首页")),
+            (Language::System, None),
+        ] {
             let requested: Vec<LanguageIdentifier> = match lang.tag() {
                 Some(tag) => tag.parse().into_iter().collect(),
                 None => DesktopLanguageRequester::requested_languages(),
             };
             let loader = fluent_language_loader!();
-            let _ = loader.load_fallback_language(&Localizations);
-            let _ = i18n_embed::select(&loader, &Localizations, &requested);
+            loader
+                .load_fallback_language(&Localizations)
+                .expect("fallback en-US language should load");
+            i18n_embed::select(&loader, &Localizations, &requested)
+                .expect("language selection should succeed");
+
+            let text = loader.get("navigation-page-home");
+            match expected {
+                Some(want) => assert_eq!(text, want),
+                None => assert!(
+                    text == "Home" || text == "首页",
+                    "unexpected system fallback text: {text}"
+                ),
+            }
         }
     }
 
     #[test]
     fn test_t_macro_basic_expansion() {
-        let result = t!("app.name", "Craft Port");
-        assert!(!result.is_empty());
+        assert_eq!(t!("navigation-page-home", "Home"), "Home");
     }
 
     #[test]
     fn test_t_macro_with_arguments() {
-        let single_arg = t!("greet.user", "Hello {name}", name = "Player");
-        assert!(!single_arg.is_empty());
+        let single_arg = t!("tasks-update-mod", "Update {name}", name = "Sodium");
+        assert!(single_arg.starts_with("Update "));
+        assert!(single_arg.contains("Sodium"));
 
         let multi_arg = t!(
-            "info.version",
-            "{app} version {ver}",
-            app = "Craft Port",
-            ver = 1
+            "instance-mods-toast-deleted-partial",
+            "Deleted {succeeded} mods, {failed} failed",
+            succeeded = 3,
+            failed = 1
         );
-        assert!(!multi_arg.is_empty());
+        assert!(multi_arg.contains("3"));
+        assert!(multi_arg.contains("1"));
+        assert!(multi_arg.contains("mods"));
+        assert!(multi_arg.contains("failed"));
     }
 
     #[test]

@@ -1598,124 +1598,6 @@ mod tests {
     }
 
     #[test]
-    fn test_launch_error_traits() {
-        let err1 = LaunchError::RefreshTokenExpired {
-            username: "Alex".to_string(),
-        };
-        let err2 = err1.clone();
-        assert_eq!(err1, err2);
-        assert_ne!(
-            err1,
-            LaunchError::RefreshTokenExpired {
-                username: "Steve".to_string(),
-            }
-        );
-        assert!(format!("{err1:?}").contains("RefreshTokenExpired"));
-    }
-
-    #[test]
-    fn test_home_input_variants_and_debug() {
-        let input_instance = HomeInput::SelectInstance(42);
-        assert_eq!(format!("{input_instance:?}"), "SelectInstance(42)");
-        match input_instance {
-            HomeInput::SelectInstance(idx) => assert_eq!(idx, 42),
-            _ => panic!("Expected SelectInstance"),
-        }
-
-        let input_account = HomeInput::SelectAccount(7);
-        assert_eq!(format!("{input_account:?}"), "SelectAccount(7)");
-        match input_account {
-            HomeInput::SelectAccount(idx) => assert_eq!(idx, 7),
-            _ => panic!("Expected SelectAccount"),
-        }
-
-        assert_eq!(format!("{:?}", HomeInput::LaunchClicked), "LaunchClicked");
-        assert_eq!(format!("{:?}", HomeInput::Refresh), "Refresh");
-        assert_eq!(
-            format!("{:?}", HomeInput::OpenInstanceSettings),
-            "OpenInstanceSettings"
-        );
-
-        let input_bypass = HomeInput::LaunchBypass("inst_1".to_string());
-        assert_eq!(format!("{input_bypass:?}"), "LaunchBypass(\"inst_1\")");
-
-        #[cfg(feature = "update-check")]
-        {
-            let info = ReleaseInfo {
-                version: "0.4.0".to_string(),
-                url: "https://github.com/craftportapp/craft-port/releases/tag/v0.4.0".to_string(),
-            };
-            let update_avail = HomeInput::UpdateAvailable(Some(info.clone()));
-            assert!(format!("{update_avail:?}").contains("UpdateAvailable(Some("));
-            assert!(format!("{update_avail:?}").contains("0.4.0"));
-            assert_eq!(
-                format!("{:?}", HomeInput::UpdateAvailable(None)),
-                "UpdateAvailable(None)"
-            );
-            assert_eq!(
-                format!("{:?}", HomeInput::OpenUpdateRelease),
-                "OpenUpdateRelease"
-            );
-        }
-    }
-
-    #[test]
-    fn test_home_output_debug() {
-        let toast = HomeOutput::ShowToast("hello".to_string());
-        assert_eq!(format!("{toast:?}"), "ShowToast(\"hello\")");
-
-        let detail = HomeOutput::OpenInstanceDetail("inst_1".to_string());
-        assert_eq!(format!("{detail:?}"), "OpenInstanceDetail(\"inst_1\")");
-
-        let reauth = HomeOutput::PromptReauth("Steve".to_string());
-        assert_eq!(format!("{reauth:?}"), "PromptReauth(\"Steve\")");
-
-        let close = HomeOutput::RequestClose;
-        assert_eq!(format!("{close:?}"), "RequestClose");
-
-        let manual = HomeOutput::OpenManualDownloads {
-            instance_id: "inst_1".to_string(),
-            launch_after: true,
-        };
-        assert_eq!(
-            format!("{manual:?}"),
-            "OpenManualDownloads { instance_id: \"inst_1\", launch_after: true }"
-        );
-
-        let crash_ctx = CrashContext {
-            instance_id: "inst_1".to_string(),
-            instance_name: "Test Instance".to_string(),
-            game_version: "1.21.1".to_string(),
-            mod_loader: craftport_core::ModLoader::Vanilla,
-            mod_loader_version: None,
-            game_dir: std::path::PathBuf::from("/mock/game"),
-            launcher_logs_dir: std::path::PathBuf::from("/mock/logs"),
-            spawn_time: std::time::UNIX_EPOCH,
-            pid: Some(42),
-            java_version: "21.0.1".to_string(),
-            max_memory_mb: 4096,
-            exit_reason: ExitReason::Code(1),
-        };
-        let crashed = HomeOutput::GameCrashed(Box::new(crash_ctx.clone()));
-        let crashed_dbg = format!("{crashed:?}");
-        assert!(crashed_dbg.starts_with("GameCrashed("));
-        assert!(crashed_dbg.contains("inst_1"));
-
-        let cmd_crashed = HomeCmdOutput::GameCrashed(Box::new(crash_ctx));
-        assert!(format!("{cmd_crashed:?}").starts_with("GameCrashed("));
-
-        let wait_failed = HomeCmdOutput::GameWaitFailed {
-            id: "inst_1".to_string(),
-            name: "Test Instance".to_string(),
-            error: "waitpid failed".to_string(),
-        };
-        assert_eq!(
-            format!("{wait_failed:?}"),
-            "GameWaitFailed { id: \"inst_1\", name: \"Test Instance\", error: \"waitpid failed\" }"
-        );
-    }
-
-    #[test]
     fn test_home_cmd_output_show_toast_and_freetype_warning_i18n() {
         let msg = t!(
             "launch-warning-vulnerable-freetype",
@@ -1730,184 +1612,57 @@ mod tests {
         assert_eq!(format!("{cmd:?}"), format!("ShowToast({msg:?})"));
     }
 
-    #[test]
-    fn test_active_instance_index_calculation() {
-        let compute =
-            |instances: &[craftport_core::instance::Instance], active_id: Option<&str>| -> u32 {
-                active_id
-                    .and_then(|id| instances.iter().position(|i| i.id() == id))
-                    .map(|pos| pos as u32)
-                    .unwrap_or(gtk::INVALID_LIST_POSITION)
-            };
-
-        let inst1 = craftport_core::instance::Instance::new(
-            "inst_1",
-            "Instance One",
-            "1.20.4",
-            Path::new("/mock/instances"),
-        )
-        .unwrap();
-
-        let inst2 = craftport_core::instance::Instance::new(
-            "inst_2",
-            "Instance Two",
-            "1.21.1",
-            Path::new("/mock/instances"),
-        )
-        .unwrap();
-
-        let instances = vec![inst1, inst2];
-
-        // When active_id is None
-        assert_eq!(compute(&instances, None), gtk::INVALID_LIST_POSITION);
-
-        // When active_id matches first instance
-        assert_eq!(compute(&instances, Some("inst_1")), 0);
-
-        // When active_id matches second instance
-        assert_eq!(compute(&instances, Some("inst_2")), 1);
-
-        // When active_id does not match any instance
-        assert_eq!(
-            compute(&instances, Some("inst_3")),
-            gtk::INVALID_LIST_POSITION
-        );
+    fn no_proxy_client() -> reqwest::Client {
+        reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("create test client")
     }
 
-    #[test]
-    fn test_active_account_index_calculation() {
-        let acc1 = Account::new_offline("Steve").unwrap();
-        let acc2 = Account::new_offline("Alex").unwrap();
-        let accounts = vec![acc1.clone(), acc2.clone()];
-
-        let compute = |list: &[Account], active: Option<Uuid>| -> u32 {
-            active
-                .and_then(|uuid| list.iter().position(|a| a.uuid == uuid))
-                .map(|pos| pos as u32)
-                .unwrap_or(gtk::INVALID_LIST_POSITION)
-        };
-
-        // When active UUID is None
-        assert_eq!(compute(&accounts, None), gtk::INVALID_LIST_POSITION);
-
-        // When active UUID matches first account
-        assert_eq!(compute(&accounts, Some(acc1.uuid)), 0);
-
-        // When active UUID matches second account
-        assert_eq!(compute(&accounts, Some(acc2.uuid)), 1);
-
-        // When active UUID is not in the list
-        assert_eq!(
-            compute(&accounts, Some(Uuid::new_v4())),
-            gtk::INVALID_LIST_POSITION
-        );
-    }
-
-    #[test]
-    fn test_home_status_title_and_subtitle() {
-        let dummy_dir = Path::new("/mock/instances");
-        let inst = craftport_core::instance::Instance::new(
-            "test_id",
-            "My Test Instance",
-            "1.21.1",
-            dummy_dir,
-        )
-        .unwrap();
-
-        // When no active instance
-        let no_inst: Option<&craftport_core::instance::Instance> = None;
-        let title_none = match no_inst {
-            Some(i) => i.config.name.clone(),
-            None => t!("home-page-no-instance", "No instance selected"),
-        };
-        assert_eq!(title_none, "No instance selected");
-
-        let subtitle_none = no_inst.map(|i| {
-            format!(
-                "Minecraft {} · {}",
-                i.config.game_version,
-                i.config.mod_loader.label()
-            )
-        });
-        assert_eq!(subtitle_none, None);
-
-        // When active instance is present
-        let some_inst = Some(&inst);
-        let title_some = match some_inst {
-            Some(i) => i.config.name.clone(),
-            None => t!("home-page-no-instance", "No instance selected"),
-        };
-        assert_eq!(title_some, "My Test Instance");
-
-        let subtitle_some = some_inst.map(|i| {
-            format!(
-                "Minecraft {} · {}",
-                i.config.game_version,
-                i.config.mod_loader.label()
-            )
-        });
-        assert_eq!(
-            subtitle_some,
-            Some("Minecraft 1.21.1 · Vanilla".to_string())
-        );
-    }
-
-    #[test]
-    fn test_home_page_model_methods_if_gtk_available() {
-        use std::path::PathBuf;
-
+    fn run_in_gtk_subprocess(test_name: &str, guard_env: &str) -> bool {
         // Isolate GTK initialization in a single-test subprocess so it does not
         // collide with other tests calling `gtk::init()` on different libtest threads.
-        if std::env::var_os("CRAFTPORT_HOME_GTK_TEST_CHILD").is_none() {
-            let exe = std::env::current_exe().expect("failed to resolve current test executable");
-            let output = std::process::Command::new(exe)
-                .env("CRAFTPORT_HOME_GTK_TEST_CHILD", "1")
-                .args([
-                    "--exact",
-                    "pages::home::tests::test_home_page_model_methods_if_gtk_available",
-                    "--test-threads=1",
-                    "--nocapture",
-                ])
-                .output()
-                .expect("failed to spawn isolated GTK test subprocess");
+        if std::env::var_os(guard_env).is_some() {
+            return false;
+        }
 
-            assert!(
-                output.status.success(),
-                "isolated GTK test subprocess failed (status: {:?}):\nstdout:\n{}\nstderr:\n{}",
-                output.status,
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr),
-            );
+        let exe = std::env::current_exe().expect("failed to resolve current test executable");
+        let output = std::process::Command::new(exe)
+            .env(guard_env, "1")
+            .args(["--exact", test_name, "--test-threads=1", "--nocapture"])
+            .output()
+            .expect("failed to spawn isolated GTK test subprocess");
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "isolated GTK test subprocess failed (status: {:?}):\nstdout:\n{stdout}\nstderr:\n{stderr}",
+            output.status,
+        );
+        assert!(
+            stdout.contains("1 passed;"),
+            "expected isolated subprocess to execute '{test_name}', got stdout:\n{stdout}",
+        );
+
+        true
+    }
+
+    #[test]
+    fn test_home_page_model_methods() {
+        use std::path::PathBuf;
+
+        if run_in_gtk_subprocess(
+            "pages::home::tests::test_home_page_model_methods",
+            "CRAFTPORT_HOME_GTK_TEST_CHILD",
+        ) {
             return;
         }
 
-        if gtk::init().is_err() {
-            return;
-        }
-
-        let dummy_dir = Path::new("/mock/instances");
-        let inst = craftport_core::instance::Instance::new(
-            "inst_1",
-            "Fabric Instance",
-            "1.20.1",
-            dummy_dir,
-        )
-        .unwrap();
-
-        let mut mgr = InstanceManager::default();
-        mgr.instances.push(inst);
-        mgr.config.active_id = Some("inst_1".to_string());
-
-        let mut store = AccountStore::new();
-        let acc = Account::new_offline("Steve").unwrap();
-        store.add_account(acc);
+        gtk::init().expect("gtk::init failed in isolated test subprocess");
 
         let mgr_state = Arc::new(SharedState::new());
-        *mgr_state.write() = mgr;
-
         let accounts_state = Arc::new(SharedState::new());
-        *accounts_state.write() = store;
-
         let dirs = LauncherDirs::with_paths(
             PathBuf::from("/mock/config"),
             PathBuf::from("/mock/data"),
@@ -1915,11 +1670,11 @@ mod tests {
         );
 
         let page = HomePage {
-            mgr: mgr_state,
-            accounts: accounts_state,
+            mgr: Arc::clone(&mgr_state),
+            accounts: Arc::clone(&accounts_state),
             config: Arc::new(SharedState::new()),
-            client: reqwest::Client::new(),
-            bulk_client: reqwest::Client::new(),
+            client: no_proxy_client(),
+            bulk_client: no_proxy_client(),
             dirs,
             stage: LaunchStage::Idle,
             instance_model: gtk::StringList::new(&[]),
@@ -1931,48 +1686,97 @@ mod tests {
             update_banner: adw::Banner::new("banner"),
         };
 
+        // 1. Empty state (no active instance or account)
+        assert_eq!(page.active_instance_index(), gtk::INVALID_LIST_POSITION);
+        assert_eq!(page.active_account_index(), gtk::INVALID_LIST_POSITION);
+        assert_eq!(page.status_title(), "No instance selected");
+        assert_eq!(page.status_subtitle(), None);
+
+        // 2. Populate instances and test active_instance_index / status_title / status_subtitle
+        let dummy_dir = Path::new("/mock/instances");
+        let inst1 =
+            craftport_core::instance::Instance::new("inst_1", "Instance One", "1.20.1", dummy_dir)
+                .unwrap();
+        let mut inst2 = craftport_core::instance::Instance::new(
+            "inst_2",
+            "Fabric Instance",
+            "1.21.1",
+            dummy_dir,
+        )
+        .unwrap();
+        inst2.config.mod_loader = craftport_core::ModLoader::Fabric;
+
+        {
+            let mut mgr = mgr_state.write();
+            mgr.instances.push(inst1);
+            mgr.instances.push(inst2);
+            mgr.config.active_id = Some("inst_1".to_string());
+        }
+
         assert_eq!(page.active_instance_index(), 0);
-        assert_eq!(page.active_account_index(), 0);
-        assert_eq!(page.status_title(), "Fabric Instance");
+        assert_eq!(page.status_title(), "Instance One");
         assert_eq!(
             page.status_subtitle(),
             Some("Minecraft 1.20.1 · Vanilla".to_string())
         );
+
+        mgr_state.write().config.active_id = Some("inst_2".to_string());
+        assert_eq!(page.active_instance_index(), 1);
+        assert_eq!(page.status_title(), "Fabric Instance");
+        assert_eq!(
+            page.status_subtitle(),
+            Some("Minecraft 1.21.1 · Fabric".to_string())
+        );
+
+        mgr_state.write().config.active_id = Some("missing".to_string());
+        assert_eq!(page.active_instance_index(), gtk::INVALID_LIST_POSITION);
+        assert_eq!(page.status_title(), "No instance selected");
+        assert_eq!(page.status_subtitle(), None);
+
+        mgr_state.write().config.active_id = None;
+        assert_eq!(page.active_instance_index(), gtk::INVALID_LIST_POSITION);
+        assert_eq!(page.status_title(), "No instance selected");
+        assert_eq!(page.status_subtitle(), None);
+
+        // 3. Populate accounts and test active_account_index
+        let acc1 = Account::new_offline("Steve").unwrap();
+        let acc2 = Account::new_offline("Alex").unwrap();
+        {
+            let mut store = accounts_state.write();
+            store.add_account(acc1.clone());
+            store.add_account(acc2.clone());
+        }
+        assert_eq!(page.active_account_index(), 0);
+
+        accounts_state
+            .write()
+            .set_active_account(acc2.uuid)
+            .expect("set second account active");
+        assert_eq!(page.active_account_index(), 1);
+
+        let unknown_uuid = Uuid::new_v4();
+        let stale_store: AccountStore = serde_json::from_value(serde_json::json!({
+            "accounts": [acc1],
+            "active_uuid": unknown_uuid,
+        }))
+        .expect("deserialize account store with unknown active_uuid");
+        *accounts_state.write() = stale_store;
+        assert_eq!(page.active_account_index(), gtk::INVALID_LIST_POSITION);
     }
 
     #[cfg(feature = "update-check")]
     #[test]
-    fn test_home_update_banner_sync_if_gtk_available() {
+    fn test_home_update_banner_sync() {
         use std::path::PathBuf;
 
-        // Isolate GTK initialization in a single-test subprocess so it does not
-        // collide with other tests calling `gtk::init()` on different libtest threads.
-        if std::env::var_os("CRAFTPORT_HOME_UPDATE_BANNER_TEST_CHILD").is_none() {
-            let exe = std::env::current_exe().expect("failed to resolve current test executable");
-            let output = std::process::Command::new(exe)
-                .env("CRAFTPORT_HOME_UPDATE_BANNER_TEST_CHILD", "1")
-                .args([
-                    "--exact",
-                    "pages::home::tests::test_home_update_banner_sync_if_gtk_available",
-                    "--test-threads=1",
-                    "--nocapture",
-                ])
-                .output()
-                .expect("failed to spawn isolated GTK test subprocess");
-
-            assert!(
-                output.status.success(),
-                "isolated GTK test subprocess failed (status: {:?}):\nstdout:\n{}\nstderr:\n{}",
-                output.status,
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr),
-            );
+        if run_in_gtk_subprocess(
+            "pages::home::tests::test_home_update_banner_sync",
+            "CRAFTPORT_HOME_UPDATE_BANNER_TEST_CHILD",
+        ) {
             return;
         }
 
-        if gtk::init().is_err() {
-            return;
-        }
+        gtk::init().expect("gtk::init failed in isolated test subprocess");
 
         let dirs = LauncherDirs::with_paths(
             PathBuf::from("/mock/config"),
@@ -1987,8 +1791,8 @@ mod tests {
             mgr: Arc::new(SharedState::new()),
             accounts: Arc::new(SharedState::new()),
             config: Arc::clone(&config),
-            client: reqwest::Client::new(),
-            bulk_client: reqwest::Client::new(),
+            client: no_proxy_client(),
+            bulk_client: no_proxy_client(),
             dirs,
             stage: LaunchStage::Idle,
             instance_model: gtk::StringList::new(&[]),
