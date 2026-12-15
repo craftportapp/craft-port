@@ -27,7 +27,7 @@ use crate::{
         instance_detail::{
             InstanceDetail, InstanceDetailInit, InstanceDetailInput, InstanceDetailOutput,
         },
-        instances::{InstancesInit, InstancesPage, InstancesPageOutput},
+        instances::{InstancesInit, InstancesPage, InstancesPageInput, InstancesPageOutput},
         settings::{SettingsInit, SettingsOutput, SettingsPage},
         tasks::{TasksInit, TasksPage},
     },
@@ -47,7 +47,7 @@ use relm4::{SharedState, prelude::*};
 
 use craftport_auth::AccountStore;
 use craftport_core::{
-    Instance, LauncherConfig, LauncherDirs,
+    Instance, InstancesSortBy, InstancesViewMode, LauncherConfig, LauncherDirs, SortOrder,
     crash::CrashContext,
     java::{JavaInstallation, JavaSource, ManagedJavaVersion, download::JavaProvider},
     manager::InstanceManager,
@@ -190,6 +190,8 @@ pub struct AppModel {
     tasks: Arc<TaskManager>,
     dirs: LauncherDirs,
     active_install: Arc<Mutex<Option<String>>>,
+
+    instances_menu: gtk::gio::Menu,
 }
 
 impl AppModel {
@@ -223,6 +225,37 @@ impl AppModel {
             self.download_return_to = self.current_view;
         }
         self.current_view = AppView::Download;
+    }
+
+    fn populate_instances_menu(menu: &gtk::gio::Menu) {
+        menu.remove_all();
+
+        let sort_by = gtk::gio::Menu::new();
+        sort_by.append(
+            Some(&t!("instances-sort-last-played", "Last Played")),
+            Some("win.instances-sort-by::last_played"),
+        );
+        sort_by.append(
+            Some(&t!("instances-sort-name", "Name")),
+            Some("win.instances-sort-by::name"),
+        );
+        sort_by.append(
+            Some(&t!("instances-sort-created", "Date Created")),
+            Some("win.instances-sort-by::created"),
+        );
+
+        let sort_order = gtk::gio::Menu::new();
+        sort_order.append(
+            Some(&t!("instances-sort-descending", "Descending")),
+            Some("win.instances-sort-order::descending"),
+        );
+        sort_order.append(
+            Some(&t!("instances-sort-ascending", "Ascending")),
+            Some("win.instances-sort-order::ascending"),
+        );
+
+        menu.append_section(Some(&t!("instances-menu-sort", "Sort")), &sort_by);
+        menu.append_section(None, &sort_order);
     }
 }
 
@@ -274,6 +307,11 @@ pub enum AppMsg {
     ShowAbout,
     GameCrashed(Box<CrashContext>),
     OpenTasks,
+
+    ToggleInstancesView,
+    SetInstancesSortBy(InstancesSortBy),
+    SetInstancesSortOrder(SortOrder),
+
     Refresh,
     Quit,
 }
@@ -399,7 +437,19 @@ impl SimpleComponent for AppModel {
                             #[wrap(Some)]
                             set_child = &adw::ToolbarView {
 
-                                add_top_bar = &adw::HeaderBar {},
+                                add_top_bar = &adw::HeaderBar {
+                                    pack_end = &adw::SplitButton {
+                                        #[watch]
+                                        set_visible: model.current_page == NavPage::Instances,
+                                        #[watch]
+                                        set_icon_name: match model.instances.read().config.view_mode {
+                                            InstancesViewMode::List => "view-grid-symbolic",
+                                            InstancesViewMode::Grid => "view-list-symbolic",
+                                        },
+                                        set_menu_model: Some(&model.instances_menu),
+                                        connect_clicked => AppMsg::ToggleInstancesView,
+                                    },
+                                },
 
                                 #[wrap(Some)]
                                 #[local_ref]
@@ -675,6 +725,7 @@ impl SimpleComponent for AppModel {
 
         config_state.subscribe(sender.input_sender(), |_| AppMsg::Refresh);
 
+        // gio::Menu is so high-maintenance, having to register actions yourself.
         let open_logs_action = gtk::gio::SimpleAction::new("open-logs", None);
         open_logs_action.connect_activate({
             let sender = sender.clone();
@@ -689,10 +740,64 @@ impl SimpleComponent for AppModel {
         });
         root.add_action(&about_action);
 
+        let initial_sort_by = match instances_state.read().config.sort_by {
+            InstancesSortBy::LastPlayed => "last_played",
+            InstancesSortBy::Name => "name",
+            InstancesSortBy::Created => "created",
+        };
+        let sort_by_action = gtk::gio::SimpleAction::new_stateful(
+            "instances-sort-by",
+            Some(gtk::glib::VariantTy::STRING),
+            &initial_sort_by.to_variant(),
+        );
+        sort_by_action.connect_activate({
+            let sender = sender.clone();
+            move |action, param| {
+                if let Some(val) = param {
+                    action.set_state(val);
+                    let mode = match val.str() {
+                        Some("name") => InstancesSortBy::Name,
+                        Some("created") => InstancesSortBy::Created,
+                        _ => InstancesSortBy::LastPlayed,
+                    };
+                    sender.input(AppMsg::SetInstancesSortBy(mode));
+                }
+            }
+        });
+        root.add_action(&sort_by_action);
+
+        let initial_sort_order = match instances_state.read().config.sort_order {
+            SortOrder::Ascending => "ascending",
+            SortOrder::Descending => "descending",
+        };
+        let sort_order_action = gtk::gio::SimpleAction::new_stateful(
+            "instances-sort-order",
+            Some(gtk::glib::VariantTy::STRING),
+            &initial_sort_order.to_variant(),
+        );
+        sort_order_action.connect_activate({
+            let sender = sender.clone();
+            move |action, param| {
+                if let Some(val) = param {
+                    action.set_state(val);
+                    let order = match val.str() {
+                        Some("ascending") => SortOrder::Ascending,
+                        _ => SortOrder::Descending,
+                    };
+                    sender.input(AppMsg::SetInstancesSortOrder(order));
+                }
+            }
+        });
+        root.add_action(&sort_order_action);
+
         let primary_menu = gtk::gio::Menu::new();
         Self::populate_primary_menu(&primary_menu);
 
         let toast_overlay = adw::ToastOverlay::new();
+
+        let instances_menu = gtk::gio::Menu::new();
+        Self::populate_instances_menu(&instances_menu);
+
         let model = AppModel {
             current_page: NavPage::Home,
             current_view: AppView::Main,
@@ -718,6 +823,7 @@ impl SimpleComponent for AppModel {
             tasks: Arc::clone(&tasks),
             dirs,
             active_install,
+            instances_menu,
         };
 
         let toast_overlay = &model.toast_overlay;
@@ -855,6 +961,7 @@ impl SimpleComponent for AppModel {
                     .set_title(Some(&NavPage::Tasks.title()));
 
                 Self::populate_primary_menu(&self.primary_menu);
+                Self::populate_instances_menu(&self.instances_menu);
             }
             AppMsg::OpenInstanceDetail(id) => {
                 self.instance_detail
@@ -1091,6 +1198,46 @@ impl SimpleComponent for AppModel {
             AppMsg::OpenModDownload(query) => {
                 self.download_page.emit(DownloadInput::OpenMods(query));
                 self.enter_download();
+            }
+
+            AppMsg::ToggleInstancesView => {
+                let next = {
+                    let mut mgr = self.instances.write();
+                    let next = match mgr.config.view_mode {
+                        InstancesViewMode::List => InstancesViewMode::Grid,
+                        InstancesViewMode::Grid => InstancesViewMode::List,
+                    };
+                    mgr.config.view_mode = next;
+                    if let Err(err) = mgr.save() {
+                        error!("Failed to save instances configuration: {err}");
+                        sender.input(AppMsg::ShowToast(err.to_i18n()));
+                    }
+                    next
+                };
+                self.instances_page
+                    .emit(InstancesPageInput::ChangeView(next));
+            }
+
+            AppMsg::SetInstancesSortBy(sort_by) => {
+                let mut mgr = self.instances.write();
+                if mgr.config.sort_by != sort_by {
+                    mgr.config.sort_by = sort_by;
+                    if let Err(err) = mgr.save() {
+                        error!("Failed to save instances configuration: {err}");
+                        sender.input(AppMsg::ShowToast(err.to_i18n()));
+                    }
+                }
+            }
+
+            AppMsg::SetInstancesSortOrder(sort_order) => {
+                let mut mgr = self.instances.write();
+                if mgr.config.sort_order != sort_order {
+                    mgr.config.sort_order = sort_order;
+                    if let Err(err) = mgr.save() {
+                        error!("Failed to save instances configuration: {err}");
+                        sender.input(AppMsg::ShowToast(err.to_i18n()));
+                    }
+                }
             }
         }
     }

@@ -1,33 +1,20 @@
 // SPDX-FileCopyrightText: 2026 The Craft Port Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+mod grid;
 mod list;
 
 use std::sync::Arc;
 
-use craftport_core::LauncherConfig;
 use craftport_core::manager::InstanceManager;
+use craftport_core::{InstancesViewMode, LauncherConfig};
 use relm4::{ComponentParts, SimpleComponent};
 use relm4::{SharedState, prelude::*};
 
 use crate::pages::instances::list::{ListOutput, ListPage, ListPageInit};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum InstancesView {
-    #[default]
-    List,
-}
-
-impl InstancesView {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::List => "list",
-        }
-    }
-}
-
 pub struct InstancesPage {
-    current_view: InstancesView,
+    current_view: InstancesViewMode,
     list_page: Controller<ListPage>,
 }
 
@@ -39,9 +26,10 @@ pub enum InstancesPageOutput {
 
 #[derive(Debug, Clone)]
 pub enum InstancesPageInput {
-    ChangeView(InstancesView),
+    ChangeView(InstancesViewMode),
     ShowToast(String),
     OpenDetail(String),
+    Refresh,
 }
 
 pub struct InstancesInit {
@@ -60,7 +48,7 @@ impl SimpleComponent for InstancesPage {
         gtk::Stack {
             set_transition_type: gtk::StackTransitionType::SlideLeftRight,
 
-            add_named[Some(InstancesView::List.as_str())] = model.list_page.widget(),
+            add_named[Some(InstancesViewMode::List.as_str())] = model.list_page.widget(),
 
             #[watch]
             set_visible_child_name: model.current_view.as_str(),
@@ -84,7 +72,7 @@ impl SimpleComponent for InstancesPage {
             });
 
         let model = InstancesPage {
-            current_view: InstancesView::List,
+            current_view: init.mgr.read().config.view_mode,
             list_page,
         };
 
@@ -104,6 +92,7 @@ impl SimpleComponent for InstancesPage {
             InstancesPageInput::OpenDetail(id) => {
                 let _ = sender.output(InstancesPageOutput::OpenDetail(id));
             }
+            InstancesPageInput::Refresh => {}
         }
     }
 }
@@ -114,7 +103,7 @@ mod tests {
 
     #[test]
     fn test_instances_view_as_str_and_default() {
-        assert_eq!(InstancesView::default(), InstancesView::List);
-        assert_eq!(InstancesView::List.as_str(), "list");
+        assert_eq!(InstancesViewMode::default(), InstancesViewMode::List);
+        assert_eq!(InstancesViewMode::List.as_str(), "list");
     }
 }

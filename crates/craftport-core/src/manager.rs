@@ -14,10 +14,51 @@ use crate::Result;
 
 const CONFIG_NAME: &str = "instances.toml";
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InstancesViewMode {
+    #[default]
+    List,
+    Grid,
+}
+
+impl InstancesViewMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::List => "list",
+            Self::Grid => "grid",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InstancesSortBy {
+    #[default]
+    LastPlayed,
+    Name,
+    Created,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SortOrder {
+    Ascending,
+    #[default]
+    Descending,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct InstancesConfig {
     /// ID of the currently selected instance
     pub active_id: Option<String>,
+    /// View type of the instances interface
+    pub view_mode: InstancesViewMode,
+    /// Sort type of the instances interface
+    pub sort_by: InstancesSortBy,
+    /// Sort order of the instances interface
+    pub sort_order: SortOrder,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -152,6 +193,57 @@ impl InstanceManager {
     pub fn is_id_taken(&self, id: &str) -> bool {
         self.versions_dir.join(id).exists()
             || self.instances.iter().any(|instance| instance.id() == id)
+    }
+
+    /// Returns instances sorted according to the configured sort field and order.
+    pub fn sorted_instances(&self) -> Vec<&Instance> {
+        let apply_order = |ord: std::cmp::Ordering| match self.config.sort_order {
+            SortOrder::Ascending => ord,
+            SortOrder::Descending => ord.reverse(),
+        };
+
+        let mut list: Vec<&Instance> = self.instances.iter().collect();
+
+        list.sort_by(|a, b| {
+            let primary = match self.config.sort_by {
+                InstancesSortBy::LastPlayed => {
+                    let a_unplayed = a.config.last_play_at == 0;
+                    let b_unplayed = b.config.last_play_at == 0;
+                    // Keep unplayed instances at the end regardless of sort order.
+                    // When sorting by play time, the player is likely looking for the oldest instance
+                    // they haven't played in the longest, not a newly installed one.
+                    a_unplayed
+                        .cmp(&b_unplayed)
+                        .then_with(|| {
+                            if a_unplayed {
+                                std::cmp::Ordering::Equal
+                            } else {
+                                apply_order(a.config.last_play_at.cmp(&b.config.last_play_at))
+                            }
+                        })
+                        .then_with(|| b.config.created_at.cmp(&a.config.created_at))
+                }
+                InstancesSortBy::Created => {
+                    apply_order(a.config.created_at.cmp(&b.config.created_at))
+                }
+                InstancesSortBy::Name => {
+                    let a_name = a.config.name.to_lowercase();
+                    let b_name = b.config.name.to_lowercase();
+                    apply_order(a_name.cmp(&b_name))
+                }
+            };
+
+            primary
+                .then_with(|| {
+                    a.config
+                        .name
+                        .to_lowercase()
+                        .cmp(&b.config.name.to_lowercase())
+                })
+                .then_with(|| a.id().cmp(b.id()))
+        });
+
+        list
     }
 }
 

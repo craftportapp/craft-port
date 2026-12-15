@@ -208,7 +208,7 @@ impl ListPage {
         let active_id = instances.config.active_id.clone();
         let mut guard = self.instance_rows.guard();
         guard.clear();
-        for instance in &instances.instances {
+        for instance in instances.sorted_instances() {
             let is_active = Some(instance.id().to_string()) == active_id;
             guard.push_back((instance.clone(), is_active));
         }
