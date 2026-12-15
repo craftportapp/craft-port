@@ -14,10 +14,51 @@ use crate::Result;
 
 const CONFIG_NAME: &str = "instances.toml";
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InstancesViewMode {
+    #[default]
+    List,
+    Grid,
+}
+
+impl InstancesViewMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::List => "list",
+            Self::Grid => "grid",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InstancesSortBy {
+    #[default]
+    LastPlayed,
+    Name,
+    Created,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SortOrder {
+    Ascending,
+    #[default]
+    Descending,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct InstancesConfig {
     /// ID of the currently selected instance
     pub active_id: Option<String>,
+    /// View type of the instances interface
+    pub view_mode: InstancesViewMode,
+    /// Sort type of the instances interface
+    pub sort_by: InstancesSortBy,
+    /// Sort order of the instances interface
+    pub sort_order: SortOrder,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -152,6 +193,57 @@ impl InstanceManager {
     pub fn is_id_taken(&self, id: &str) -> bool {
         self.versions_dir.join(id).exists()
             || self.instances.iter().any(|instance| instance.id() == id)
+    }
+
+    /// Returns instances sorted according to the configured sort field and order.
+    pub fn sorted_instances(&self) -> Vec<&Instance> {
+        let apply_order = |ord: std::cmp::Ordering| match self.config.sort_order {
+            SortOrder::Ascending => ord,
+            SortOrder::Descending => ord.reverse(),
+        };
+
+        let mut list: Vec<&Instance> = self.instances.iter().collect();
+
+        list.sort_by(|a, b| {
+            let primary = match self.config.sort_by {
+                InstancesSortBy::LastPlayed => {
+                    let a_unplayed = a.config.last_play_at == 0;
+                    let b_unplayed = b.config.last_play_at == 0;
+                    // Keep unplayed instances at the end regardless of sort order.
+                    // When sorting by play time, the player is likely looking for the oldest instance
+                    // they haven't played in the longest, not a newly installed one.
+                    a_unplayed
+                        .cmp(&b_unplayed)
+                        .then_with(|| {
+                            if a_unplayed {
+                                std::cmp::Ordering::Equal
+                            } else {
+                                apply_order(a.config.last_play_at.cmp(&b.config.last_play_at))
+                            }
+                        })
+                        .then_with(|| b.config.created_at.cmp(&a.config.created_at))
+                }
+                InstancesSortBy::Created => {
+                    apply_order(a.config.created_at.cmp(&b.config.created_at))
+                }
+                InstancesSortBy::Name => {
+                    let a_name = a.config.name.to_lowercase();
+                    let b_name = b.config.name.to_lowercase();
+                    apply_order(a_name.cmp(&b_name))
+                }
+            };
+
+            primary
+                .then_with(|| {
+                    a.config
+                        .name
+                        .to_lowercase()
+                        .cmp(&b.config.name.to_lowercase())
+                })
+                .then_with(|| a.id().cmp(b.id()))
+        });
+
+        list
     }
 }
 
@@ -498,5 +590,156 @@ mod tests {
         assert!(mgr.is_id_taken("leftover_dir"));
         assert!(mgr.is_id_taken("memory_only"));
         assert!(!mgr.is_id_taken("available_id"));
+    }
+
+    fn make_memory_instance(id: &str, name: &str, created_at: u64, last_play_at: u64) -> Instance {
+        let mut instance =
+            Instance::new(id, name, "1.21.1", std::path::Path::new("/mock/versions"))
+                .expect("should create in-memory instance");
+        instance.config.created_at = created_at;
+        instance.config.last_play_at = last_play_at;
+        instance
+    }
+
+    #[test]
+    fn test_instances_config_defaults_and_serde() {
+        assert_eq!(InstancesViewMode::default(), InstancesViewMode::List);
+        assert_eq!(InstancesViewMode::List.as_str(), "list");
+        assert_eq!(InstancesViewMode::Grid.as_str(), "grid");
+        assert_eq!(InstancesSortBy::default(), InstancesSortBy::LastPlayed);
+        assert_eq!(SortOrder::default(), SortOrder::Descending);
+
+        let legacy: InstancesConfig =
+            toml::from_str("active_id = \"legacy-inst\"\n").expect("legacy config should parse");
+        assert_eq!(legacy.active_id.as_deref(), Some("legacy-inst"));
+        assert_eq!(legacy.view_mode, InstancesViewMode::List);
+        assert_eq!(legacy.sort_by, InstancesSortBy::LastPlayed);
+        assert_eq!(legacy.sort_order, SortOrder::Descending);
+
+        let full = InstancesConfig {
+            active_id: Some("grid-inst".to_string()),
+            view_mode: InstancesViewMode::Grid,
+            sort_by: InstancesSortBy::Created,
+            sort_order: SortOrder::Ascending,
+        };
+        let serialized = toml::to_string_pretty(&full).expect("config should serialize");
+        assert!(serialized.contains("view_mode = \"grid\""));
+        assert!(serialized.contains("sort_by = \"created\""));
+        assert!(serialized.contains("sort_order = \"ascending\""));
+
+        let roundtrip: InstancesConfig =
+            toml::from_str(&serialized).expect("roundtrip config should parse");
+        assert_eq!(roundtrip.active_id, full.active_id);
+        assert_eq!(roundtrip.view_mode, InstancesViewMode::Grid);
+        assert_eq!(roundtrip.sort_by, InstancesSortBy::Created);
+        assert_eq!(roundtrip.sort_order, SortOrder::Ascending);
+    }
+
+    #[test]
+    fn test_sorted_instances_last_played_order_and_unplayed_tail() {
+        let mut mgr = InstanceManager {
+            instances: vec![
+                make_memory_instance("unplayed_old", "Alpha", 100, 0),
+                make_memory_instance("played_old", "Zulu", 50, 200),
+                make_memory_instance("unplayed_new_b", "same", 300, 0),
+                make_memory_instance("played_recent", "Bravo", 60, 500),
+                make_memory_instance("played_tie_newer", "Delta", 400, 300),
+                make_memory_instance("played_tie_older", "Charlie", 100, 300),
+                make_memory_instance("unplayed_new_a", "Same", 300, 0),
+            ],
+            config: InstancesConfig {
+                sort_by: InstancesSortBy::LastPlayed,
+                sort_order: SortOrder::Descending,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let desc_ids: Vec<&str> = mgr.sorted_instances().into_iter().map(|i| i.id()).collect();
+        assert_eq!(
+            desc_ids,
+            vec![
+                "played_recent",
+                "played_tie_newer",
+                "played_tie_older",
+                "played_old",
+                "unplayed_new_a",
+                "unplayed_new_b",
+                "unplayed_old",
+            ]
+        );
+
+        // Ascending order reverses played instances while keeping unplayed ones at the end.
+        mgr.config.sort_order = SortOrder::Ascending;
+        let asc_ids: Vec<&str> = mgr.sorted_instances().into_iter().map(|i| i.id()).collect();
+        assert_eq!(
+            asc_ids,
+            vec![
+                "played_old",
+                "played_tie_newer",
+                "played_tie_older",
+                "played_recent",
+                "unplayed_new_a",
+                "unplayed_new_b",
+                "unplayed_old",
+            ]
+        );
+    }
+
+    #[test]
+    fn test_sorted_instances_by_name_case_insensitive_and_tiebreakers() {
+        let mut mgr = InstanceManager {
+            instances: vec![
+                make_memory_instance("id_c", "charlie", 100, 0),
+                make_memory_instance("id_b2", "Beta", 200, 0),
+                make_memory_instance("id_a", "alpha", 300, 0),
+                make_memory_instance("id_b1", "beta", 50, 0),
+            ],
+            config: InstancesConfig {
+                sort_by: InstancesSortBy::Name,
+                sort_order: SortOrder::Ascending,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let asc_ids: Vec<&str> = mgr.sorted_instances().into_iter().map(|i| i.id()).collect();
+        assert_eq!(asc_ids, vec!["id_a", "id_b1", "id_b2", "id_c"]);
+
+        mgr.config.sort_order = SortOrder::Descending;
+        let desc_ids: Vec<&str> = mgr.sorted_instances().into_iter().map(|i| i.id()).collect();
+        assert_eq!(desc_ids, vec!["id_c", "id_b1", "id_b2", "id_a"]);
+    }
+
+    #[test]
+    fn test_sorted_instances_by_created_and_tiebreakers() {
+        let mut mgr = InstanceManager {
+            instances: vec![
+                make_memory_instance("id_tie_z", "Same", 200, 0),
+                make_memory_instance("id_old", "Oldest", 100, 0),
+                make_memory_instance("id_tie_b", "Bravo", 200, 0),
+                make_memory_instance("id_new", "Newest", 300, 0),
+                make_memory_instance("id_tie_a", "same", 200, 0),
+            ],
+            config: InstancesConfig {
+                sort_by: InstancesSortBy::Created,
+                sort_order: SortOrder::Descending,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let desc_ids: Vec<&str> = mgr.sorted_instances().into_iter().map(|i| i.id()).collect();
+        assert_eq!(
+            desc_ids,
+            vec!["id_new", "id_tie_b", "id_tie_a", "id_tie_z", "id_old"]
+        );
+
+        mgr.config.sort_order = SortOrder::Ascending;
+        let asc_ids: Vec<&str> = mgr.sorted_instances().into_iter().map(|i| i.id()).collect();
+        assert_eq!(
+            asc_ids,
+            vec!["id_old", "id_tie_b", "id_tie_a", "id_tie_z", "id_new"]
+        );
     }
 }

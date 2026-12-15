@@ -89,3 +89,59 @@ banner.update-banner > revealer > widget {
     background-color: color-mix(in srgb, var(--accent-bg-color) 15%, transparent);
 }
 
+/* Instance grid layout and card styles. */
+flowbox.instances-grid > flowboxchild {
+    padding: 0;
+    background: transparent;
+    border-radius: 14px;
+}
+
+.instance-card {
+    border-radius: 14px;
+    transition: background-color 150ms ease, box-shadow 150ms ease;
+}
+
+.instance-card:hover {
+    background-color: color-mix(in srgb, var(--card-bg-color) 92%,
+    var(--window-fg-color));
+}
+
+.instance-card.active {
+    box-shadow: inset 0 0 0 2px var(--accent-bg-color);
+}
+
+/* Pill badges for Minecraft version and mod loader on grid cards. */
+label.instance-badge {
+    padding: 2px 8px;
+    border-radius: 25565px;
+    font-weight: 600;
+}
+
+label.instance-badge.version {
+    background-color: color-mix(in srgb, var(--window-fg-color) 12%,
+    transparent);
+    color: color-mix(in srgb, var(--window-fg-color) 75%, transparent);
+}
+
+label.instance-badge.forge {
+    background-color: color-mix(in srgb, var(--warning-bg-color) 20%,
+    transparent);
+    color: var(--warning-color);
+}
+
+label.instance-badge.fabric {
+    background-color: color-mix(in srgb, var(--success-bg-color) 20%,
+    transparent);
+    color: var(--success-color);
+}
+
+label.instance-badge.neoforge {
+    background-color: color-mix(in srgb, var(--error-bg-color) 20%,
+    transparent);
+    color: var(--error-color);
+}
+
+label.instance-badge.quilt {
+    background-color: color-mix(in srgb, #9141ac 22%, transparent);
+    color: color-mix(in srgb, #c061cb 80%, var(--window-fg-color));
+}

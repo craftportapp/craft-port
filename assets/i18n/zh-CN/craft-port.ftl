@@ -765,6 +765,22 @@ instances-create-settings-title = 实例设置
 instances-list-description = 选择一个用于启动 Minecraft 的实例
 # Source: Instances
 instances-list-title = 实例
+# Source: Sort
+instances-menu-sort = 排序
+# Source: View Options
+instances-menu-view-options = 视图选项
+# Source: Ascending
+instances-sort-ascending = 升序
+# Source: Date Created
+instances-sort-created = 创建时间
+# Source: Descending
+instances-sort-descending = 降序
+# Source: Last Played
+instances-sort-last-played = 最近游玩
+# Source: Name
+instances-sort-name = 名称
+# Source: Launch instance
+instances-tooltip-launch = 启动实例
 # Source: Java { $major } installed
 java-install-success = Java { $major } 安装完成
 # Source: System
