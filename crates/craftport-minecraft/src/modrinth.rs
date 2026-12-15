@@ -1491,12 +1491,19 @@ mod tests {
         (request_line, body)
     }
 
+    fn no_proxy_client() -> reqwest::Client {
+        reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("create test client")
+    }
+
     #[tokio::test]
     async fn test_fetch_versions_by_sha1_empty_chunking_normalization_and_errors() {
         use tokio::io::AsyncWriteExt;
         use tokio::net::TcpListener;
 
-        let client = reqwest::Client::new();
+        let client = no_proxy_client();
 
         // Empty and whitespace-only inputs return empty without making HTTP requests.
         let empty = fetch_versions_by_sha1_with_base_url(&client, &[], "http://127.0.0.1:1")
@@ -1642,7 +1649,7 @@ mod tests {
         use tokio::io::AsyncWriteExt;
         use tokio::net::TcpListener;
 
-        let client = reqwest::Client::new();
+        let client = no_proxy_client();
 
         // Empty and whitespace-only hashes return empty without HTTP requests.
         let empty = fetch_latest_versions_with_base_url(

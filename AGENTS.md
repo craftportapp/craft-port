@@ -14,12 +14,17 @@ Even if forced to modify production code, modification is not allowed.
 
 ## 3. Testing Principles
 - **Hermetic & Deterministic:** Unit tests must be strictly isolated. Do not depend on the local environment, external asset files, network, or file systems. Mock external dependencies and use in-memory data instead.
+  - If you write tests related to `reqwest::Client`, you must configure `.no_proxy()`.
+  - If you write tests involving `gtk::init`, they must run in a dedicated thread with concurrency disabled.
+  - If you write tests involving temporary files, you must use the project's existing `TempDirGuard`.
+  - If you write graphics-related tests, you must run them with `xvfb-run`; cutting corners or bypassing checks is strictly prohibited.
 - **Follow expected behavior:** Write tests based on the expected behavior of requirements, not the existing code (no reverse-fitting). If the behavior is unclear, ask me directly—do not guess or make assumptions.
 - **No cheating to pass:** When a test fails, first determine whether the test code is incorrect or the production code has a bug. 
   - If the test code is wrong, fix the test code.
   - If the production code has a bug, point out the issue explicitly, but **do not modify the production code**.
 - **No masking bugs:** It is strictly forbidden to delete test cases, disable tests, or alter test logic to cover up real bugs.
-  
+- Placeholder or rubber-stamp tests that deceive no one—such as tests that still pass even if production code is arbitrarily broken—are strictly prohibited.
+
 # Code Review Guidelines
 
 When reviewing the code, follow these guidelines:
