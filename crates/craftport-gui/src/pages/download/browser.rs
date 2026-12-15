@@ -250,6 +250,7 @@ pub struct BrowserPage {
     state: LoadState,
     request_id: u64,
     icon_cache: Arc<IconCache>,
+    search_entry: gtk::SearchEntry,
 }
 
 pub struct BrowserInit {
@@ -264,6 +265,7 @@ pub struct BrowserInit {
 pub enum BrowserInput {
     HostChanged(ProjectHost),
     QueryChanged(String),
+    SetQuery(String),
     LoaderChanged(Option<String>),
     SortChanged(SearchIndex),
     PrevPage,
@@ -306,6 +308,14 @@ impl BrowserPage {
         match host {
             ProjectHost::Modrinth => total_count,
             ProjectHost::CurseForge => total_count.min(CURSEFORGE_MAX_RESULTS),
+        }
+    }
+
+    fn apply_query(&mut self, sender: &ComponentSender<Self>, query: String) {
+        let query = query.trim().to_string();
+        if self.filter.query != query {
+            self.filter.query = query;
+            self.spawn_search(sender, 0, false);
         }
     }
 
@@ -414,7 +424,8 @@ impl Component for BrowserPage {
                         set_orientation: gtk::Orientation::Horizontal,
                         set_spacing: 8,
 
-                        gtk::SearchEntry {
+                        #[local_ref]
+                        search_entry -> gtk::SearchEntry {
                             set_hexpand: true,
                             set_search_delay: 800,
                             #[watch]
@@ -700,7 +711,10 @@ impl Component for BrowserPage {
             state: LoadState::Idle,
             request_id: 0,
             icon_cache: init.icon_cache,
+            search_entry: gtk::SearchEntry::new(),
         };
+
+        let search_entry = &model.search_entry;
 
         let widgets = view_output!();
 
@@ -721,11 +735,14 @@ impl Component for BrowserPage {
                 }
             }
             BrowserInput::QueryChanged(query) => {
-                let query = query.trim().to_string();
-                if self.filter.query != query {
-                    self.filter.query = query;
-                    self.spawn_search(&sender, 0, false);
+                self.apply_query(&sender, query);
+            }
+            BrowserInput::SetQuery(query) => {
+                let trimmed = query.trim();
+                if self.search_entry.text() != trimmed {
+                    self.search_entry.set_text(trimmed);
                 }
+                self.apply_query(&sender, query);
             }
             BrowserInput::LoaderChanged(loader) => {
                 if self.filter.loader != loader {

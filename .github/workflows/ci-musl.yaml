@@ -56,4 +56,4 @@ jobs:
             -e CARGO_TARGET_DIR=/workspace/.ci-cache/target \
             -e CARGO_INCREMENTAL=0 \
             -e RUSTFLAGS="-Dwarnings -C target-feature=-crt-static" \
-            alpine:edge sh /workspace/.github/scripts/ci-alpine-musl.sh
+            alpine:3.25 sh /workspace/.github/scripts/ci-alpine-musl.sh

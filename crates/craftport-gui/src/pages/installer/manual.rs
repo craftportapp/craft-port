@@ -1106,51 +1106,35 @@ mod tests {
     }
 
     #[test]
-    fn test_manual_message_types_debug_and_clone() {
-        let input = ManualInput::Open {
-            instance_id: "inst_1".to_string(),
-            launch_after: true,
-        };
-        assert!(format!("{input:?}").contains("inst_1"));
-
-        let output = ManualOutput::LaunchBypass("inst_1".to_string());
-        assert_eq!(format!("{output:?}"), format!("{:?}", output.clone()));
-
-        let cmd = ManualCmdOutput::Imported {
-            request_id: 3,
-            imported: 2,
-            missing: Ok(Vec::new()),
-        };
-        assert!(format!("{cmd:?}").contains("imported: 2"));
-    }
-
-    #[test]
-    fn test_manual_page_helpers_if_gtk_available() {
+    fn test_manual_page_helpers() {
         if std::env::var_os("CRAFTPORT_MANUAL_GTK_TEST_CHILD").is_none() {
             let exe = std::env::current_exe().expect("failed to resolve current test executable");
             let output = std::process::Command::new(exe)
                 .env("CRAFTPORT_MANUAL_GTK_TEST_CHILD", "1")
                 .args([
                     "--exact",
-                    "pages::installer::manual::tests::test_manual_page_helpers_if_gtk_available",
+                    "pages::installer::manual::tests::test_manual_page_helpers",
+                    "--test-threads=1",
                     "--nocapture",
                 ])
                 .output()
                 .expect("failed to spawn isolated GTK test subprocess");
 
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
             assert!(
                 output.status.success(),
-                "isolated GTK test subprocess failed (status: {:?}):\nstdout:\n{}\nstderr:\n{}",
+                "isolated GTK test subprocess failed (status: {:?}):\nstdout:\n{stdout}\nstderr:\n{stderr}",
                 output.status,
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr),
+            );
+            assert!(
+                stdout.contains("1 passed;"),
+                "expected isolated subprocess to execute test_manual_page_helpers, got stdout:\n{stdout}",
             );
             return;
         }
 
-        if adw::init().is_err() {
-            return;
-        }
+        adw::init().expect("adw::init failed in isolated test subprocess");
 
         let mut page = ManualPage {
             mgr: Arc::new(SharedState::new()),

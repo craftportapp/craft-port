@@ -159,6 +159,8 @@ pub struct AppModel {
     current_page: NavPage,
     current_view: AppView,
     installer_return_to: AppView,
+    /// Record where to return from the download center
+    download_return_to: AppView,
     /// Used to pop up hint messages or errors below.
     toast_overlay: adw::ToastOverlay,
     home_page: Controller<HomePage>,
@@ -216,6 +218,12 @@ impl AppModel {
         menu.append_section(None, &tools);
         menu.append_section(None, &app_section);
     }
+    fn enter_download(&mut self) {
+        if self.current_view != AppView::Download {
+            self.download_return_to = self.current_view;
+        }
+        self.current_view = AppView::Download;
+    }
 }
 
 #[derive(Debug)]
@@ -229,6 +237,7 @@ pub enum AppMsg {
     OpenInstanceDetail(String),
     CloseInstanceDetail,
     OpenDownload,
+    OpenModDownload(String),
     CloseDownload,
     OpenVanillaInstaller(VersionEntry),
     CloseInstaller,
@@ -551,6 +560,7 @@ impl SimpleComponent for AppModel {
             .forward(sender.input_sender(), |msg| match msg {
                 InstanceDetailOutput::ShowToast(message) => AppMsg::ShowToast(message),
                 InstanceDetailOutput::Back => AppMsg::CloseInstanceDetail,
+                InstanceDetailOutput::OpenModDownload(query) => AppMsg::OpenModDownload(query),
             });
 
         let home_page = HomePage::builder()
@@ -687,6 +697,7 @@ impl SimpleComponent for AppModel {
             current_page: NavPage::Home,
             current_view: AppView::Main,
             installer_return_to: AppView::Main,
+            download_return_to: AppView::Main,
             toast_overlay,
             home_page,
             instances_page,
@@ -852,11 +863,19 @@ impl SimpleComponent for AppModel {
             }
             AppMsg::CloseInstanceDetail => self.current_view = AppView::Main,
             AppMsg::OpenDownload => {
-                self.current_view = AppView::Download;
+                self.enter_download();
                 self.download_page.emit(DownloadInput::Activate);
             }
 
-            AppMsg::CloseDownload => self.current_view = AppView::Main,
+            AppMsg::CloseDownload => {
+                self.current_view = self.download_return_to;
+                if self.download_return_to == AppView::InstanceDetail {
+                    self.instance_detail.emit(InstanceDetailInput::Navigate(
+                        // Full path
+                        crate::pages::instance_detail::NavPage::Mods,
+                    ));
+                }
+            }
             AppMsg::CloseInstaller => self.current_view = self.installer_return_to,
             AppMsg::InstanceCreated(instance, entry) => {
                 spawn_install(&self.tasks, *instance, entry, self.install_context());
@@ -1015,7 +1034,7 @@ impl SimpleComponent for AppModel {
             }
             AppMsg::OpenJavaDownload => {
                 self.download_page.emit(DownloadInput::OpenJava);
-                self.current_view = AppView::Download;
+                self.enter_download();
             }
             AppMsg::JavaRemoved(path) => {
                 self.instances.write().instances.iter_mut().for_each(|ins| {
@@ -1068,6 +1087,10 @@ impl SimpleComponent for AppModel {
             AppMsg::OpenTasks => {
                 self.current_page = NavPage::Tasks;
                 self.current_view = AppView::Main;
+            }
+            AppMsg::OpenModDownload(query) => {
+                self.download_page.emit(DownloadInput::OpenMods(query));
+                self.enter_download();
             }
         }
     }

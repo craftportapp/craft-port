@@ -698,24 +698,27 @@ mod tests {
                 .args([
                     "--exact",
                     "pages::installer::modpack_config::tests::test_modpack_page_logic",
+                    "--test-threads=1",
                     "--nocapture",
                 ])
                 .output()
                 .expect("failed to spawn isolated GTK test subprocess");
 
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
             assert!(
                 output.status.success(),
-                "isolated GTK test subprocess failed (status: {:?}):\nstdout:\n{}\nstderr:\n{}",
+                "isolated GTK test subprocess failed (status: {:?}):\nstdout:\n{stdout}\nstderr:\n{stderr}",
                 output.status,
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr),
+            );
+            assert!(
+                stdout.contains("1 passed;"),
+                "expected isolated subprocess to execute test_modpack_page_logic, got stdout:\n{stdout}",
             );
             return;
         }
 
-        if gtk::init().is_err() {
-            return;
-        }
+        gtk::init().expect("gtk::init failed in isolated test subprocess");
 
         let config = Arc::new(SharedState::new());
         let mgr = Arc::new(SharedState::<InstanceManager>::new());
@@ -736,7 +739,10 @@ mod tests {
         let mut page = ModpackPage {
             config,
             mgr,
-            client: reqwest::Client::new(),
+            client: reqwest::Client::builder()
+                .no_proxy()
+                .build()
+                .expect("create test client"),
             cache_dir: PathBuf::from("/tmp/cache"),
             source: None,
             default_name: "DefaultPack".to_string(),

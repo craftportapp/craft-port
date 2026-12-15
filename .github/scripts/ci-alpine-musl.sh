@@ -26,7 +26,8 @@ apk add \
     libadwaita-dev \
     openssl-dev \
     glib-dev \
-    libxml2-utils
+    libxml2-utils \
+    xvfb-run
 
 rustc --version
 cargo --version
@@ -34,5 +35,5 @@ cargo --version
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo build --workspace --verbose
-cargo test --workspace --verbose --no-fail-fast
-cargo test --workspace --all-features --verbose --no-fail-fast
+xvfb-run -a cargo test --workspace --verbose --no-fail-fast
+xvfb-run -a cargo test --workspace --all-features --verbose --no-fail-fast

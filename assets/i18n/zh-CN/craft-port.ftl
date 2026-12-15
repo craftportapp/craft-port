@@ -585,6 +585,10 @@ instance-mods-delete-dialog-cancel = 取消
 instance-mods-delete-dialog-confirm = 删除
 # Source: Delete Mods
 instance-mods-delete-dialog-heading = 删除模组
+# Source: Get Mods
+instance-mods-download = 获取模组
+# Source: Browse and download mods
+instance-mods-download-tooltip = 浏览并下载模组
 # Source: Import .jar files or drag and drop them here to install mods
 instance-mods-empty-description = 导入 .jar 文件或拖拽到此处以安装模组
 # Source: No Mods Installed

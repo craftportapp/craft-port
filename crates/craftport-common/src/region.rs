@@ -106,6 +106,8 @@ mod tests {
     fn test_is_mainland_china_fallback_deterministic() {
         let _lock = ENV_LOCK.lock().expect("Failed to lock ENV_LOCK");
         let _guard = EnvGuard::remove("CRAFT_PORT_REGION");
-        let _result: bool = is_mainland_china();
+        let first = is_mainland_china();
+        let second = is_mainland_china();
+        assert_eq!(first, second);
     }
 }

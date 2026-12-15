@@ -1975,13 +1975,20 @@ pub(crate) mod tests {
         (request_line, headers, body)
     }
 
+    fn no_proxy_client() -> reqwest::Client {
+        reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("create test client")
+    }
+
     #[tokio::test]
     async fn test_fetch_fingerprints_empty_missing_key_chunking_and_errors() {
         use tokio::io::AsyncWriteExt;
         use tokio::net::TcpListener;
 
         let _lock = ENV_LOCK.lock().await;
-        let client = reqwest::Client::new();
+        let client = no_proxy_client();
 
         // Empty slice succeeds immediately without checking API key or network.
         {
@@ -2122,7 +2129,7 @@ pub(crate) mod tests {
         use tokio::net::TcpListener;
 
         let _lock = ENV_LOCK.lock().await;
-        let client = reqwest::Client::new();
+        let client = no_proxy_client();
 
         // Empty mod_ids succeeds immediately without API key or network.
         {

@@ -118,6 +118,7 @@ pub enum DownloadInput {
         provider: JavaProvider,
     },
     OpenJava,
+    OpenMods(String),
     Activate,
     ImportModpack,
 }
@@ -373,6 +374,11 @@ impl SimpleComponent for DownloadPage {
                         let _ = sender.output(DownloadOutput::ImportModpack(path));
                     }
                 });
+            }
+            DownloadInput::OpenMods(query) => {
+                self.current_page = NavPage::Mod;
+                self.mod_page.emit(BrowserInput::SetQuery(query));
+                self.activate_current_page();
             }
         }
     }

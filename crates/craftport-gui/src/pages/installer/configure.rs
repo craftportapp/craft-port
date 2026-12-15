@@ -381,19 +381,21 @@ mod tests {
                 .output()
                 .expect("failed to spawn isolated GTK test subprocess");
 
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
             assert!(
                 output.status.success(),
-                "isolated GTK test subprocess failed (status: {:?}):\nstdout:\n{}\nstderr:\n{}",
+                "isolated GTK test subprocess failed (status: {:?}):\nstdout:\n{stdout}\nstderr:\n{stderr}",
                 output.status,
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr),
+            );
+            assert!(
+                stdout.contains("1 passed;"),
+                "expected isolated subprocess to execute test_configure_page_logic, got stdout:\n{stdout}",
             );
             return;
         }
 
-        if gtk::init().is_err() {
-            return;
-        }
+        gtk::init().expect("gtk::init failed in isolated test subprocess");
 
         let mgr = Arc::new(SharedState::<InstanceManager>::new());
         {
