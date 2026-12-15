@@ -10,7 +10,7 @@ use relm4::{SharedState, prelude::*};
 use tracing::error;
 
 use crate::{
-    pages::instances::{loader_badge_class, show_delete_instance_dialog},
+    pages::instances::{InstanceMenuAction, build_instance_menu, loader_badge_class},
     t,
 };
 
@@ -30,6 +30,7 @@ pub enum InstanceCardOutput {
     Select(String),
     Remove(String),
     OpenDetail(String),
+    Launch(String),
 }
 
 #[relm4::factory(pub)]
@@ -113,6 +114,21 @@ impl FactoryComponent for InstanceCard {
                 },
             },
 
+            // Top-left settings button
+            add_overlay = &gtk::Button {
+                set_icon_name: "emblem-system-symbolic",
+                set_css_classes: &["flat", "circular"],
+                set_halign: gtk::Align::Start,
+                set_valign: gtk::Align::Start,
+                set_margin_top: 6,
+                set_margin_start: 6,
+                #[watch]
+                set_tooltip_text: Some(&t!("list-tooltip-settings", "Instance settings")),
+                connect_clicked[sender, id = self.instance.id().to_owned()] => move |_| {
+                    let _ = sender.output(InstanceCardOutput::OpenDetail(id.clone()));
+                },
+            },
+
             // Top-right menu button
             // Use add_overlay to avoid stretching the overlay
             add_overlay = &gtk::MenuButton {
@@ -122,55 +138,22 @@ impl FactoryComponent for InstanceCard {
                 set_valign: gtk::Align::Start,
                 set_margin_top: 6,
                 set_margin_end: 6,
-                set_popover: Some(&card_menu),
-            },
-
-        },
-
-        #[name = "card_menu"]
-        gtk::Popover {
-            add_css_class: "folder-menu",
-            gtk::Box {
-                set_orientation: gtk::Orientation::Vertical,
-                set_spacing: 4,
-                set_margin_all: 6,
-
-                gtk::Button {
-                    add_css_class: "flat",
-                    connect_clicked[sender, card_menu, id = self.instance.id().to_owned()] => move |_| {
-                        card_menu.popdown();
-                        let _ = sender.output(InstanceCardOutput::OpenDetail(id.clone()));
-                    },
-                    adw::ButtonContent {
-                        set_halign: gtk::Align::Start,
-                        set_icon_name: "emblem-system-symbolic",
-                        #[watch]
-                        set_label: &t!("list-tooltip-settings", "Instance settings"),
-                    },
-                },
-
-                gtk::Button {
-                    add_css_class: "flat",
-                    add_css_class: "error",
-                    connect_clicked[
-                        card_menu,
-                        sender,
-                        card,
-                        id = self.instance.id().to_owned(),
-                        name = self.instance.config.name.clone(),
-                    ] => move |_| {
-                        card_menu.popdown();
+                set_popover: Some(&build_instance_menu(
+                    &card,
+                    self.instance.config.name.clone(),
+                    {
                         let sender = sender.clone();
-                        let id = id.clone();
-                        show_delete_instance_dialog(&card, &name, move || { let _ = sender.output(InstanceCardOutput::Remove(id.clone())); });
+                        let id = self.instance.id().to_owned();
+                        move |action| match action {
+                                InstanceMenuAction::Launch => {
+                                let _ = sender.output(InstanceCardOutput::Launch(id.clone()));
+                            }
+                                InstanceMenuAction::Remove => {
+                                let _ = sender.output(InstanceCardOutput::Remove(id.clone()));
+                            }
+                        }
                     },
-                    adw::ButtonContent {
-                        set_halign: gtk::Align::Start,
-                        set_icon_name: "user-trash-symbolic",
-                        #[watch]
-                        set_label: &t!("list-tooltip-remove", "Remove instance"),
-                    },
-                },
+                )),
             },
         },
     }
@@ -200,6 +183,7 @@ pub enum GridInput {
     SelectInstance(String),
     RemoveInstance(String),
     OpenDetail(String),
+    Launch(String),
     Refresh,
 }
 
@@ -213,6 +197,7 @@ pub struct GridPage {
 pub enum GridOutput {
     ShowToast(String),
     OpenDetail(String),
+    Launch(String),
 }
 
 impl GridPage {
@@ -224,7 +209,7 @@ impl GridPage {
         }
     }
 
-    fn rebuild_rows(&mut self) {
+    fn rebuild_cards(&mut self) {
         let instances = self.mgr.read();
         let active_id = instances.config.active_id.clone();
         let mut guard = self.instance_cards.guard();
@@ -256,7 +241,7 @@ impl SimpleComponent for GridPage {
             adw::Clamp {
                 set_maximum_size: 1360,
                 set_tightening_threshold: 1200,
-
+               // Tuning this parameter is so annoying, I'm done with it. Can any kind soul tune it for me? Thanks a ton!
                 #[local_ref]
                 instances_flow -> gtk::FlowBox {
                     add_css_class: "instances-grid",
@@ -284,6 +269,7 @@ impl SimpleComponent for GridPage {
                 InstanceCardOutput::Select(id) => GridInput::SelectInstance(id),
                 InstanceCardOutput::Remove(id) => GridInput::RemoveInstance(id),
                 InstanceCardOutput::OpenDetail(id) => GridInput::OpenDetail(id),
+                InstanceCardOutput::Launch(id) => GridInput::Launch(id),
             });
 
         init.config
@@ -296,7 +282,7 @@ impl SimpleComponent for GridPage {
             instance_cards,
         };
 
-        model.rebuild_rows();
+        model.rebuild_cards();
 
         let instances_flow = model.instance_cards.widget();
         let widgets = view_output!();
@@ -321,8 +307,8 @@ impl SimpleComponent for GridPage {
                 }
                 self.save_config(&sender);
 
-                for (i, row) in self.instance_cards.iter().enumerate() {
-                    let is_active = row.instance.id() == id;
+                for (i, cards) in self.instance_cards.iter().enumerate() {
+                    let is_active = cards.instance.id() == id;
                     self.instance_cards
                         .send(i, InstanceCardInput::SetActive(is_active));
                 }
@@ -339,14 +325,17 @@ impl SimpleComponent for GridPage {
                     return;
                 }
                 self.save_config(&sender);
-                self.rebuild_rows();
+                self.rebuild_cards();
             }
             GridInput::Refresh => {
-                self.rebuild_rows();
+                self.rebuild_cards();
             }
 
             GridInput::OpenDetail(id) => {
                 let _ = sender.output(GridOutput::OpenDetail(id));
+            }
+            GridInput::Launch(id) => {
+                let _ = sender.output(GridOutput::Launch(id));
             }
         }
     }

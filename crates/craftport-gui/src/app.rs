@@ -301,6 +301,7 @@ pub enum AppMsg {
     },
     OpenJavaDownload,
     LaunchBypass(String),
+    LaunchInstance(String),
     JavaScanFinished(Vec<JavaInstallation>),
     JavaRemoved(PathBuf),
     OpenLogsFolder,
@@ -645,6 +646,7 @@ impl SimpleComponent for AppModel {
             .forward(sender.input_sender(), |msg| match msg {
                 InstancesPageOutput::ShowToast(message) => AppMsg::ShowToast(message),
                 InstancesPageOutput::OpenDetail(id) => AppMsg::OpenInstanceDetail(id),
+                InstancesPageOutput::Launch(id) => AppMsg::LaunchInstance(id),
             });
 
         let accounts_page = AccountsPage::builder()
@@ -1119,6 +1121,23 @@ impl SimpleComponent for AppModel {
                 self.current_view = AppView::Main;
                 self.current_page = NavPage::Home;
                 self.home_page.emit(HomeInput::LaunchBypass(id));
+            }
+            AppMsg::LaunchInstance(id) => {
+                {
+                    let mut mgr = self.instances.write();
+                    if let Err(err) = mgr.set_active_instance(&id) {
+                        error!("Failed to select instance for launch: {err}");
+                        sender.input(AppMsg::ShowToast(err.to_i18n()));
+                        return;
+                    }
+                    if let Err(err) = mgr.save() {
+                        error!("Failed to save instances configuration: {err}");
+                        sender.input(AppMsg::ShowToast(err.to_i18n()));
+                    }
+                }
+                self.current_view = AppView::Main;
+                self.current_page = NavPage::Home;
+                self.home_page.emit(HomeInput::LaunchClicked);
             }
             AppMsg::JavaScanFinished(discovered) => {
                 let mut cfg = self.config.write();

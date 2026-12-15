@@ -68,6 +68,72 @@ fn show_delete_instance_dialog(
     dialog.present(Some(parent));
 }
 
+enum InstanceMenuAction {
+    Launch,
+    Remove,
+}
+
+/// Manual build + closures + `'static` everywhere, all in the name of abstraction.
+fn build_instance_menu(
+    parent: &(impl IsA<gtk::Widget> + Clone + 'static),
+    instance_name: String,
+    on_action: impl Fn(InstanceMenuAction) + 'static,
+) -> gtk::Popover {
+    let popover = gtk::Popover::new();
+    popover.add_css_class("folder-menu");
+
+    let menu_box = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    menu_box.set_margin_all(6);
+
+    let on_action = std::rc::Rc::new(on_action);
+
+    let launch_btn = gtk::Button::new();
+    launch_btn.add_css_class("flat");
+    launch_btn.set_child(Some(
+        &adw::ButtonContent::builder()
+            .halign(gtk::Align::Start)
+            .icon_name("media-playback-start-symbolic")
+            .label(t!("instances-tooltip-launch", "Launch instance"))
+            .build(),
+    ));
+    launch_btn.connect_clicked({
+        let popover = popover.clone();
+        let on_action = std::rc::Rc::clone(&on_action);
+        move |_| {
+            popover.popdown();
+            on_action(InstanceMenuAction::Launch);
+        }
+    });
+
+    let delete_btn = gtk::Button::new();
+    delete_btn.add_css_class("flat");
+    delete_btn.add_css_class("error");
+    delete_btn.set_child(Some(
+        &adw::ButtonContent::builder()
+            .halign(gtk::Align::Start)
+            .icon_name("user-trash-symbolic")
+            .label(t!("list-tooltip-remove", "Remove instance"))
+            .build(),
+    ));
+
+    delete_btn.connect_clicked({
+        let popover = popover.clone();
+        let parent = parent.clone();
+        move |_| {
+            popover.popdown();
+            let on_action = std::rc::Rc::clone(&on_action);
+            show_delete_instance_dialog(&parent, &instance_name, move || {
+                on_action(InstanceMenuAction::Remove);
+            });
+        }
+    });
+
+    menu_box.append(&launch_btn);
+    menu_box.append(&delete_btn);
+    popover.set_child(Some(&menu_box));
+    popover
+}
+
 pub struct InstancesPage {
     current_view: InstancesViewMode,
     list_page: Controller<ListPage>,
@@ -78,6 +144,7 @@ pub struct InstancesPage {
 pub enum InstancesPageOutput {
     ShowToast(String),
     OpenDetail(String),
+    Launch(String),
 }
 
 #[derive(Debug, Clone)]
@@ -85,6 +152,7 @@ pub enum InstancesPageInput {
     ChangeView(InstancesViewMode),
     ShowToast(String),
     OpenDetail(String),
+    Launch(String),
     Refresh,
 }
 
@@ -126,6 +194,7 @@ impl SimpleComponent for InstancesPage {
             .forward(sender.input_sender(), |msg| match msg {
                 ListOutput::ShowToast(message) => InstancesPageInput::ShowToast(message),
                 ListOutput::OpenDetail(id) => InstancesPageInput::OpenDetail(id),
+                ListOutput::Launch(id) => InstancesPageInput::Launch(id),
             });
 
         let grid_page = GridPage::builder()
@@ -136,6 +205,7 @@ impl SimpleComponent for InstancesPage {
             .forward(sender.input_sender(), |msg| match msg {
                 GridOutput::ShowToast(message) => InstancesPageInput::ShowToast(message),
                 GridOutput::OpenDetail(id) => InstancesPageInput::OpenDetail(id),
+                GridOutput::Launch(id) => InstancesPageInput::Launch(id),
             });
 
         let model = InstancesPage {
@@ -159,6 +229,9 @@ impl SimpleComponent for InstancesPage {
             }
             InstancesPageInput::OpenDetail(id) => {
                 let _ = sender.output(InstancesPageOutput::OpenDetail(id));
+            }
+            InstancesPageInput::Launch(id) => {
+                let _ = sender.output(InstancesPageOutput::Launch(id));
             }
             InstancesPageInput::Refresh => {}
         }

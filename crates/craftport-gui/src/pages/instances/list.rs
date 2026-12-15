@@ -10,7 +10,7 @@ use relm4::{SharedState, prelude::*};
 use tracing::error;
 
 use crate::{
-    pages::instances::{instance_icon, show_delete_instance_dialog},
+    pages::instances::{InstanceMenuAction, build_instance_menu, instance_icon},
     t,
 };
 
@@ -29,6 +29,7 @@ pub enum InstanceRowInput {
 pub enum InstanceRowOutput {
     Select(String),
     Remove(String),
+    Launch(String),
     OpenDetail(String),
 }
 
@@ -95,22 +96,26 @@ impl FactoryComponent for InstanceRow {
                     },
             },
 
-            add_suffix = &gtk::Button {
-                set_icon_name: "user-trash-symbolic",
+            add_suffix = &gtk::MenuButton {
+                set_icon_name: "view-more-symbolic",
                 set_valign: gtk::Align::Center,
                 add_css_class: "flat",
-                #[watch]
-                set_tooltip_text: Some(&t!("list-tooltip-remove","Remove instance")),
-                connect_clicked[
-                    sender,
-                    row,
-                    id = self.instance.id().to_owned(),
-                    name = self.instance.config.name.clone(),
-                ] => move |_| {
-                    let sender = sender.clone();
-                    let id = id.clone();
-                    show_delete_instance_dialog(&row, &name, move || { let _ = sender.output(InstanceRowOutput::Remove(id.clone())); });
-                },
+                set_popover: Some(&build_instance_menu(
+                    &row,
+                    self.instance.config.name.clone(),
+                    {
+                        let sender = sender.clone();
+                        let id = self.instance.id().to_owned();
+                        move |action| match action {
+                            InstanceMenuAction::Launch => {
+                                let _ = sender.output(InstanceRowOutput::Launch(id.clone()));
+                            }
+                            InstanceMenuAction::Remove => {
+                                let _ = sender.output(InstanceRowOutput::Remove(id.clone()));
+                            }
+                        }
+                    },
+                )),
             },
         },
     }
@@ -140,6 +145,7 @@ pub enum ListInput {
     SelectInstance(String),
     RemoveInstance(String),
     OpenDetail(String),
+    Launch(String),
     Refresh,
 }
 
@@ -153,6 +159,7 @@ pub struct ListPage {
 pub enum ListOutput {
     ShowToast(String),
     OpenDetail(String),
+    Launch(String),
 }
 
 impl ListPage {
@@ -220,6 +227,7 @@ impl SimpleComponent for ListPage {
                 InstanceRowOutput::Select(id) => ListInput::SelectInstance(id),
                 InstanceRowOutput::Remove(id) => ListInput::RemoveInstance(id),
                 InstanceRowOutput::OpenDetail(id) => ListInput::OpenDetail(id),
+                InstanceRowOutput::Launch(id) => ListInput::Launch(id),
             });
 
         init.config
@@ -283,6 +291,9 @@ impl SimpleComponent for ListPage {
 
             ListInput::OpenDetail(id) => {
                 let _ = sender.output(ListOutput::OpenDetail(id));
+            }
+            ListInput::Launch(id) => {
+                let _ = sender.output(ListOutput::Launch(id));
             }
         }
     }

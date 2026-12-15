@@ -1192,6 +1192,10 @@ impl Component for HomePage {
     fn update(&mut self, msg: Self::Input, sender: ComponentSender<Self>, _root: &Self::Root) {
         match msg {
             HomeInput::LaunchClicked => {
+                if self.stage.is_launching() {
+                    return;
+                }
+
                 self.launch(sender, LaunchOptions::default());
             }
             HomeInput::LaunchBypass(id) => {
