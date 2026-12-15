@@ -304,6 +304,7 @@ instance-mods-filter-enabled = Enabled
 instance-mods-import = Import
 instance-mods-import-dialog-title = Import Mods
 instance-mods-import-filter = Mod Files (*.jar, *.jar.disabled)
+instance-mods-import-tooltip = Import local mods (.jar, .jar.disabled)
 instance-mods-loading = Loading mods...
 instance-mods-no-match-description = Try adjusting your search or filter
 instance-mods-no-match-title = No Matching Mods

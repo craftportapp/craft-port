@@ -607,6 +607,8 @@ instance-mods-import = 导入
 instance-mods-import-dialog-title = 导入模组
 # Source: Mod Files (*.jar, *.jar.disabled)
 instance-mods-import-filter = 模组文件 (*.jar, *.jar.disabled)
+# Source: Import local mods (.jar, .jar.disabled)
+instance-mods-import-tooltip = 导入本地模组（.jar、.jar.disabled）
 # Source: Loading mods...
 instance-mods-loading = 正在加载模组...
 # Source: Try adjusting your search or filter

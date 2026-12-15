@@ -218,6 +218,12 @@ impl AppModel {
         menu.append_section(None, &tools);
         menu.append_section(None, &app_section);
     }
+    fn enter_download(&mut self) {
+        if self.current_view != AppView::Download {
+            self.download_return_to = self.current_view;
+        }
+        self.current_view = AppView::Download;
+    }
 }
 
 #[derive(Debug)]
@@ -857,8 +863,7 @@ impl SimpleComponent for AppModel {
             }
             AppMsg::CloseInstanceDetail => self.current_view = AppView::Main,
             AppMsg::OpenDownload => {
-                self.download_return_to = self.current_view;
-                self.current_view = AppView::Download;
+                self.enter_download();
                 self.download_page.emit(DownloadInput::Activate);
             }
 
@@ -1029,7 +1034,7 @@ impl SimpleComponent for AppModel {
             }
             AppMsg::OpenJavaDownload => {
                 self.download_page.emit(DownloadInput::OpenJava);
-                self.current_view = AppView::Download;
+                self.enter_download();
             }
             AppMsg::JavaRemoved(path) => {
                 self.instances.write().instances.iter_mut().for_each(|ins| {
@@ -1084,9 +1089,8 @@ impl SimpleComponent for AppModel {
                 self.current_view = AppView::Main;
             }
             AppMsg::OpenModDownload(query) => {
-                self.download_return_to = self.current_view;
                 self.download_page.emit(DownloadInput::OpenMods(query));
-                self.current_view = AppView::Download;
+                self.enter_download();
             }
         }
     }

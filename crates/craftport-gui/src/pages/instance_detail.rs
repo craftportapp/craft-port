@@ -244,6 +244,12 @@ impl SimpleComponent for InstanceDetail {
                                 sender.input(InstanceDetailInput::ImportMods);
                             },
 
+                            #[watch]
+                            set_tooltip_text: Some(&t!(
+                                "instance-mods-import-tooltip",
+                                "Import local mods (.jar, .jar.disabled)"
+                            )),
+
                             adw::ButtonContent {
                                 set_icon_name: "document-open-symbolic",
                                 #[watch]
