@@ -18,8 +18,7 @@ pub async fn set_secret(
     attr_val: &str,
     secret: &str,
 ) -> Result<(), KeyringError> {
-    let keyring = Keyring::new().await?;
-    ensure_unlocked(&keyring).await?;
+    let keyring = open_unlocked_keyring().await?;
     let attrs = [("service", SERVICE_NAME), (attr_key, attr_val)];
 
     keyring
@@ -30,8 +29,7 @@ pub async fn set_secret(
 }
 
 pub async fn get_secret(attr_key: &str, attr_val: &str) -> Result<Option<Vec<u8>>, KeyringError> {
-    let keyring = Keyring::new().await?;
-    ensure_unlocked(&keyring).await?;
+    let keyring = open_unlocked_keyring().await?;
     let attrs = [("service", SERVICE_NAME), (attr_key, attr_val)];
     let items = keyring.search_items(&attrs).await?;
     let Some(item) = items.into_iter().next() else {
@@ -43,18 +41,18 @@ pub async fn get_secret(attr_key: &str, attr_val: &str) -> Result<Option<Vec<u8>
 }
 
 pub async fn delete_secret(attr_key: &str, attr_val: &str) -> Result<(), KeyringError> {
-    let keyring = Keyring::new().await?;
-    ensure_unlocked(&keyring).await?;
+    let keyring = open_unlocked_keyring().await?;
     let attrs = [("service", SERVICE_NAME), (attr_key, attr_val)];
     keyring.delete(&attrs).await?;
     Ok(())
 }
 
-async fn ensure_unlocked(keyring: &Keyring) -> Result<(), KeyringError> {
+async fn open_unlocked_keyring() -> Result<Keyring, KeyringError> {
+    let keyring = Keyring::new().await?;
     if keyring.is_locked().await? {
         keyring.unlock().await?;
     }
-    Ok(())
+    Ok(keyring)
 }
 
 #[cfg(test)]
