@@ -1,9 +1,19 @@
 // SPDX-FileCopyrightText: 2026 The Craft Port Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::collections::BTreeMap;
+//! Doc: <https://support.modrinth.com/en/articles/8802351-modrinth-modpack-format-mrpack>
 
+use std::{
+    collections::{BTreeMap, HashSet},
+    fs::{self, File},
+    io::{self, BufReader, BufWriter, Write},
+    path::{Path, PathBuf},
+};
+
+use craftport_common::fs::TempDirGuard;
 use serde::{Deserialize, Serialize};
+use tracing::warn;
+use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 use crate::{
     MinecraftError, ProjectHost, Result,
@@ -38,6 +48,7 @@ pub struct MrpackFile {
     pub hashes: FileHashes,
     /// If omitted, the file is required on both client and server
     #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub env: Option<MrpackFileEnv>,
     #[serde(default)]
     pub downloads: Vec<String>,
@@ -64,11 +75,206 @@ pub struct MrpackIndex {
     pub version_id: String,
     pub name: String,
     #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
     #[serde(default)]
     pub files: Vec<MrpackFile>,
     #[serde(default)]
     pub dependencies: BTreeMap<String, String>,
+}
+
+impl MrpackIndex {
+    pub fn new(
+        name: String,
+        version_id: String,
+        summary: Option<String>,
+        game_version: &str,
+        loader: Option<&ModpackLoader>,
+        mut files: Vec<MrpackFile>,
+    ) -> Result<Self> {
+        let game_version = game_version.trim();
+        if game_version.is_empty() {
+            return Err(MinecraftError::ModpackEmptyDependencyVersion {
+                dependency: "minecraft".to_string(),
+            });
+        }
+
+        let mut dependencies = BTreeMap::new();
+        dependencies.insert("minecraft".to_string(), game_version.to_string());
+
+        if let Some(loader) = loader {
+            let (key, version) = match loader {
+                ModpackLoader::Fabric(v) => ("fabric-loader", v.trim()),
+                ModpackLoader::Quilt(v) => ("quilt-loader", v.trim()),
+                ModpackLoader::Forge(v) => ("forge", v.trim()),
+                ModpackLoader::NeoForge(v) => ("neoforge", v.trim()),
+            };
+            if version.is_empty() {
+                return Err(MinecraftError::ModpackEmptyDependencyVersion {
+                    dependency: key.to_string(),
+                });
+            }
+            dependencies.insert(key.to_string(), version.to_string());
+        }
+
+        for file in &mut files {
+            file.path = normalize_relative_path(&file.path)?;
+            if file.downloads.is_empty() || file.downloads.iter().any(|url| url.trim().is_empty()) {
+                return Err(MinecraftError::ModpackMissingDownloads {
+                    path: file.path.clone(),
+                });
+            }
+        }
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+
+        let summary = summary
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+
+        Ok(Self {
+            format_version: MRPACK_FORMAT_VERSION,
+            game: MRPACK_GAME.to_string(),
+            version_id: version_id.trim().to_string(),
+            name: name.trim().to_string(),
+            summary,
+            files,
+            dependencies,
+        })
+    }
+
+    /// Write mrpack file
+    pub fn write_to_zip(
+        &self,
+        output_path: &Path,
+        overrides: &[(String, PathBuf)],
+        mut on_progress: impl FnMut(u64, u64),
+    ) -> Result<()> {
+        let parent = output_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+
+        let indexed_paths: HashSet<String> = self
+            .files
+            .iter()
+            .map(|f| normalize_relative_path(&f.path))
+            .collect::<Result<_>>()?;
+
+        let mut normalized_overrides = Vec::with_capacity(overrides.len());
+        for (raw_rel, src_path) in overrides {
+            let rel = normalize_relative_path(raw_rel)?;
+            if indexed_paths.contains(&rel) {
+                warn!("Skipping override '{rel}' because it conflicts with an indexed file");
+                continue;
+            }
+            normalized_overrides.push((rel, src_path.as_path()));
+        }
+        normalized_overrides.sort_by(|(a, _), (b, _)| a.cmp(b));
+        normalized_overrides.dedup_by(|(a, _), (b, _)| a == b);
+
+        let tmp_dir = TempDirGuard::create_in(parent, "mrpack-export").map_err(|source| {
+            MinecraftError::Io {
+                path: parent.to_path_buf(),
+                source,
+            }
+        })?;
+        let tmp_path = tmp_dir.path().join("pack.mrpack");
+
+        let total = (normalized_overrides.len() as u64) + 1;
+        let mut done: u64 = 0;
+
+        let tmp_file = File::create(&tmp_path).map_err(|source| MinecraftError::Io {
+            path: tmp_path.clone(),
+            source,
+        })?;
+        let mut zip = ZipWriter::new(BufWriter::new(tmp_file));
+
+        let index_json = serde_json::to_vec_pretty(self)?;
+
+        // Slower than Zstd and worse than LZMA, yet Deflate is the English of compression—a 30-year-old relic that still owns ZIP, so we stick with it to keep other launchers from choking.
+        let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        zip.start_file(MRPACK_INDEX_FILE, deflated)
+            .map_err(|source| MinecraftError::Zip {
+                path: tmp_path.clone(),
+                source,
+            })?;
+        zip.write_all(&index_json)
+            .map_err(|source| MinecraftError::Io {
+                path: tmp_path.clone(),
+                source,
+            })?;
+        done += 1;
+        on_progress(done, total);
+
+        for (rel_path, src_path) in normalized_overrides {
+            // Use STORE (no compression) for already-compressed files to save time.
+            let is_compressed = Path::new(&rel_path)
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| {
+                    matches!(
+                        ext.to_ascii_lowercase().as_str(),
+                        "jar"
+                            | "zip"
+                            | "png"
+                            | "jpg"
+                            | "jpeg"
+                            | "webp"
+                            | "ogg"
+                            | "gz"
+                            | "xz"
+                            | "zst"
+                            | "mrpack"
+                    )
+                });
+            let method = if is_compressed {
+                CompressionMethod::Stored
+            } else {
+                CompressionMethod::Deflated
+            };
+            let options = SimpleFileOptions::default().compression_method(method);
+
+            let entry_name = format!("overrides/{rel_path}");
+            zip.start_file(&entry_name, options)
+                .map_err(|source| MinecraftError::Zip {
+                    path: tmp_path.clone(),
+                    source,
+                })?;
+
+            let src_file = File::open(src_path).map_err(|source| MinecraftError::Io {
+                path: src_path.to_path_buf(),
+                source,
+            })?;
+            let mut reader = BufReader::new(src_file);
+            io::copy(&mut reader, &mut zip).map_err(|source| MinecraftError::Io {
+                path: src_path.to_path_buf(),
+                source,
+            })?;
+
+            done += 1;
+            on_progress(done, total);
+        }
+
+        let writer = zip.finish().map_err(|source| MinecraftError::Zip {
+            path: tmp_path.clone(),
+            source,
+        })?;
+        let file = writer.into_inner().map_err(|err| MinecraftError::Io {
+            path: tmp_path.clone(),
+            source: err.into_error(),
+        })?;
+        file.sync_all().map_err(|source| MinecraftError::Io {
+            path: tmp_path.clone(),
+            source,
+        })?;
+
+        fs::rename(&tmp_path, output_path).map_err(|source| MinecraftError::Io {
+            path: output_path.to_path_buf(),
+            source,
+        })?;
+
+        Ok(())
+    }
 }
 
 fn parse_mrpack_dependencies(
