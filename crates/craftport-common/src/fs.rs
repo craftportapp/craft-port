@@ -315,6 +315,52 @@ mod tests {
     }
 
     #[test]
+    fn test_temp_file_guard_lifecycle_and_disarm() {
+        let root =
+            TempDirGuard::create_in_temp("file_guard_root").expect("failed to create root dir");
+        let target = root.path().join("pack.mrpack");
+
+        let guard_a = TempFileGuard::new(&target);
+        let guard_b = TempFileGuard::new(&target);
+
+        assert_ne!(guard_a.path(), guard_b.path());
+        assert_eq!(guard_a.path().parent(), target.parent());
+        assert_eq!(guard_b.path().parent(), target.parent());
+        assert!(
+            guard_a
+                .path()
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("pack.mrpack.tmp."))
+        );
+
+        // Dropping an active guard removes its backing file.
+        let path_a = guard_a.path().to_path_buf();
+        fs::write(&path_a, b"temporary payload").expect("failed to write temp file");
+        assert!(path_a.exists());
+        drop(guard_a);
+        assert!(!path_a.exists());
+
+        // Dropping a guard whose file was never created is a safe no-op.
+        let path_b = guard_b.path().to_path_buf();
+        assert!(!path_b.exists());
+        drop(guard_b);
+        assert!(!path_b.exists());
+
+        // Disarming prevents removal on drop.
+        let mut guard_c = TempFileGuard::new(&target);
+        let path_c = guard_c.path().to_path_buf();
+        fs::write(&path_c, b"persisted payload").expect("failed to write disarmed file");
+        guard_c.disarm();
+        drop(guard_c);
+        assert!(path_c.exists());
+        assert_eq!(
+            fs::read(&path_c).expect("failed to read disarmed file"),
+            b"persisted payload"
+        );
+    }
+
+    #[test]
     fn test_is_safe_relative_path() {
         for valid in [
             "file.txt",

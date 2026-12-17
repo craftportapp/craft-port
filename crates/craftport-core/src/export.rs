@@ -375,3 +375,634 @@ pub fn modpack_loader(instance: &Instance) -> Result<Option<ModpackLoader>> {
 
     Ok(Some(loader))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use craftport_common::fs::TempDirGuard;
+    use craftport_common::hash::sha1_hex;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+
+    fn create_test_instance(base_dir: &std::path::Path, id: &str) -> Instance {
+        Instance::new(id, "Test Pack", "1.21.1", base_dir).expect("should create test instance")
+    }
+
+    async fn read_http_post(stream: &mut TcpStream) -> (String, Vec<u8>) {
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 4096];
+        let header_end = loop {
+            let n = stream.read(&mut chunk).await.expect("read request chunk");
+            assert!(n > 0, "unexpected EOF while reading HTTP headers");
+            buf.extend_from_slice(&chunk[..n]);
+            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                break pos + 4;
+            }
+        };
+
+        let headers_str = String::from_utf8_lossy(&buf[..header_end]);
+        let req_line = headers_str.lines().next().unwrap_or_default().to_string();
+        let content_length: usize = headers_str
+            .lines()
+            .find_map(|line| {
+                let (k, v) = line.split_once(':')?;
+                k.eq_ignore_ascii_case("content-length")
+                    .then(|| v.trim().parse::<usize>().ok())
+                    .flatten()
+            })
+            .unwrap_or(0);
+
+        while buf.len() < header_end + content_length {
+            let n = stream.read(&mut chunk).await.expect("read request body");
+            assert!(n > 0, "unexpected EOF while reading HTTP body");
+            buf.extend_from_slice(&chunk[..n]);
+        }
+
+        let body = buf[header_end..header_end + content_length].to_vec();
+        (req_line, body)
+    }
+
+    #[test]
+    fn test_scan_instance_files_filtering_defaults_and_sorting() {
+        let temp = TempDirGuard::create_in_temp("export_scan").expect("create temp dir");
+        let instance = create_test_instance(temp.path(), "inst-1");
+
+        // Non-existent game_dir returns an empty list rather than an error.
+        assert!(
+            scan_instance_files(&instance)
+                .expect("scan missing dir should succeed")
+                .is_empty()
+        );
+
+        let root = instance.game_dir();
+        fs::create_dir_all(root).expect("create game_dir");
+
+        // Hard-excluded files and natives-* directory must not appear.
+        for file in [
+            "craftport.toml",
+            "loader.json",
+            ".abnormal",
+            crate::instance::INSTALL_MARK,
+            crate::manual::MANUAL_DOWNLOADS_FILE,
+            "inst-1.jar",
+            "inst-1.json",
+        ] {
+            fs::write(root.join(file), b"excluded").expect("write excluded file");
+        }
+        fs::create_dir_all(root.join("natives-linux-x86_64-gnu")).expect("create natives dir");
+
+        // Regular file with `natives-` prefix is NOT a natives dir, so it stays visible (unselected).
+        fs::write(root.join("natives-notes.txt"), b"hello").expect("write natives-notes.txt");
+
+        // Whitelisted dirs (default_selected == true)
+        for dir in [
+            "mods",
+            "config",
+            "defaultconfigs",
+            "resourcepacks",
+            "shaderpacks",
+            "kubejs",
+            "scripts",
+        ] {
+            fs::create_dir_all(root.join(dir)).expect("create whitelist dir");
+        }
+
+        // Non-whitelisted dirs (default_selected == false)
+        for dir in ["saves", "logs", "backups"] {
+            fs::create_dir_all(root.join(dir)).expect("create non-whitelist dir");
+        }
+
+        // Root-level regular files (default_selected == false)
+        fs::write(root.join("options.txt"), b"fov:90\n").expect("write options.txt");
+        fs::write(root.join("debugprofile.json"), b"{}").expect("write debugprofile.json");
+
+        // Symlinks (file and directory) must be skipped.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("options.txt"), root.join("link-file.txt"))
+                .expect("create file symlink");
+            std::os::unix::fs::symlink(root.join("config"), root.join("link-dir"))
+                .expect("create dir symlink");
+        }
+
+        let entries = scan_instance_files(&instance).expect("scan_instance_files should succeed");
+        assert_eq!(
+            entries,
+            vec![
+                ExportEntry {
+                    name: "backups".to_string(),
+                    is_dir: true,
+                    size: None,
+                    default_selected: false,
+                },
+                ExportEntry {
+                    name: "config".to_string(),
+                    is_dir: true,
+                    size: None,
+                    default_selected: true,
+                },
+                ExportEntry {
+                    name: "defaultconfigs".to_string(),
+                    is_dir: true,
+                    size: None,
+                    default_selected: true,
+                },
+                ExportEntry {
+                    name: "kubejs".to_string(),
+                    is_dir: true,
+                    size: None,
+                    default_selected: true,
+                },
+                ExportEntry {
+                    name: "logs".to_string(),
+                    is_dir: true,
+                    size: None,
+                    default_selected: false,
+                },
+                ExportEntry {
+                    name: "mods".to_string(),
+                    is_dir: true,
+                    size: None,
+                    default_selected: true,
+                },
+                ExportEntry {
+                    name: "resourcepacks".to_string(),
+                    is_dir: true,
+                    size: None,
+                    default_selected: true,
+                },
+                ExportEntry {
+                    name: "saves".to_string(),
+                    is_dir: true,
+                    size: None,
+                    default_selected: false,
+                },
+                ExportEntry {
+                    name: "scripts".to_string(),
+                    is_dir: true,
+                    size: None,
+                    default_selected: true,
+                },
+                ExportEntry {
+                    name: "shaderpacks".to_string(),
+                    is_dir: true,
+                    size: None,
+                    default_selected: true,
+                },
+                ExportEntry {
+                    name: "debugprofile.json".to_string(),
+                    is_dir: false,
+                    size: Some(2),
+                    default_selected: false,
+                },
+                ExportEntry {
+                    name: "natives-notes.txt".to_string(),
+                    is_dir: false,
+                    size: Some(5),
+                    default_selected: false,
+                },
+                ExportEntry {
+                    name: "options.txt".to_string(),
+                    is_dir: false,
+                    size: Some(7),
+                    default_selected: false,
+                },
+            ]
+        );
+
+        // A directory sharing a hard-excluded filename (e.g. `loader.json/`) is not excluded as a file.
+        let dir_case_inst = create_test_instance(temp.path(), "inst-2");
+        fs::create_dir_all(dir_case_inst.game_dir().join("loader.json"))
+            .expect("create loader.json dir");
+        let dir_entries = scan_instance_files(&dir_case_inst).expect("scan inst-2 should succeed");
+        assert_eq!(
+            dir_entries,
+            vec![ExportEntry {
+                name: "loader.json".to_string(),
+                is_dir: true,
+                size: None,
+                default_selected: false,
+            }]
+        );
+    }
+
+    #[test]
+    fn test_collect_export_files_routing_filtering_and_errors() {
+        let temp = TempDirGuard::create_in_temp("export_collect").expect("create temp dir");
+        let instance = create_test_instance(temp.path(), "inst-1");
+        let root = instance.game_dir();
+
+        fs::create_dir_all(root.join("mods/sub")).expect("create mods/sub");
+        fs::create_dir_all(root.join("config/nested")).expect("create config/nested");
+        fs::create_dir_all(root.join("natives-linux-x86_64-gnu")).expect("create natives dir");
+
+        // Hard-excluded entries
+        fs::write(root.join("craftport.toml"), b"cfg").expect("write craftport.toml");
+        fs::write(root.join("inst-1.jar"), b"client").expect("write client jar");
+        fs::write(root.join("inst-1.json"), b"{}").expect("write version json");
+        fs::write(root.join("natives-linux-x86_64-gnu/lib.so"), b"so").expect("write native lib");
+
+        // Regular root files (including a file prefixed with `natives-`, matching scan rules)
+        fs::write(root.join("options.txt"), b"fov:90").expect("write options.txt");
+        fs::write(root.join("natives-notes.txt"), b"notes").expect("write natives-notes.txt");
+
+        // Mods folder contents
+        fs::write(root.join("mods/sodium.jar"), b"sodium").expect("write sodium.jar");
+        fs::write(root.join("mods/IRIS.JAR"), b"iris").expect("write IRIS.JAR");
+        fs::write(root.join("mods/off.jar.disabled"), b"disabled").expect("write disabled mod");
+        fs::write(root.join("mods/OFF2.JAR.DISABLED"), b"disabled2")
+            .expect("write upper disabled mod");
+        fs::write(root.join("mods/sub/nested-off.jar.disabled"), b"disabled3")
+            .expect("write nested disabled mod");
+        fs::write(root.join("mods/readme.txt"), b"readme").expect("write mods readme");
+        fs::write(root.join("mods/sub/nested.jar"), b"nested").expect("write nested jar");
+
+        // Config folder contents
+        fs::write(root.join("config/z.toml"), b"z").expect("write z.toml");
+        fs::write(root.join("config/nested/a.json"), b"a").expect("write a.json");
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("options.txt"), root.join("top-link.txt"))
+                .expect("create top-level symlink");
+            std::os::unix::fs::symlink(root.join("options.txt"), root.join("config/link.txt"))
+                .expect("create nested symlink");
+            std::os::unix::fs::symlink(root.join("mods/sodium.jar"), root.join("mods/linked.jar"))
+                .expect("create mod symlink");
+        }
+
+        // Unsafe filenames must fail with CoreError::InvalidFileName.
+        for bad_name in ["../escape", "a/b", "", "."] {
+            let err = collect_export_files(&instance, &[bad_name.to_string()])
+                .expect_err("unsafe filename should fail");
+            assert!(
+                matches!(err, CoreError::InvalidFileName { ref name } if name == bad_name),
+                "unexpected error for '{bad_name}': {err:?}"
+            );
+        }
+
+        let selected = vec![
+            "mods".to_string(),
+            "mods".to_string(), // duplicate selection
+            "config".to_string(),
+            "options.txt".to_string(),
+            "natives-notes.txt".to_string(),
+            "missing-entry".to_string(),
+            "craftport.toml".to_string(),
+            "inst-1.jar".to_string(),
+            "inst-1.json".to_string(),
+            "natives-linux-x86_64-gnu".to_string(),
+            "top-link.txt".to_string(),
+        ];
+
+        let collected =
+            collect_export_files(&instance, &selected).expect("collect_export_files should pass");
+
+        assert_eq!(
+            collected.mods,
+            vec![
+                ("mods/IRIS.JAR".to_string(), root.join("mods/IRIS.JAR")),
+                ("mods/sodium.jar".to_string(), root.join("mods/sodium.jar")),
+            ]
+        );
+        assert_eq!(
+            collected.overrides,
+            vec![
+                (
+                    "config/nested/a.json".to_string(),
+                    root.join("config/nested/a.json")
+                ),
+                ("config/z.toml".to_string(), root.join("config/z.toml")),
+                ("mods/readme.txt".to_string(), root.join("mods/readme.txt")),
+                (
+                    "mods/sub/nested.jar".to_string(),
+                    root.join("mods/sub/nested.jar")
+                ),
+                (
+                    "natives-notes.txt".to_string(),
+                    root.join("natives-notes.txt")
+                ),
+                ("options.txt".to_string(), root.join("options.txt")),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn test_resolve_export_mods_with_base_url_matching_fallback_and_errors() {
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("build test reqwest client");
+
+        // Empty input short-circuits without performing any HTTP request.
+        let empty = resolve_export_mods_with_base_url(&client, Vec::new(), "http://127.0.0.1:1")
+            .await
+            .expect("empty mods should succeed");
+        assert_eq!(empty, ResolvedMods::default());
+
+        let temp = TempDirGuard::create_in_temp("export_resolve").expect("create temp dir");
+        let mods_dir = temp.path().join("mods");
+        fs::create_dir_all(&mods_dir).expect("create mods dir");
+
+        let ok_bytes = b"matched-mod-payload";
+        let bad_size_bytes = b"bad-size-mod";
+        let no_url_bytes = b"no-url-mod";
+        let no_sha512_bytes = b"no-sha512-mod";
+        let wrong_file_sha_bytes = b"wrong-file-sha-mod";
+        let local_only_bytes = b"local-only-mod";
+
+        let ok_path = mods_dir.join("ok.jar");
+        let ok_copy_path = mods_dir.join("ok-copy.jar");
+        let bad_size_path = mods_dir.join("bad-size.jar");
+        let no_url_path = mods_dir.join("no-url.jar");
+        let no_sha512_path = mods_dir.join("no-sha512.jar");
+        let wrong_file_sha_path = mods_dir.join("wrong-file-sha.jar");
+        let local_only_path = mods_dir.join("local-only.jar");
+
+        fs::write(&ok_path, ok_bytes).expect("write ok.jar");
+        fs::write(&ok_copy_path, ok_bytes).expect("write ok-copy.jar");
+        fs::write(&bad_size_path, bad_size_bytes).expect("write bad-size.jar");
+        fs::write(&no_url_path, no_url_bytes).expect("write no-url.jar");
+        fs::write(&no_sha512_path, no_sha512_bytes).expect("write no-sha512.jar");
+        fs::write(&wrong_file_sha_path, wrong_file_sha_bytes).expect("write wrong-file-sha.jar");
+        fs::write(&local_only_path, local_only_bytes).expect("write local-only.jar");
+
+        let ok_sha1 = sha1_hex(ok_bytes);
+        let bad_size_sha1 = sha1_hex(bad_size_bytes);
+        let no_url_sha1 = sha1_hex(no_url_bytes);
+        let no_sha512_sha1 = sha1_hex(no_sha512_bytes);
+        let wrong_file_sha1 = sha1_hex(wrong_file_sha_bytes);
+
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock modrinth server");
+        let addr = listener.local_addr().expect("get local addr");
+
+        let resp_body = serde_json::json!({
+            ok_sha1.clone(): {
+                "id": "v-ok",
+                "project_id": "p-ok",
+                "name": "OK Mod",
+                "version_number": "1.0.0",
+                "date_published": "2026-01-01T00:00:00Z",
+                "downloads": 100,
+                "files": [
+                    {
+                        "hashes": {
+                            "sha1": "0000000000000000000000000000000000000000",
+                            "sha512": "other"
+                        },
+                        "url": "https://cdn.modrinth.com/wrong.jar",
+                        "filename": "wrong.jar",
+                        "primary": false,
+                        "size": 1
+                    },
+                    {
+                        "hashes": {
+                            "sha1": ok_sha1.to_ascii_uppercase(),
+                            "sha512": "  deadbeef512  "
+                        },
+                        "url": "  https://cdn.modrinth.com/ok.jar  ",
+                        "filename": "ok.jar",
+                        "primary": true,
+                        "size": ok_bytes.len() as u64
+                    }
+                ]
+            },
+            bad_size_sha1.clone(): {
+                "id": "v-size",
+                "project_id": "p-size",
+                "name": "Bad Size",
+                "version_number": "1.0.0",
+                "date_published": "2026-01-01T00:00:00Z",
+                "downloads": 10,
+                "files": [{
+                    "hashes": { "sha1": bad_size_sha1, "sha512": "aaa512" },
+                    "url": "https://cdn.modrinth.com/bad-size.jar",
+                    "filename": "bad-size.jar",
+                    "primary": true,
+                    "size": (bad_size_bytes.len() as u64) + 1
+                }]
+            },
+            no_url_sha1.clone(): {
+                "id": "v-url",
+                "project_id": "p-url",
+                "name": "No URL",
+                "version_number": "1.0.0",
+                "date_published": "2026-01-01T00:00:00Z",
+                "downloads": 10,
+                "files": [{
+                    "hashes": { "sha1": no_url_sha1, "sha512": "bbb512" },
+                    "url": "   ",
+                    "filename": "no-url.jar",
+                    "primary": true,
+                    "size": no_url_bytes.len() as u64
+                }]
+            },
+            no_sha512_sha1.clone(): {
+                "id": "v-512",
+                "project_id": "p-512",
+                "name": "No SHA512",
+                "version_number": "1.0.0",
+                "date_published": "2026-01-01T00:00:00Z",
+                "downloads": 10,
+                "files": [{
+                    "hashes": { "sha1": no_sha512_sha1, "sha512": "  " },
+                    "url": "https://cdn.modrinth.com/no-sha512.jar",
+                    "filename": "no-sha512.jar",
+                    "primary": true,
+                    "size": no_sha512_bytes.len() as u64
+                }]
+            },
+            wrong_file_sha1: {
+                "id": "v-mismatch",
+                "project_id": "p-mismatch",
+                "name": "Mismatch",
+                "version_number": "1.0.0",
+                "date_published": "2026-01-01T00:00:00Z",
+                "downloads": 10,
+                "files": [{
+                    "hashes": {
+                        "sha1": "ffffffffffffffffffffffffffffffffffffffff",
+                        "sha512": "ccc512"
+                    },
+                    "url": "https://cdn.modrinth.com/mismatch.jar",
+                    "filename": "mismatch.jar",
+                    "primary": true,
+                    "size": wrong_file_sha_bytes.len() as u64
+                }]
+            }
+        })
+        .to_string();
+
+        let server = tokio::spawn(async move {
+            // First request: 200 OK with mixed strict-match and fallback entries.
+            let (mut stream, _) = listener.accept().await.expect("accept first conn");
+            let (req_line, body) = read_http_post(&mut stream).await;
+            let parsed: serde_json::Value =
+                serde_json::from_slice(&body).expect("parse request json");
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                resp_body.len(),
+                resp_body
+            );
+            stream
+                .write_all(resp.as_bytes())
+                .await
+                .expect("write 200 response");
+
+            // Second request: 500 error propagation check.
+            let (mut err_stream, _) = listener.accept().await.expect("accept second conn");
+            let _ = read_http_post(&mut err_stream).await;
+            let err_resp = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            err_stream
+                .write_all(err_resp.as_bytes())
+                .await
+                .expect("write 500 response");
+
+            (req_line, parsed)
+        });
+
+        let base_url = format!("http://{addr}/v2");
+        let mods_input = vec![
+            ("mods/ok.jar".to_string(), ok_path.clone()),
+            ("mods/ok-copy.jar".to_string(), ok_copy_path),
+            ("mods/bad-size.jar".to_string(), bad_size_path.clone()),
+            ("mods/no-url.jar".to_string(), no_url_path.clone()),
+            ("mods/no-sha512.jar".to_string(), no_sha512_path.clone()),
+            (
+                "mods/wrong-file-sha.jar".to_string(),
+                wrong_file_sha_path.clone(),
+            ),
+            ("mods/local-only.jar".to_string(), local_only_path.clone()),
+        ];
+
+        let resolved = resolve_export_mods_with_base_url(&client, mods_input, &base_url)
+            .await
+            .expect("resolve_export_mods_with_base_url should succeed");
+
+        assert_eq!(
+            resolved.indexed,
+            vec![
+                MrpackFile {
+                    path: "mods/ok.jar".to_string(),
+                    hashes: FileHashes {
+                        sha1: Some(ok_sha1.clone()),
+                        sha512: Some("deadbeef512".to_string()),
+                    },
+                    env: None,
+                    downloads: vec!["https://cdn.modrinth.com/ok.jar".to_string()],
+                    file_size: ok_bytes.len() as u64,
+                },
+                MrpackFile {
+                    path: "mods/ok-copy.jar".to_string(),
+                    hashes: FileHashes {
+                        sha1: Some(ok_sha1),
+                        sha512: Some("deadbeef512".to_string()),
+                    },
+                    env: None,
+                    downloads: vec!["https://cdn.modrinth.com/ok.jar".to_string()],
+                    file_size: ok_bytes.len() as u64,
+                },
+            ]
+        );
+        assert_eq!(
+            resolved.fallback_overrides,
+            vec![
+                ("mods/bad-size.jar".to_string(), bad_size_path),
+                ("mods/no-url.jar".to_string(), no_url_path),
+                ("mods/no-sha512.jar".to_string(), no_sha512_path),
+                ("mods/wrong-file-sha.jar".to_string(), wrong_file_sha_path),
+                ("mods/local-only.jar".to_string(), local_only_path),
+            ]
+        );
+
+        // HTTP 500 error propagates as CoreError::Minecraft(MinecraftError::Http(_)).
+        let http_err = resolve_export_mods_with_base_url(
+            &client,
+            vec![("mods/ok.jar".to_string(), ok_path)],
+            &base_url,
+        )
+        .await
+        .expect_err("HTTP 500 should return an error");
+        assert!(matches!(
+            http_err,
+            CoreError::Minecraft(MinecraftError::Http(_))
+        ));
+
+        let (req_line, parsed) = server.await.expect("join mock server");
+        assert_eq!(req_line, "POST /v2/version_files HTTP/1.1");
+        assert_eq!(parsed["algorithm"], "sha1");
+
+        // Missing local mod file fails with CoreError::Io before hitting the network.
+        let missing_path = mods_dir.join("missing.jar");
+        let io_err = resolve_export_mods_with_base_url(
+            &client,
+            vec![("mods/missing.jar".to_string(), missing_path.clone())],
+            "http://127.0.0.1:1",
+        )
+        .await
+        .expect_err("missing mod file should fail with Io error");
+        assert!(matches!(io_err, CoreError::Io { ref path, .. } if path == &missing_path));
+    }
+
+    #[test]
+    fn test_modpack_loader_all_variants_and_missing_version() {
+        let temp = TempDirGuard::create_in_temp("export_loader").expect("create temp dir");
+        let mut instance = create_test_instance(temp.path(), "loader-test");
+
+        // Vanilla returns Ok(None) regardless of mod_loader_version.
+        instance.config.mod_loader = ModLoader::Vanilla;
+        instance.config.mod_loader_version = None;
+        assert_eq!(modpack_loader(&instance).expect("vanilla none"), None);
+        instance.config.mod_loader_version = Some("ignored".to_string());
+        assert_eq!(modpack_loader(&instance).expect("vanilla some"), None);
+
+        // All 4 mod loaders map and trim versions properly.
+        let cases = [
+            (
+                ModLoader::Fabric,
+                "fabric-loader",
+                ModpackLoader::Fabric("0.16.5".to_string()),
+            ),
+            (
+                ModLoader::Quilt,
+                "quilt-loader",
+                ModpackLoader::Quilt("0.16.5".to_string()),
+            ),
+            (
+                ModLoader::Forge,
+                "forge",
+                ModpackLoader::Forge("0.16.5".to_string()),
+            ),
+            (
+                ModLoader::NeoForge,
+                "neoforge",
+                ModpackLoader::NeoForge("0.16.5".to_string()),
+            ),
+        ];
+
+        for (loader, expected_key, expected_modpack_loader) in cases {
+            instance.config.mod_loader = loader;
+            instance.config.mod_loader_version = Some("  0.16.5  ".to_string());
+            assert_eq!(
+                modpack_loader(&instance).expect("valid loader version"),
+                Some(expected_modpack_loader)
+            );
+
+            for bad_ver in [None, Some(String::new()), Some("   ".to_string())] {
+                instance.config.mod_loader_version = bad_ver;
+                let err = modpack_loader(&instance).expect_err("missing loader version must fail");
+                assert!(
+                    matches!(
+                        err,
+                        CoreError::Minecraft(MinecraftError::ModpackEmptyDependencyVersion {
+                            ref dependency
+                        }) if dependency == expected_key
+                    ),
+                    "unexpected error for {expected_key}: {err:?}"
+                );
+            }
+        }
+    }
+}
