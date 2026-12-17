@@ -113,7 +113,7 @@ fn build_instance_menu(
     export_btn.set_child(Some(
         &adw::ButtonContent::builder()
             .halign(gtk::Align::Start)
-            .icon_name("document-save-as-symbolic")
+            .icon_name("package-x-generic-symbolic")
             .label(t!("instances-menu-export", "Export modpack"))
             .build(),
     ));
