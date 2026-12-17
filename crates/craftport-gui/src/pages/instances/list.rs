@@ -30,6 +30,7 @@ pub enum InstanceRowOutput {
     Select(String),
     Remove(String),
     Launch(String),
+    Export(String),
     OpenDetail(String),
 }
 
@@ -113,6 +114,9 @@ impl FactoryComponent for InstanceRow {
                             InstanceMenuAction::Remove => {
                                 let _ = sender.output(InstanceRowOutput::Remove(id.clone()));
                             }
+                            InstanceMenuAction::Export => {
+                                let _ = sender.output(InstanceRowOutput::Export(id.clone()));
+                            }
                         }
                     },
                 )),
@@ -146,6 +150,7 @@ pub enum ListInput {
     RemoveInstance(String),
     OpenDetail(String),
     Launch(String),
+    Export(String),
     Refresh,
 }
 
@@ -160,6 +165,7 @@ pub enum ListOutput {
     ShowToast(String),
     OpenDetail(String),
     Launch(String),
+    Export(String),
 }
 
 impl ListPage {
@@ -228,6 +234,7 @@ impl SimpleComponent for ListPage {
                 InstanceRowOutput::Remove(id) => ListInput::RemoveInstance(id),
                 InstanceRowOutput::OpenDetail(id) => ListInput::OpenDetail(id),
                 InstanceRowOutput::Launch(id) => ListInput::Launch(id),
+                InstanceRowOutput::Export(id) => ListInput::Export(id),
             });
 
         init.config
@@ -294,6 +301,9 @@ impl SimpleComponent for ListPage {
             }
             ListInput::Launch(id) => {
                 let _ = sender.output(ListOutput::Launch(id));
+            }
+            ListInput::Export(id) => {
+                let _ = sender.output(ListOutput::Export(id));
             }
         }
     }

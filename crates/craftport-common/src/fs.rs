@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 The Craft Port Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+//! I'd love to just code on the happy path, too—sadly, reality had other plans.
+
 use std::{
     io::Write,
     path::{Component, Path, PathBuf},
@@ -80,6 +82,42 @@ impl TempDirGuard {
 impl Drop for TempDirGuard {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+/// RAII guard that removes a temporary file when dropped.
+#[derive(Debug)]
+pub struct TempFileGuard {
+    path: PathBuf,
+    active: bool,
+}
+
+impl TempFileGuard {
+    pub fn new(target: &Path) -> Self {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let mut os = target.as_os_str().to_os_string();
+        os.push(format!(".tmp.{}.{seq}", std::process::id()));
+        Self {
+            path: PathBuf::from(os),
+            active: true,
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn disarm(&mut self) {
+        self.active = false;
+    }
+}
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        if self.active {
+            let _ = std::fs::remove_file(&self.path);
+        }
     }
 }
 
@@ -274,6 +312,52 @@ mod tests {
         assert_eq!(manual_guard.path(), manual_path.as_path());
         drop(manual_guard);
         assert!(!manual_path.exists());
+    }
+
+    #[test]
+    fn test_temp_file_guard_lifecycle_and_disarm() {
+        let root =
+            TempDirGuard::create_in_temp("file_guard_root").expect("failed to create root dir");
+        let target = root.path().join("pack.mrpack");
+
+        let guard_a = TempFileGuard::new(&target);
+        let guard_b = TempFileGuard::new(&target);
+
+        assert_ne!(guard_a.path(), guard_b.path());
+        assert_eq!(guard_a.path().parent(), target.parent());
+        assert_eq!(guard_b.path().parent(), target.parent());
+        assert!(
+            guard_a
+                .path()
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("pack.mrpack.tmp."))
+        );
+
+        // Dropping an active guard removes its backing file.
+        let path_a = guard_a.path().to_path_buf();
+        fs::write(&path_a, b"temporary payload").expect("failed to write temp file");
+        assert!(path_a.exists());
+        drop(guard_a);
+        assert!(!path_a.exists());
+
+        // Dropping a guard whose file was never created is a safe no-op.
+        let path_b = guard_b.path().to_path_buf();
+        assert!(!path_b.exists());
+        drop(guard_b);
+        assert!(!path_b.exists());
+
+        // Disarming prevents removal on drop.
+        let mut guard_c = TempFileGuard::new(&target);
+        let path_c = guard_c.path().to_path_buf();
+        fs::write(&path_c, b"persisted payload").expect("failed to write disarmed file");
+        guard_c.disarm();
+        drop(guard_c);
+        assert!(path_c.exists());
+        assert_eq!(
+            fs::read(&path_c).expect("failed to read disarmed file"),
+            b"persisted payload"
+        );
     }
 
     #[test]

@@ -313,6 +313,52 @@ download-navigation-page-resource-pack = 资源包
 download-navigation-page-shader = 光影
 # Source: Download Center
 download-page-title = 下载中心
+# Source: Back
+export-button-back = 返回
+# Source: Export
+export-button-confirm = 导出
+# Source: Folder
+export-entry-folder = 文件夹
+# Source: Name
+export-field-name = 名称
+# Source: Summary (Optional)
+export-field-summary = 简介（可选）
+# Source: Version
+export-field-version = 版本号
+# Source: Modrinth Modpack (*.mrpack)
+export-file-filter-mrpack = Modrinth 整合包 (*.mrpack)
+# Source: No exportable files found
+export-files-empty = 没有可导出的文件
+# Source: Reset
+export-files-reset = 重置
+# Source: Select All
+export-files-select-all = 全选
+# Source: Choose which files and folders to include in the modpack.
+export-group-files-desc = 选择要包含在整合包中的文件和文件夹。
+# Source: { $selected } of { $total } items selected
+export-group-files-desc-count = 已选 { $selected } / { $total } 项
+# Source: Files to Include
+export-group-files-title = 要包含的文件
+# Source: Modpack Information
+export-group-info-title = 整合包信息
+# Source: Instance Environment
+export-group-instance-title = 实例环境
+# Source: Game Version
+export-info-game-version = 游戏版本
+# Source: Mod Loader
+export-info-loader = 模组加载器
+# Source: Export Modpack
+export-page-title = 导出整合包
+# Source: Save Modpack
+export-save-dialog-title = 保存整合包
+# Source: Collecting files
+export-stage-collect = 正在收集文件
+# Source: Packaging .mrpack
+export-stage-package = 正在打包整合包
+# Source: Looking up mods on Modrinth
+export-stage-resolve-mods = 正在解析模组
+# Source: Exported { $name } successfully
+export-toast-success = 已成功导出 { $name }
 # Source: Failed to open browser: { $err }
 home-error-open-release-url = 打开浏览器失败：{ $err }
 # Source: Start Game
@@ -765,6 +811,8 @@ instances-create-settings-title = 实例设置
 instances-list-description = 选择一个用于启动 Minecraft 的实例
 # Source: Instances
 instances-list-title = 实例
+# Source: Export modpack
+instances-menu-export = 导出整合包
 # Source: Sort
 instances-menu-sort = 排序
 # Source: View Options
@@ -1087,6 +1135,8 @@ tasks-download-asset = 下载 { $name }
 tasks-empty-description = 下载和实例安装任务将显示在这里
 # Source: No Tasks
 tasks-empty-title = 暂无任务
+# Source: Export { $name }
+tasks-export-modpack = 导出 { $name }
 # Source: Finished
 tasks-group-finished = 已完成
 # Source: In Progress

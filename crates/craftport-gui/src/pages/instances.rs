@@ -71,6 +71,7 @@ fn show_delete_instance_dialog(
 enum InstanceMenuAction {
     Launch,
     Remove,
+    Export,
 }
 
 /// Manual build + closures + `'static` everywhere, all in the name of abstraction.
@@ -107,6 +108,26 @@ fn build_instance_menu(
         }
     });
 
+    let export_btn = gtk::Button::new();
+    export_btn.add_css_class("flat");
+    export_btn.set_child(Some(
+        &adw::ButtonContent::builder()
+            .halign(gtk::Align::Start)
+            .icon_name("package-x-generic-symbolic")
+            .label(t!("instances-menu-export", "Export modpack"))
+            .build(),
+    ));
+    export_btn.connect_clicked({
+        let popover_weak = popover.downgrade();
+        let on_action = std::rc::Rc::clone(&on_action);
+        move |_| {
+            if let Some(popover) = popover_weak.upgrade() {
+                popover.popdown();
+            }
+            on_action(InstanceMenuAction::Export);
+        }
+    });
+
     let delete_btn = gtk::Button::new();
     delete_btn.add_css_class("flat");
     delete_btn.add_css_class("error");
@@ -135,6 +156,7 @@ fn build_instance_menu(
     });
 
     menu_box.append(&launch_btn);
+    menu_box.append(&export_btn);
     menu_box.append(&delete_btn);
     popover.set_child(Some(&menu_box));
     popover
@@ -151,6 +173,7 @@ pub enum InstancesPageOutput {
     ShowToast(String),
     OpenDetail(String),
     Launch(String),
+    Export(String),
 }
 
 #[derive(Debug, Clone)]
@@ -159,6 +182,7 @@ pub enum InstancesPageInput {
     ShowToast(String),
     OpenDetail(String),
     Launch(String),
+    Export(String),
     Refresh,
 }
 
@@ -201,6 +225,7 @@ impl SimpleComponent for InstancesPage {
                 ListOutput::ShowToast(message) => InstancesPageInput::ShowToast(message),
                 ListOutput::OpenDetail(id) => InstancesPageInput::OpenDetail(id),
                 ListOutput::Launch(id) => InstancesPageInput::Launch(id),
+                ListOutput::Export(id) => InstancesPageInput::Export(id),
             });
 
         let grid_page = GridPage::builder()
@@ -212,6 +237,7 @@ impl SimpleComponent for InstancesPage {
                 GridOutput::ShowToast(message) => InstancesPageInput::ShowToast(message),
                 GridOutput::OpenDetail(id) => InstancesPageInput::OpenDetail(id),
                 GridOutput::Launch(id) => InstancesPageInput::Launch(id),
+                GridOutput::Export(id) => InstancesPageInput::Export(id),
             });
 
         let model = InstancesPage {
@@ -238,6 +264,9 @@ impl SimpleComponent for InstancesPage {
             }
             InstancesPageInput::Launch(id) => {
                 let _ = sender.output(InstancesPageOutput::Launch(id));
+            }
+            InstancesPageInput::Export(id) => {
+                let _ = sender.output(InstancesPageOutput::Export(id));
             }
             InstancesPageInput::Refresh => {}
         }

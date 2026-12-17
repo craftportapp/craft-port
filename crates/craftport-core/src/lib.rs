@@ -5,6 +5,7 @@ pub mod config;
 pub mod crash;
 pub mod dirs;
 pub mod error;
+pub mod export;
 pub mod gpu;
 pub mod instance;
 pub mod java;
