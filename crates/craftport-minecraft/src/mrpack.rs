@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use craftport_common::fs::TempDirGuard;
+use craftport_common::fs::TempFileGuard;
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
@@ -123,13 +123,20 @@ impl MrpackIndex {
 
         for file in &mut files {
             file.path = normalize_relative_path(&file.path)?;
-            if file.downloads.is_empty() || file.downloads.iter().any(|url| url.trim().is_empty()) {
+            for url in &mut file.downloads {
+                let trimmed = url.trim();
+                if trimmed.len() != url.len() {
+                    *url = trimmed.to_string();
+                }
+            }
+            if file.downloads.is_empty() || file.downloads.iter().any(String::is_empty) {
                 return Err(MinecraftError::ModpackMissingDownloads {
                     path: file.path.clone(),
                 });
             }
         }
         files.sort_by(|a, b| a.path.cmp(&b.path));
+        files.dedup_by(|a, b| a.path == b.path);
 
         let summary = summary
             .map(|s| s.trim().to_string())
@@ -153,11 +160,6 @@ impl MrpackIndex {
         overrides: &[(String, PathBuf)],
         mut on_progress: impl FnMut(u64, u64),
     ) -> Result<()> {
-        let parent = output_path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
-
         let indexed_paths: HashSet<String> = self
             .files
             .iter()
@@ -176,13 +178,16 @@ impl MrpackIndex {
         normalized_overrides.sort_by(|(a, _), (b, _)| a.cmp(b));
         normalized_overrides.dedup_by(|(a, _), (b, _)| a == b);
 
-        let tmp_dir = TempDirGuard::create_in(parent, "mrpack-export").map_err(|source| {
-            MinecraftError::Io {
+        if let Some(parent) = output_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            fs::create_dir_all(parent).map_err(|source| MinecraftError::Io {
                 path: parent.to_path_buf(),
                 source,
-            }
-        })?;
-        let tmp_path = tmp_dir.path().join("pack.mrpack");
+            })?;
+        }
+
+        // Flatpak does not allow the creation of subfolders, use TempFileGuard
+        let mut tmp_guard = TempFileGuard::new(output_path);
+        let tmp_path = tmp_guard.path().to_path_buf();
 
         let total = (normalized_overrides.len() as u64) + 1;
         let mut done: u64 = 0;
@@ -261,10 +266,14 @@ impl MrpackIndex {
             source,
         })?;
 
+        drop(file);
+
         fs::rename(&tmp_path, output_path).map_err(|source| MinecraftError::Io {
             path: output_path.to_path_buf(),
             source,
         })?;
+
+        tmp_guard.disarm();
 
         Ok(())
     }

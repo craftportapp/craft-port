@@ -4,7 +4,6 @@
 use std::collections::HashSet;
 use std::{path::PathBuf, sync::Arc};
 
-use craftport_common::platform::is_flatpak;
 use craftport_common::string::format_bytes;
 use craftport_core::ModLoader;
 use craftport_core::export::scan_instance_files;
@@ -245,17 +244,11 @@ impl ExportPage {
             let Ok(file) = res else {
                 return;
             };
-            let Some(mut dest) = file.path() else {
+            let Some(dest) = file.path() else {
                 return;
             };
 
-            let has_mrpack_ext = dest
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("mrpack"));
-            if !has_mrpack_ext && !is_flatpak() {
-                dest.as_mut_os_string().push(".mrpack");
-            }
+            // Do not append the .mrpack extension automatically.
 
             let _ = input_sender.send(ExportInput::SavePathChosen(dest));
         });

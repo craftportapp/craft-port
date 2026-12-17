@@ -85,6 +85,42 @@ impl Drop for TempDirGuard {
     }
 }
 
+/// RAII guard that removes a temporary file when dropped.
+#[derive(Debug)]
+pub struct TempFileGuard {
+    path: PathBuf,
+    active: bool,
+}
+
+impl TempFileGuard {
+    pub fn new(target: &Path) -> Self {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let mut os = target.as_os_str().to_os_string();
+        os.push(format!(".tmp.{}.{seq}", std::process::id()));
+        Self {
+            path: PathBuf::from(os),
+            active: true,
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn disarm(&mut self) {
+        self.active = false;
+    }
+}
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        if self.active {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
 /// Validates that `path` is a non-empty relative path without `..`, root, or prefix components.
 /// Performs purely lexical path-component inspection without touching the filesystem or resolving symlinks.
 pub fn is_safe_relative_path(path: &Path) -> bool {

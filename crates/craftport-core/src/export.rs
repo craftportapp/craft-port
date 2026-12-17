@@ -29,27 +29,16 @@ const HARD_EXCLUDED_FILES: &[&str] = &[
     crate::manual::MANUAL_DOWNLOADS_FILE,
 ];
 
-const DEFAULT_UNSELECTED_DIRS: &[&str] = &[
-    "saves",
-    "logs",
-    "crash-reports",
-    "screenshots",
-    ".fabric",
-    ".mixin.out",
-    "cache",
-    ".cache",
-    "downloads",
-];
-
-const DEFAULT_UNSELECTED_FILES: &[&str] = &[
-    "options.txt",
-    "servers.dat",
-    "servers.dat_old",
-    "usercache.json",
-    "usernamecache.json",
-    "realms_persistence.json",
-    "command_history.txt",
-    "launcher_profiles.json",
+/// Check the whitelist by default instead of the blacklist to avoid including junk files.
+/// Assume users of this feature aren't beginners, as novices generally won't use it anyway.
+const DEFAULT_SELECTED_DIRS: &[&str] = &[
+    "mods",
+    "config",
+    "defaultconfigs",
+    "resourcepacks",
+    "shaderpacks",
+    "kubejs",
+    "scripts",
 ];
 
 const NATIVES_DIR_PREFIX: &str = "natives-";
@@ -60,6 +49,14 @@ pub struct ExportEntry {
     pub is_dir: bool,
     pub size: Option<u64>,
     pub default_selected: bool,
+}
+
+fn is_hard_excluded_dir(name: &str) -> bool {
+    name.starts_with(NATIVES_DIR_PREFIX)
+}
+
+fn is_hard_excluded_file(name: &str, client_jar: &str, version_json: &str) -> bool {
+    HARD_EXCLUDED_FILES.contains(&name) || name == client_jar || name == version_json
 }
 
 pub fn scan_instance_files(instance: &Instance) -> Result<Vec<ExportEntry>> {
@@ -98,11 +95,11 @@ pub fn scan_instance_files(instance: &Instance) -> Result<Vec<ExportEntry>> {
         };
 
         if file_type.is_dir() {
-            if name.starts_with(NATIVES_DIR_PREFIX) {
+            if is_hard_excluded_dir(&name) {
                 // No need for natives dir
                 continue;
             }
-            let default_selected = !DEFAULT_UNSELECTED_DIRS.contains(&name.as_str());
+            let default_selected = DEFAULT_SELECTED_DIRS.contains(&name.as_str());
             entries.push(ExportEntry {
                 name,
                 is_dir: true,
@@ -110,22 +107,19 @@ pub fn scan_instance_files(instance: &Instance) -> Result<Vec<ExportEntry>> {
                 default_selected,
             });
         } else if file_type.is_file() {
-            if HARD_EXCLUDED_FILES.contains(&name.as_str())
-                || name == client_jar
-                || name == version_json
-            {
+            if is_hard_excluded_file(&name, &client_jar, &version_json) {
                 continue;
             }
             let size = entry
                 .metadata()
                 .map_err(|source| CoreError::Io { path, source })?
                 .len();
-            let default_selected = !DEFAULT_UNSELECTED_FILES.contains(&name.as_str());
+
             entries.push(ExportEntry {
                 name,
                 is_dir: false,
                 size: Some(size),
-                default_selected,
+                default_selected: false, // Generally, files in the instance root directory don't need to be checked by default.
             });
         }
     }
@@ -157,14 +151,6 @@ pub fn collect_export_files(instance: &Instance, selected: &[String]) -> Result<
             return Err(CoreError::InvalidFileName { name: name.clone() });
         }
 
-        if name.starts_with(NATIVES_DIR_PREFIX)
-            || HARD_EXCLUDED_FILES.contains(&name.as_str())
-            || name == &client_jar
-            || name == &version_json
-        {
-            continue;
-        }
-
         let abs = root.join(name);
         let meta = match fs::symlink_metadata(&abs) {
             Ok(meta) => meta,
@@ -176,11 +162,14 @@ pub fn collect_export_files(instance: &Instance, selected: &[String]) -> Result<
         }
 
         if meta.is_file() {
+            if is_hard_excluded_file(name, &client_jar, &version_json) {
+                continue;
+            }
             let rel_path = normalize_relative_path(name)?;
             overrides.push((rel_path, abs));
             continue;
         }
-        if !meta.is_dir() {
+        if !meta.is_dir() || is_hard_excluded_dir(name) {
             continue;
         }
 
