@@ -3,6 +3,7 @@
 
 pub mod accounts;
 pub mod download;
+pub mod export;
 pub mod home;
 pub mod installer;
 pub mod instance_detail;

@@ -31,6 +31,7 @@ pub enum InstanceCardOutput {
     Remove(String),
     OpenDetail(String),
     Launch(String),
+    Export(String),
 }
 
 #[relm4::factory(pub)]
@@ -145,11 +146,14 @@ impl FactoryComponent for InstanceCard {
                         let sender = sender.clone();
                         let id = self.instance.id().to_owned();
                         move |action| match action {
-                                InstanceMenuAction::Launch => {
+                            InstanceMenuAction::Launch => {
                                 let _ = sender.output(InstanceCardOutput::Launch(id.clone()));
                             }
-                                InstanceMenuAction::Remove => {
+                            InstanceMenuAction::Remove => {
                                 let _ = sender.output(InstanceCardOutput::Remove(id.clone()));
+                            }
+                            InstanceMenuAction::Export => {
+                                let _ = sender.output(InstanceCardOutput::Export(id.clone()));
                             }
                         }
                     },
@@ -184,6 +188,7 @@ pub enum GridInput {
     RemoveInstance(String),
     OpenDetail(String),
     Launch(String),
+    Export(String),
     Refresh,
 }
 
@@ -198,6 +203,7 @@ pub enum GridOutput {
     ShowToast(String),
     OpenDetail(String),
     Launch(String),
+    Export(String),
 }
 
 impl GridPage {
@@ -270,6 +276,7 @@ impl SimpleComponent for GridPage {
                 InstanceCardOutput::Remove(id) => GridInput::RemoveInstance(id),
                 InstanceCardOutput::OpenDetail(id) => GridInput::OpenDetail(id),
                 InstanceCardOutput::Launch(id) => GridInput::Launch(id),
+                InstanceCardOutput::Export(id) => GridInput::Export(id),
             });
 
         init.config
@@ -336,6 +343,9 @@ impl SimpleComponent for GridPage {
             }
             GridInput::Launch(id) => {
                 let _ = sender.output(GridOutput::Launch(id));
+            }
+            GridInput::Export(id) => {
+                let _ = sender.output(GridOutput::Export(id));
             }
         }
     }

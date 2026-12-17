@@ -11,6 +11,7 @@ use craftport_minecraft::MinecraftError;
 use craftport_minecraft::ModpackLoader;
 use craftport_minecraft::modpack::normalize_relative_path;
 use craftport_minecraft::modrinth::FileHashes;
+use craftport_minecraft::modrinth::MODRINTH_API_BASE_URL;
 use craftport_minecraft::mrpack::MrpackFile;
 use tracing::warn;
 use walkdir::WalkDir;
@@ -257,9 +258,10 @@ struct HashedMod {
     size: u64,
 }
 
-pub async fn resolve_export_mods(
+async fn resolve_export_mods_with_base_url(
     client: &reqwest::Client,
     mods: Vec<(String, PathBuf)>,
+    base_url: &str,
 ) -> Result<ResolvedMods> {
     if mods.is_empty() {
         return Ok(ResolvedMods::default());
@@ -296,7 +298,10 @@ pub async fn resolve_export_mods(
     })??;
 
     let hashes: Vec<String> = hashed.iter().map(|item| item.sha1.clone()).collect();
-    let versions = craftport_minecraft::modrinth::fetch_versions_by_sha1(client, &hashes).await?;
+    let versions = craftport_minecraft::modrinth::fetch_versions_by_sha1_with_base_url(
+        client, &hashes, base_url,
+    )
+    .await?;
 
     let mut indexed = Vec::new();
     let mut fallback_overrides = Vec::new();
@@ -342,6 +347,13 @@ pub async fn resolve_export_mods(
         indexed,
         fallback_overrides,
     })
+}
+
+pub async fn resolve_export_mods(
+    client: &reqwest::Client,
+    mods: Vec<(String, PathBuf)>,
+) -> Result<ResolvedMods> {
+    resolve_export_mods_with_base_url(client, mods, MODRINTH_API_BASE_URL).await
 }
 
 pub fn modpack_loader(instance: &Instance) -> Result<Option<ModpackLoader>> {

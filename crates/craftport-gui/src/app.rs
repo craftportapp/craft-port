@@ -10,6 +10,7 @@ use std::{
 };
 
 use crate::{
+    export::{ExportRequest, spawn_mrpack_export},
     i18n::{LocalizeError, apply_language},
     icon_cache::IconCache,
     install::{
@@ -19,6 +20,7 @@ use crate::{
     pages::{
         accounts::{AccountsInit, AccountsOutput, AccountsPage},
         download::{DownloadInit, DownloadInput, DownloadOutput, DownloadPage},
+        export::{ExportInit, ExportInput, ExportOutput, ExportPage},
         home::{HomeInit, HomeInput, HomeOutput, HomePage},
         installer::{
             InstallerInit, InstallerInput, InstallerOutput, InstallerPage,
@@ -68,6 +70,7 @@ pub enum AppView {
     InstanceDetail,
     Download,
     Installer,
+    Export,
 }
 impl AppView {
     fn as_str(self) -> &'static str {
@@ -76,6 +79,7 @@ impl AppView {
             Self::InstanceDetail => "instance-detail",
             Self::Download => "download",
             Self::Installer => "installer",
+            Self::Export => "export",
         }
     }
 }
@@ -155,6 +159,7 @@ fn save_window_state(
     }
 }
 
+/// Yeah, he looks like a God object, but honestly? This is peak design. Got a better idea?
 pub struct AppModel {
     current_page: NavPage,
     current_view: AppView,
@@ -170,23 +175,22 @@ pub struct AppModel {
     tasks_page: Controller<TasksPage>,
     download_page: Controller<DownloadPage>,
     installer_page: Controller<InstallerPage>,
+    export_page: Controller<ExportPage>,
     ms_login: Controller<MsLoginDialog>,
 
     instance_detail: Controller<InstanceDetail>,
     stack: adw::ViewStack,
     primary_menu: gtk::gio::Menu,
 
-    #[allow(dead_code)]
     config: Arc<SharedState<LauncherConfig>>,
     #[allow(dead_code)]
     accounts: Arc<SharedState<AccountStore>>,
-    #[allow(dead_code)]
+
     instances: Arc<SharedState<InstanceManager>>,
 
     client: reqwest::Client,
     bulk_client: reqwest::Client,
 
-    #[allow(dead_code)]
     tasks: Arc<TaskManager>,
     dirs: LauncherDirs,
     active_install: Arc<Mutex<Option<String>>>,
@@ -312,6 +316,10 @@ pub enum AppMsg {
     ToggleInstancesView,
     SetInstancesSortBy(InstancesSortBy),
     SetInstancesSortOrder(SortOrder),
+
+    OpenExport(String),
+    CloseExport,
+    StartExport(Box<ExportRequest>),
 
     Refresh,
     Quit,
@@ -475,6 +483,7 @@ impl SimpleComponent for AppModel {
                     add_named[Some(AppView::InstanceDetail.as_str())] = model.instance_detail.widget(),
                     add_named[Some(AppView::Download.as_str())] = model.download_page.widget(),
                     add_named[Some(AppView::Installer.as_str())] = model.installer_page.widget(),
+                    add_named[Some(AppView::Export.as_str())] = model.export_page.widget(),
 
                     #[watch]
                     set_visible_child_name: model.current_view.as_str(),
@@ -649,6 +658,7 @@ impl SimpleComponent for AppModel {
                 InstancesPageOutput::ShowToast(message) => AppMsg::ShowToast(message),
                 InstancesPageOutput::OpenDetail(id) => AppMsg::OpenInstanceDetail(id),
                 InstancesPageOutput::Launch(id) => AppMsg::LaunchInstance(id),
+                InstancesPageOutput::Export(id) => AppMsg::OpenExport(id),
             });
 
         let accounts_page = AccountsPage::builder()
@@ -725,6 +735,17 @@ impl SimpleComponent for AppModel {
                     AppMsg::InstallModpack { id, name, source }
                 }
                 InstallerOutput::LaunchBypass(id) => AppMsg::LaunchBypass(id),
+            });
+
+        let export_page = ExportPage::builder()
+            .launch(ExportInit {
+                config: Arc::clone(&config_state),
+                mgr: Arc::clone(&instances_state),
+            })
+            .forward(sender.input_sender(), |msg| match msg {
+                ExportOutput::Back => AppMsg::CloseExport,
+                ExportOutput::StartExport(req) => AppMsg::StartExport(req),
+                ExportOutput::ShowToast(m) => AppMsg::ShowToast(m),
             });
 
         config_state.subscribe(sender.input_sender(), |_| AppMsg::Refresh);
@@ -815,6 +836,7 @@ impl SimpleComponent for AppModel {
             tasks_page,
             download_page,
             installer_page,
+            export_page,
             ms_login,
             instance_detail,
             stack: adw::ViewStack::new(),
@@ -1259,6 +1281,24 @@ impl SimpleComponent for AppModel {
                         sender.input(AppMsg::ShowToast(err.to_i18n()));
                     }
                 }
+            }
+
+            AppMsg::OpenExport(id) => {
+                self.export_page.emit(ExportInput::Open(id));
+                self.current_view = AppView::Export;
+            }
+            AppMsg::CloseExport => {
+                self.current_view = AppView::Main;
+            }
+            AppMsg::StartExport(req) => {
+                spawn_mrpack_export(
+                    &self.tasks,
+                    self.client.clone(),
+                    *req,
+                    sender.input_sender().clone(),
+                );
+                self.current_page = NavPage::Tasks;
+                self.current_view = AppView::Main;
             }
         }
     }
