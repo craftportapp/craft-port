@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 The Craft Port Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+//! I'd love to just code on the happy path, too—sadly, reality had other plans.
+
 use std::{
     io::Write,
     path::{Component, Path, PathBuf},

@@ -23,6 +23,10 @@ use crate::{
     modrinth::{FileHashes, SideSupport},
 };
 
+const STORED_EXTENSIONS: &[&str] = &[
+    "jar", "zip", "png", "jpg", "jpeg", "webp", "ogg", "gz", "xz", "zst", "mrpack",
+];
+
 pub const MRPACK_FORMAT_VERSION: u32 = 1;
 pub const MRPACK_INDEX_FILE: &str = "modrinth.index.json";
 pub const MRPACK_GAME: &str = "minecraft";
@@ -212,20 +216,9 @@ impl MrpackIndex {
                 .extension()
                 .and_then(|ext| ext.to_str())
                 .is_some_and(|ext| {
-                    matches!(
-                        ext.to_ascii_lowercase().as_str(),
-                        "jar"
-                            | "zip"
-                            | "png"
-                            | "jpg"
-                            | "jpeg"
-                            | "webp"
-                            | "ogg"
-                            | "gz"
-                            | "xz"
-                            | "zst"
-                            | "mrpack"
-                    )
+                    STORED_EXTENSIONS
+                        .iter()
+                        .any(|c| ext.eq_ignore_ascii_case(c))
                 });
             let method = if is_compressed {
                 CompressionMethod::Stored
