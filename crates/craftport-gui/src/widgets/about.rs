@@ -10,7 +10,7 @@ use crate::{APP_ID, t};
 
 pub fn show_about_dialog(parent: &impl IsA<gtk::Widget>, dirs: &LauncherDirs) {
     let dialog = adw::AboutDialog::builder()
-        .application_name("Craft Port")
+        .application_name(&t!("app-title", "Craft Port"))
         .application_icon(APP_ID)
         .developer_name("The Craft Port Authors")
         .version(env!("CARGO_PKG_VERSION"))

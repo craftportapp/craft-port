@@ -2678,6 +2678,15 @@ game_version = "1.20.4"
         let empty_assets = make_asset_index(None);
         inst_missing.ensure_language(Language::SimplifiedChinese, &empty_assets);
         assert!(!inst_missing.game_dir().join("options.txt").exists());
+
+        // 7. Initializes options.txt for UpsideDownEnglish with exact AssetIndex casing
+        let inst_ud = Instance::new("lang_ud", "UpsideDown", "1.21.1", temp.path())
+            .expect("create upside-down instance");
+        let ud_assets = make_asset_index(Some("minecraft/lang/en_ud.json"));
+        inst_ud.ensure_language(Language::UpsideDownEnglish, &ud_assets);
+        let content = fs::read_to_string(inst_ud.game_dir().join("options.txt"))
+            .expect("upside-down options.txt should be created");
+        assert_eq!(content, "lang:en_ud\n");
     }
 
     fn write_sample_loader_patch(instance: &Instance) {

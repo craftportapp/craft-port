@@ -476,6 +476,12 @@ pub fn run(check: bool) -> anyhow::Result<()> {
         let ftl_path = assets_dir.join(lang).join("craft-port.ftl");
         let content = if lang == &config.fallback_language {
             build_ftl_content(&entries, None, true)
+        } else if lang == "en-Qabs" {
+            let upside_down: BTreeMap<String, String> = entries
+                .iter()
+                .map(|(k, v)| (k.clone(), crate::upside_down::to_upside_down(v)))
+                .collect();
+            build_ftl_content(&upside_down, None, true)
         } else {
             let old_text = fs::read_to_string(&ftl_path).unwrap_or_default();
             build_ftl_content(&entries, Some(&old_text), false)
