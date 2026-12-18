@@ -394,9 +394,14 @@ impl Component for ExportPage {
                             adw::Spinner {},
                         },
 
-                        add_named[Some("empty")] = &adw::ActionRow {
-                            #[watch]
-                            set_title: &t!("export-files-empty", "No exportable files found"),
+                        add_named[Some("empty")] = &gtk::ListBox {
+                            set_selection_mode: gtk::SelectionMode::None,
+                            add_css_class: "boxed-list",
+
+                            append = &adw::ActionRow {
+                                #[watch]
+                                set_title: &t!("export-files-empty", "No exportable files found"),
+                            },
                         },
 
                         #[local_ref]
