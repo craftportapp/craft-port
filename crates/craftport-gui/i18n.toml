@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 fallback_language = "en-US"
-available_languages = ["zh-CN", "en-US", "en-Qabs"]
+available_languages = ["zh-CN", "en-US", "en-Qabs", "zh-Qabm"]
 
 [fluent]
 assets_dir = "../../assets/i18n"

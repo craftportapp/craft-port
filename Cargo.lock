@@ -1809,6 +1809,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "marspeak"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "273088179908ad1637f3711cdcd982298ea079501d0267b3354679096035c424"
+
+[[package]]
 name = "matchers"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3978,6 +3984,7 @@ dependencies = [
  "clap",
  "fluent-syntax",
  "heck",
+ "marspeak",
  "proc-macro2",
  "serde",
  "syn 2.0.119",

@@ -20,6 +20,8 @@ use serde::{Deserialize, Serialize};
 use syn::{Expr, Fields, Item, LitStr, Meta, Token, parse::Parser, punctuated::Punctuated};
 use walkdir::WalkDir;
 
+use crate::mars::build_martian_ftl;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct I18nConfig {
     pub fallback_language: String,
@@ -370,7 +372,7 @@ fn format_rust_code(code: &str) -> anyhow::Result<String> {
     Ok(String::from_utf8(output.stdout)?)
 }
 
-const FTL_HEADER: &str = "# SPDX-FileCopyrightText: 2026 The Craft Port Authors\n\
+pub const FTL_HEADER: &str = "# SPDX-FileCopyrightText: 2026 The Craft Port Authors\n\
                           # SPDX-License-Identifier: GPL-3.0-or-later\n\n";
 
 /// Build the FTL file content, automatically adding new keys and removing keys that no longer exist.
@@ -471,21 +473,28 @@ pub fn run(check: bool) -> anyhow::Result<()> {
     )?;
 
     let assets_dir = Path::new("crates/craftport-gui").join(&config.fluent.assets_dir);
+    let zh_cn_path = assets_dir.join("zh-CN").join("craft-port.ftl");
+    let zh_cn_old = fs::read_to_string(&zh_cn_path).unwrap_or_default();
+    let zh_cn_content = build_ftl_content(&entries, Some(&zh_cn_old), false)?;
 
     for lang in &config.available_languages {
         let ftl_path = assets_dir.join(lang).join("craft-port.ftl");
-        let content = if lang == &config.fallback_language {
-            build_ftl_content(&entries, None, true)
-        } else if lang == "en-Qabs" {
-            let upside_down: BTreeMap<String, String> = entries
-                .iter()
-                .map(|(k, v)| (k.clone(), crate::upside_down::to_upside_down(v)))
-                .collect();
-            build_ftl_content(&upside_down, None, true)
-        } else {
-            let old_text = fs::read_to_string(&ftl_path).unwrap_or_default();
-            build_ftl_content(&entries, Some(&old_text), false)
-        }?;
+        let content = match lang.as_str() {
+            l if l == config.fallback_language => build_ftl_content(&entries, None, true)?,
+            "en-Qabs" => {
+                let upside_down: BTreeMap<String, String> = entries
+                    .iter()
+                    .map(|(k, v)| (k.clone(), crate::upside_down::to_upside_down(v)))
+                    .collect();
+                build_ftl_content(&upside_down, None, true)?
+            }
+            "zh-CN" => zh_cn_content.clone(),
+            "zh-Qabm" => build_martian_ftl(&zh_cn_content)?,
+            _ => {
+                let old_text = fs::read_to_string(&ftl_path).unwrap_or_default();
+                build_ftl_content(&entries, Some(&old_text), false)?
+            }
+        };
         write_or_check(&ftl_path, &content, check)?;
     }
 

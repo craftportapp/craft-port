@@ -10,6 +10,7 @@ pub enum Language {
     English,
     SimplifiedChinese,
     UpsideDownEnglish,
+    MartianChinese,
     #[default]
     #[serde(other)]
     System,
@@ -21,6 +22,7 @@ impl Language {
         Self::English,
         Self::SimplifiedChinese,
         Self::UpsideDownEnglish,
+        Self::MartianChinese,
     ];
     pub fn tag(self) -> Option<&'static str> {
         match self {
@@ -28,6 +30,7 @@ impl Language {
             Self::English => Some("en-US"),
             Self::SimplifiedChinese => Some("zh-CN"),
             Self::UpsideDownEnglish => Some("en-Qabs"),
+            Self::MartianChinese => Some("zh-Qabm"),
         }
     }
 
@@ -37,6 +40,7 @@ impl Language {
             Self::English => 1,
             Self::SimplifiedChinese => 2,
             Self::UpsideDownEnglish => 3,
+            Self::MartianChinese => 4,
         }
     }
 
@@ -45,6 +49,7 @@ impl Language {
             1 => Self::English,
             2 => Self::SimplifiedChinese,
             3 => Self::UpsideDownEnglish,
+            4 => Self::MartianChinese,
             _ => Self::System,
         }
     }
@@ -53,6 +58,7 @@ impl Language {
             Language::English => None,
             Language::SimplifiedChinese => Some("zh_CN".to_string()),
             Language::UpsideDownEnglish => Some("en_UD".to_string()),
+            Language::MartianChinese => Some("zh_CN".to_string()), // Minecraft does not have Martian language.
             Language::System => {
                 let raw = sys_locale::get_locale()?;
                 locale_to_mojang(&raw)
@@ -75,6 +81,7 @@ pub fn locale_to_mojang(raw: &str) -> Option<String> {
         ("en", Some("Qabs"), _) => Some("en_UD".to_string()),
         ("en", _, None | Some("US")) => None,
         ("lzh", _, _) => Some("lzh".to_string()),
+        ("zh", Some("Qabm"), _) => Some("zh_CN".to_string()),
         ("zh", _, Some("HK" | "MO")) => Some("zh_HK".to_string()),
         ("zh", _, Some("TW")) | ("zh", Some("Hant"), _) => Some("zh_TW".to_string()),
         ("zh", _, Some("CN" | "SG")) | ("zh", Some("Hans"), _) => Some("zh_CN".to_string()),
@@ -103,6 +110,7 @@ mod tests {
         assert_eq!(Language::English.tag(), Some("en-US"));
         assert_eq!(Language::SimplifiedChinese.tag(), Some("zh-CN"));
         assert_eq!(Language::UpsideDownEnglish.tag(), Some("en-Qabs"));
+        assert_eq!(Language::MartianChinese.tag(), Some("zh-Qabm"));
     }
 
     #[test]
@@ -111,12 +119,14 @@ mod tests {
         assert_eq!(Language::English.to_index(), 1);
         assert_eq!(Language::SimplifiedChinese.to_index(), 2);
         assert_eq!(Language::UpsideDownEnglish.to_index(), 3);
+        assert_eq!(Language::MartianChinese.to_index(), 4);
 
         assert_eq!(Language::from_index(0), Language::System);
         assert_eq!(Language::from_index(1), Language::English);
         assert_eq!(Language::from_index(2), Language::SimplifiedChinese);
         assert_eq!(Language::from_index(3), Language::UpsideDownEnglish);
-        assert_eq!(Language::from_index(4), Language::System);
+        assert_eq!(Language::from_index(4), Language::MartianChinese);
+        assert_eq!(Language::from_index(5), Language::System);
         assert_eq!(Language::from_index(999), Language::System);
     }
 
@@ -139,6 +149,10 @@ mod tests {
             de("upside_down_english").expect("deserialize upside_down_english"),
             Language::UpsideDownEnglish
         );
+        assert_eq!(
+            de("martian_chinese").expect("deserialize martian_chinese"),
+            Language::MartianChinese
+        );
 
         // Unknown variants fallback to System via #[serde(other)]
         assert_eq!(
@@ -157,9 +171,10 @@ mod tests {
                 Language::English,
                 Language::SimplifiedChinese,
                 Language::UpsideDownEnglish,
+                Language::MartianChinese,
             ]
         );
-        assert_eq!(Language::ALL.len(), 4);
+        assert_eq!(Language::ALL.len(), 5);
         for (idx, &lang) in Language::ALL.iter().enumerate() {
             assert_eq!(lang.to_index(), idx as u32);
             assert_eq!(Language::from_index(idx as u32), lang);
@@ -176,6 +191,10 @@ mod tests {
         assert_eq!(
             Language::UpsideDownEnglish.to_mojang_code().as_deref(),
             Some("en_UD")
+        );
+        assert_eq!(
+            Language::MartianChinese.to_mojang_code().as_deref(),
+            Some("zh_CN")
         );
     }
 
@@ -197,6 +216,10 @@ mod tests {
 
         // Chinese variants and script fallbacks
         assert_eq!(locale_to_mojang("lzh").as_deref(), Some("lzh"));
+        assert_eq!(locale_to_mojang("zh-Qabm").as_deref(), Some("zh_CN"));
+        assert_eq!(locale_to_mojang("zh-Qabm-CN").as_deref(), Some("zh_CN"));
+        assert_eq!(locale_to_mojang("zh-Qabm-TW").as_deref(), Some("zh_CN"));
+        assert_eq!(locale_to_mojang("zh_Qabm.UTF-8").as_deref(), Some("zh_CN"));
         assert_eq!(locale_to_mojang("zh_HK").as_deref(), Some("zh_HK"));
         assert_eq!(locale_to_mojang("zh_MO.UTF-8").as_deref(), Some("zh_HK"));
         assert_eq!(locale_to_mojang("zh_TW.UTF-8").as_deref(), Some("zh_TW"));
