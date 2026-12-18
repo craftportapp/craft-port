@@ -114,6 +114,7 @@ impl SettingsPage {
             Language::English => "English (US)".to_string(),
             Language::SimplifiedChinese => "简体中文".to_string(),
             Language::UpsideDownEnglish => "(uʍoᗡ ǝpᴉsd∩) ɥsᴉꞁᵷuƎ".to_string(),
+            Language::MartianChinese => "吙☆攵 (簡伬φ攵)".to_string(),
         }
     }
 

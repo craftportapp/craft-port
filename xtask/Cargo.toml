@@ -13,3 +13,4 @@ toml = { workspace = true }
 anyhow = { workspace = true }
 fluent-syntax = { workspace = true }
 heck = { workspace = true }
+marspeak = { workspace = true }

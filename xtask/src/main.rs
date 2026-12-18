@@ -9,6 +9,7 @@ use crate::command::Cli;
 
 mod command;
 mod i18n;
+mod mars;
 mod upside_down;
 
 fn run() -> anyhow::Result<()> {

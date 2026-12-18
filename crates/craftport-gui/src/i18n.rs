@@ -26,15 +26,20 @@ pub static LANGUAGE_LOADER: LazyLock<FluentLanguageLoader> = LazyLock::new(|| {
 
 fn select_language(loader: &FluentLanguageLoader, requested: &[LanguageIdentifier]) {
     let fallback = loader.fallback_language();
+    let zh_cn: Option<LanguageIdentifier> = Language::SimplifiedChinese
+        .tag()
+        .and_then(|tag| tag.parse().ok());
+
     let normalized: Vec<LanguageIdentifier> = requested
         .iter()
         .map(|id| {
-            let is_upside_down = id.script.as_ref().is_some_and(|s| s.as_str() == "Qabs");
-            // Prevent `i18n_embed::select` from picking upside-down English due to lexicographical fallback.
-            if id.language.as_str() == "en" && !is_upside_down {
-                fallback.clone()
-            } else {
-                id.clone()
+            let script = id.script.as_ref().map(|s| s.as_str());
+            // Prevent `i18n_embed::select` from picking private-script variants (en-Qabs / zh-Qabm)
+            // due to lexicographical fallback.
+            match (id.language.as_str(), script) {
+                ("en", s) if s != Some("Qabs") => fallback.clone(),
+                ("zh", s) if s != Some("Qabm") => zh_cn.as_ref().unwrap_or(id).clone(),
+                _ => id.clone(),
             }
         })
         .collect();

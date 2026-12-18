@@ -10,6 +10,7 @@ pub enum Language {
     English,
     SimplifiedChinese,
     UpsideDownEnglish,
+    MartianChinese,
     #[default]
     #[serde(other)]
     System,
@@ -21,6 +22,7 @@ impl Language {
         Self::English,
         Self::SimplifiedChinese,
         Self::UpsideDownEnglish,
+        Self::MartianChinese,
     ];
     pub fn tag(self) -> Option<&'static str> {
         match self {
@@ -28,6 +30,7 @@ impl Language {
             Self::English => Some("en-US"),
             Self::SimplifiedChinese => Some("zh-CN"),
             Self::UpsideDownEnglish => Some("en-Qabs"),
+            Self::MartianChinese => Some("zh-Qabm"),
         }
     }
 
@@ -37,6 +40,7 @@ impl Language {
             Self::English => 1,
             Self::SimplifiedChinese => 2,
             Self::UpsideDownEnglish => 3,
+            Self::MartianChinese => 4,
         }
     }
 
@@ -45,6 +49,7 @@ impl Language {
             1 => Self::English,
             2 => Self::SimplifiedChinese,
             3 => Self::UpsideDownEnglish,
+            4 => Self::MartianChinese,
             _ => Self::System,
         }
     }
@@ -53,6 +58,7 @@ impl Language {
             Language::English => None,
             Language::SimplifiedChinese => Some("zh_CN".to_string()),
             Language::UpsideDownEnglish => Some("en_UD".to_string()),
+            Language::MartianChinese => Some("zh_CN".to_string()), // Minecraft does not have Martian language.
             Language::System => {
                 let raw = sys_locale::get_locale()?;
                 locale_to_mojang(&raw)
@@ -75,6 +81,7 @@ pub fn locale_to_mojang(raw: &str) -> Option<String> {
         ("en", Some("Qabs"), _) => Some("en_UD".to_string()),
         ("en", _, None | Some("US")) => None,
         ("lzh", _, _) => Some("lzh".to_string()),
+        ("zh", Some("Qabm"), _) => Some("zh_CN".to_string()),
         ("zh", _, Some("HK" | "MO")) => Some("zh_HK".to_string()),
         ("zh", _, Some("TW")) | ("zh", Some("Hant"), _) => Some("zh_TW".to_string()),
         ("zh", _, Some("CN" | "SG")) | ("zh", Some("Hans"), _) => Some("zh_CN".to_string()),
