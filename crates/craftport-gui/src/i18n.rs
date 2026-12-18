@@ -24,13 +24,31 @@ pub static LANGUAGE_LOADER: LazyLock<FluentLanguageLoader> = LazyLock::new(|| {
     loader
 });
 
+fn select_language(loader: &FluentLanguageLoader, requested: &[LanguageIdentifier]) {
+    let fallback = loader.fallback_language();
+    let normalized: Vec<LanguageIdentifier> = requested
+        .iter()
+        .map(|id| {
+            let is_upside_down = id.script.as_ref().is_some_and(|s| s.as_str() == "Qabs");
+            // Prevent `i18n_embed::select` from picking upside-down English due to lexicographical fallback.
+            if id.language.as_str() == "en" && !is_upside_down {
+                fallback.clone()
+            } else {
+                id.clone()
+            }
+        })
+        .collect();
+
+    let _ = i18n_embed::select(loader, &Localizations, &normalized);
+}
+
 pub fn apply_language(lang: Language) {
     let requested: Vec<LanguageIdentifier> = match lang.tag() {
         Some(tag) => tag.parse().into_iter().collect(),
         None => DesktopLanguageRequester::requested_languages(),
     };
 
-    let _ = i18n_embed::select(&*LANGUAGE_LOADER, &Localizations, &requested);
+    select_language(&LANGUAGE_LOADER, &requested);
 }
 
 pub trait LocalizeError {
@@ -137,10 +155,19 @@ mod tests {
     fn test_apply_language_all_variants() {
         // Use isolated loader instances so changing language does not race with or
         // mutate the global LANGUAGE_LOADER used by other tests.
-        for (lang, expected) in [
-            (Language::English, Some("Home")),
-            (Language::SimplifiedChinese, Some("首页")),
-            (Language::System, None),
+        for (lang, expected_home, expected_title) in [
+            (Language::English, Some("Home"), Some("Craft Port")),
+            (
+                Language::SimplifiedChinese,
+                Some("首页"),
+                Some("Craft Port"),
+            ),
+            (
+                Language::UpsideDownEnglish,
+                Some("ǝɯoH"),
+                Some("ʇɹoԀ ʇɟɐɹƆ"),
+            ),
+            (Language::System, None, None),
         ] {
             let requested: Vec<LanguageIdentifier> = match lang.tag() {
                 Some(tag) => tag.parse().into_iter().collect(),
@@ -153,14 +180,47 @@ mod tests {
             i18n_embed::select(&loader, &Localizations, &requested)
                 .expect("language selection should succeed");
 
-            let text = loader.get("navigation-page-home");
-            match expected {
-                Some(want) => assert_eq!(text, want),
+            let home_text = loader.get("navigation-page-home");
+            match expected_home {
+                Some(want) => assert_eq!(home_text, want),
                 None => assert!(
-                    text == "Home" || text == "首页",
-                    "unexpected system fallback text: {text}"
+                    home_text == "Home" || home_text == "首页" || home_text == "ǝɯoH",
+                    "unexpected system fallback text: {home_text}"
                 ),
             }
+
+            let title_text = loader.get("app-title");
+            match expected_title {
+                Some(want) => assert_eq!(title_text, want),
+                None => assert!(
+                    title_text == "Craft Port" || title_text == "ʇɹoԀ ʇɟɐɹƆ",
+                    "unexpected system fallback app title: {title_text}"
+                ),
+            }
+        }
+    }
+
+    #[test]
+    fn test_standard_english_locales_do_not_match_upside_down_english() {
+        for tag in ["en", "en-GB", "en-AU"] {
+            let requested: Vec<LanguageIdentifier> = vec![tag.parse().expect("valid lang tag")];
+            let loader = fluent_language_loader!();
+            loader
+                .load_fallback_language(&Localizations)
+                .expect("fallback en-US language should load");
+            i18n_embed::select(&loader, &Localizations, &requested)
+                .expect("language selection should succeed");
+
+            assert_eq!(
+                loader.get("navigation-page-home"),
+                "Home",
+                "locale '{tag}' should fall back to standard English, not en-Qabs"
+            );
+            assert_eq!(
+                loader.get("app-title"),
+                "Craft Port",
+                "locale '{tag}' should fall back to standard English, not en-Qabs"
+            );
         }
     }
 

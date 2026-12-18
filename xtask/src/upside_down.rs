@@ -114,3 +114,46 @@ pub fn to_upside_down(input: &str) -> String {
 
     segments.into_iter().rev().collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_to_upside_down_basic_text_and_symbols() {
+        assert_eq!(to_upside_down(""), "");
+        assert_eq!(to_upside_down("abc"), "ɔqɐ");
+        assert_eq!(to_upside_down("osxz"), "zxso");
+        assert_eq!(to_upside_down("HINOSXZ"), "ZXSONIH");
+        assert_eq!(to_upside_down("0123456789"), "68ㄥ9ϛㄣƐᘔƖ0");
+        assert_eq!(to_upside_down("(a)[b]<c>"), "<ɔ>[q](ɐ)");
+        assert_eq!(to_upside_down("Hello, world?!"), "¡¿pꞁɹoʍ 'oꞁꞁǝH");
+        assert_eq!(to_upside_down("Services & Mirrors…"), "⋯sɹoɹɹᴉW ⅋ sǝɔᴉʌɹǝS");
+        assert_eq!(to_upside_down("a_b'\"`^;."), "˙⸵⌄,„,q‾ɐ");
+    }
+
+    #[test]
+    fn test_to_upside_down_preserves_fluent_placeholders() {
+        assert_eq!(to_upside_down("Hello { $name }!"), "¡{ $name } oꞁꞁǝH");
+        assert_eq!(
+            to_upside_down("Deleted { $succeeded } mods, { $failed } failed"),
+            "pǝꞁᴉɐɟ { $failed } 'spoɯ { $succeeded } pǝʇǝꞁǝᗡ"
+        );
+        assert_eq!(to_upside_down("{ $a }{ $b }"), "{ $b }{ $a }");
+        assert_eq!(to_upside_down("{ $name } · Ready"), "ʎpɐǝᴚ · { $name }");
+    }
+
+    #[test]
+    fn test_to_upside_down_known_ui_strings() {
+        assert_eq!(to_upside_down("Craft Port"), "ʇɹoԀ ʇɟɐɹƆ");
+        assert_eq!(
+            to_upside_down("English (Upside Down)"),
+            "(uʍoᗡ ǝpᴉsd∩) ɥsᴉꞁᵷuƎ"
+        );
+        assert_eq!(to_upside_down("Home"), "ǝɯoH");
+        assert_eq!(
+            to_upside_down("Minecraft 1.17 – 1.20.4"),
+            "ㄣ˙0ᘔ˙Ɩ – ㄥƖ˙Ɩ ʇɟɐɹɔǝuᴉW"
+        );
+    }
+}

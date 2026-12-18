@@ -102,6 +102,7 @@ mod tests {
         assert_eq!(Language::System.tag(), None);
         assert_eq!(Language::English.tag(), Some("en-US"));
         assert_eq!(Language::SimplifiedChinese.tag(), Some("zh-CN"));
+        assert_eq!(Language::UpsideDownEnglish.tag(), Some("en-Qabs"));
     }
 
     #[test]
@@ -109,11 +110,13 @@ mod tests {
         assert_eq!(Language::System.to_index(), 0);
         assert_eq!(Language::English.to_index(), 1);
         assert_eq!(Language::SimplifiedChinese.to_index(), 2);
+        assert_eq!(Language::UpsideDownEnglish.to_index(), 3);
 
         assert_eq!(Language::from_index(0), Language::System);
         assert_eq!(Language::from_index(1), Language::English);
         assert_eq!(Language::from_index(2), Language::SimplifiedChinese);
-        assert_eq!(Language::from_index(3), Language::System);
+        assert_eq!(Language::from_index(3), Language::UpsideDownEnglish);
+        assert_eq!(Language::from_index(4), Language::System);
         assert_eq!(Language::from_index(999), Language::System);
     }
 
@@ -132,6 +135,10 @@ mod tests {
             de("simplified_chinese").expect("deserialize simplified_chinese"),
             Language::SimplifiedChinese
         );
+        assert_eq!(
+            de("upside_down_english").expect("deserialize upside_down_english"),
+            Language::UpsideDownEnglish
+        );
 
         // Unknown variants fallback to System via #[serde(other)]
         assert_eq!(
@@ -148,10 +155,11 @@ mod tests {
             &[
                 Language::System,
                 Language::English,
-                Language::SimplifiedChinese
+                Language::SimplifiedChinese,
+                Language::UpsideDownEnglish,
             ]
         );
-        assert_eq!(Language::ALL.len(), 3);
+        assert_eq!(Language::ALL.len(), 4);
         for (idx, &lang) in Language::ALL.iter().enumerate() {
             assert_eq!(lang.to_index(), idx as u32);
             assert_eq!(Language::from_index(idx as u32), lang);
@@ -165,10 +173,19 @@ mod tests {
             Language::SimplifiedChinese.to_mojang_code().as_deref(),
             Some("zh_CN")
         );
+        assert_eq!(
+            Language::UpsideDownEnglish.to_mojang_code().as_deref(),
+            Some("en_UD")
+        );
     }
 
     #[test]
     fn test_locale_to_mojang_conversions_and_edge_cases() {
+        // Upside-down English script subtag maps to Mojang's en_UD
+        assert_eq!(locale_to_mojang("en-Qabs").as_deref(), Some("en_UD"));
+        assert_eq!(locale_to_mojang("en-Qabs-US").as_deref(), Some("en_UD"));
+        assert_eq!(locale_to_mojang("en_Qabs.UTF-8").as_deref(), Some("en_UD"));
+
         // Default English locales return None (Minecraft defaults to en_us)
         assert_eq!(locale_to_mojang("en"), None);
         assert_eq!(locale_to_mojang("en_US"), None);

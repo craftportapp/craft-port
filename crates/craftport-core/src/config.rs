@@ -308,11 +308,7 @@ mod tests {
             ("MESA_GL_VERSION_OVERRIDE".to_string(), "4.6".to_string()),
         ]);
         for enable_offline in [false, true] {
-            for language in [
-                Language::System,
-                Language::English,
-                Language::SimplifiedChinese,
-            ] {
+            for &language in Language::ALL {
                 let config = LauncherConfig {
                     min_memory_mb: 2048,
                     max_memory_mb: 8192,

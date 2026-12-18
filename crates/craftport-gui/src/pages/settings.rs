@@ -1065,10 +1065,15 @@ mod tests {
         select_language(&mut cfg, 2);
         assert_eq!(cfg.language, Language::SimplifiedChinese);
 
+        select_language(&mut cfg, 3);
+        assert_eq!(cfg.language, Language::UpsideDownEnglish);
+
         select_language(&mut cfg, 0);
         assert_eq!(cfg.language, Language::System);
 
         // Out-of-bounds index falls back to System
+        select_language(&mut cfg, 4);
+        assert_eq!(cfg.language, Language::System);
         select_language(&mut cfg, 99);
         assert_eq!(cfg.language, Language::System);
     }
@@ -1090,6 +1095,10 @@ mod tests {
         assert_eq!(
             SettingsPage::language_label(Language::SimplifiedChinese),
             "简体中文"
+        );
+        assert_eq!(
+            SettingsPage::language_label(Language::UpsideDownEnglish),
+            "(uʍoᗡ ǝpᴉsd∩) ɥsᴉꞁᵷuƎ"
         );
         assert_eq!(SettingsPage::language_label(Language::System), "System");
     }
