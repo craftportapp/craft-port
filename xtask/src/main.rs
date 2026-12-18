@@ -9,6 +9,7 @@ use crate::command::Cli;
 
 mod command;
 mod i18n;
+mod upside_down;
 
 fn run() -> anyhow::Result<()> {
     let cli = Cli::parse();

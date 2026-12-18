@@ -83,6 +83,8 @@ app-menu-about = 关于
 app-menu-open-logs = 打开日志文件夹
 # Source: Main Menu
 app-menu-tooltip = 主菜单
+# Source: Craft Port
+app-title = Craft Port
 # Source: Downloading { $name }
 app-toast-asset-download-started = 正在下载 { $name }
 # Source: View Tasks

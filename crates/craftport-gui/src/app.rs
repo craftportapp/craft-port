@@ -336,7 +336,8 @@ impl SimpleComponent for AppModel {
     view! {
         #[root]
         adw::ApplicationWindow {
-            set_title: Some("Craft Port"),
+            #[watch]
+            set_title: Some(&t!("app-title","Craft Port")),
 
             add_controller = gtk::DropTarget::new(
                 gtk::glib::Type::INVALID,
@@ -376,8 +377,8 @@ impl SimpleComponent for AppModel {
                     add_named[Some(AppView::Main.as_str())] = &adw::NavigationSplitView {
                         #[wrap(Some)]
                         set_sidebar = &adw::NavigationPage {
-
-                            set_title: "Craft Port",
+                            #[watch]
+                            set_title: &t!("app-title","Craft Port"),
 
                             #[wrap(Some)]
                             set_child = &adw::ToolbarView {

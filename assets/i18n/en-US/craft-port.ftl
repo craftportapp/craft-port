@@ -42,6 +42,7 @@ app-manual-downloads-required-toast = Some modpack files require manual download
 app-menu-about = About
 app-menu-open-logs = Open Logs Folder
 app-menu-tooltip = Main Menu
+app-title = Craft Port
 app-toast-asset-download-started = Downloading { $name }
 app-toast-view-tasks = View Tasks
 auth-error-account-not-found = The account with UUID '{ $uuid }' does not exist

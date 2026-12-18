@@ -113,6 +113,7 @@ impl SettingsPage {
             Language::System => t!("language-system", "System"),
             Language::English => "English (US)".to_string(),
             Language::SimplifiedChinese => "简体中文".to_string(),
+            Language::UpsideDownEnglish => "(uʍoᗡ ǝpᴉsd∩) ɥsᴉꞁᵷuƎ".to_string(),
         }
     }
 
