@@ -2687,6 +2687,14 @@ game_version = "1.20.4"
         let content = fs::read_to_string(inst_ud.game_dir().join("options.txt"))
             .expect("upside-down options.txt should be created");
         assert_eq!(content, "lang:en_ud\n");
+
+        // 8. Initializes options.txt for MartianChinese falling back to Simplified Chinese
+        let inst_martian = Instance::new("lang_martian", "Martian", "1.21.1", temp.path())
+            .expect("create martian instance");
+        inst_martian.ensure_language(Language::MartianChinese, &modern_assets);
+        let content = fs::read_to_string(inst_martian.game_dir().join("options.txt"))
+            .expect("martian options.txt should be created");
+        assert_eq!(content, "lang:zh_cn\n");
     }
 
     fn write_sample_loader_patch(instance: &Instance) {

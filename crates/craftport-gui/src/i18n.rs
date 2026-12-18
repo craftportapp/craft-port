@@ -25,25 +25,30 @@ pub static LANGUAGE_LOADER: LazyLock<FluentLanguageLoader> = LazyLock::new(|| {
 });
 
 fn select_language(loader: &FluentLanguageLoader, requested: &[LanguageIdentifier]) {
+    let parse_lang = |lang: Language| {
+        lang.tag()
+            .and_then(|tag| tag.parse::<LanguageIdentifier>().ok())
+    };
     let fallback = loader.fallback_language();
-    let zh_cn: Option<LanguageIdentifier> = Language::SimplifiedChinese
-        .tag()
-        .and_then(|tag| tag.parse().ok());
+    let en_qabs = parse_lang(Language::UpsideDownEnglish);
+    let zh_cn = parse_lang(Language::SimplifiedChinese);
+    let zh_qabm = parse_lang(Language::MartianChinese);
 
     let normalized: Vec<LanguageIdentifier> = requested
         .iter()
         .map(|id| {
             let script = id.script.as_ref().map(|s| s.as_str());
-            // Prevent `i18n_embed::select` from picking private-script variants (en-Qabs / zh-Qabm)
-            // due to lexicographical fallback.
+            // Normalize English and Chinese locales so private-script variants (en-Qabs / zh-Qabm)
+            // match explicitly even with region subtags, without affecting standard locales.
             match (id.language.as_str(), script) {
-                ("en", s) if s != Some("Qabs") => fallback.clone(),
-                ("zh", s) if s != Some("Qabm") => zh_cn.as_ref().unwrap_or(id).clone(),
+                ("en", Some("Qabs")) => en_qabs.as_ref().unwrap_or(id).clone(),
+                ("en", _) => fallback.clone(),
+                ("zh", Some("Qabm")) => zh_qabm.as_ref().unwrap_or(id).clone(),
+                ("zh", _) => zh_cn.as_ref().unwrap_or(id).clone(),
                 _ => id.clone(),
             }
         })
         .collect();
-
     let _ = i18n_embed::select(loader, &Localizations, &normalized);
 }
 
@@ -172,6 +177,7 @@ mod tests {
                 Some("ǝɯoH"),
                 Some("ʇɹoԀ ʇɟɐɹƆ"),
             ),
+            (Language::MartianChinese, Some("渞頁"), Some("Craft Port")),
             (Language::System, None, None),
         ] {
             let requested: Vec<LanguageIdentifier> = match lang.tag() {
@@ -188,7 +194,10 @@ mod tests {
             match expected_home {
                 Some(want) => assert_eq!(home_text, want),
                 None => assert!(
-                    home_text == "Home" || home_text == "首页" || home_text == "ǝɯoH",
+                    home_text == "Home"
+                        || home_text == "首页"
+                        || home_text == "ǝɯoH"
+                        || home_text == "渞頁",
                     "unexpected system fallback text: {home_text}"
                 ),
             }
@@ -243,6 +252,59 @@ mod tests {
                 loader.get("app-title"),
                 "ʇɹoԀ ʇɟɐɹƆ",
                 "locale '{tag}' should select upside-down English"
+            );
+        }
+    }
+
+    #[test]
+    fn test_standard_chinese_locales_do_not_match_martian_chinese() {
+        for tag in [
+            "zh",
+            "zh-CN",
+            "zh-SG",
+            "zh-TW",
+            "zh-HK",
+            "zh-Hans",
+            "zh-Hant",
+            "zh-Hans-CN",
+            "zh-Qabs",
+        ] {
+            let requested: Vec<LanguageIdentifier> = vec![tag.parse().expect("valid lang tag")];
+            let loader = fluent_language_loader!();
+            loader
+                .load_fallback_language(&Localizations)
+                .expect("fallback en-US language should load");
+            select_language(&loader, &requested);
+
+            assert_eq!(
+                loader.get("navigation-page-home"),
+                "首页",
+                "locale '{tag}' should fall back to Simplified Chinese, not zh-Qabm"
+            );
+            assert_eq!(
+                loader.get("app-title"),
+                "Craft Port",
+                "locale '{tag}' should keep standard app title"
+            );
+        }
+
+        for tag in ["zh-Qabm", "zh-Qabm-CN"] {
+            let requested: Vec<LanguageIdentifier> = vec![tag.parse().expect("valid lang tag")];
+            let loader = fluent_language_loader!();
+            loader
+                .load_fallback_language(&Localizations)
+                .expect("fallback en-US language should load");
+            select_language(&loader, &requested);
+
+            assert_eq!(
+                loader.get("navigation-page-home"),
+                "渞頁",
+                "locale '{tag}' should select Martian Chinese"
+            );
+            assert_eq!(
+                loader.get("app-title"),
+                "Craft Port",
+                "locale '{tag}' should keep app title"
             );
         }
     }
