@@ -177,8 +177,7 @@ mod tests {
             loader
                 .load_fallback_language(&Localizations)
                 .expect("fallback en-US language should load");
-            i18n_embed::select(&loader, &Localizations, &requested)
-                .expect("language selection should succeed");
+            select_language(&loader, &requested);
 
             let home_text = loader.get("navigation-page-home");
             match expected_home {
@@ -202,14 +201,13 @@ mod tests {
 
     #[test]
     fn test_standard_english_locales_do_not_match_upside_down_english() {
-        for tag in ["en", "en-GB", "en-AU"] {
+        for tag in ["en", "en-GB", "en-AU", "en-Latn-GB"] {
             let requested: Vec<LanguageIdentifier> = vec![tag.parse().expect("valid lang tag")];
             let loader = fluent_language_loader!();
             loader
                 .load_fallback_language(&Localizations)
                 .expect("fallback en-US language should load");
-            i18n_embed::select(&loader, &Localizations, &requested)
-                .expect("language selection should succeed");
+            select_language(&loader, &requested);
 
             assert_eq!(
                 loader.get("navigation-page-home"),
@@ -220,6 +218,26 @@ mod tests {
                 loader.get("app-title"),
                 "Craft Port",
                 "locale '{tag}' should fall back to standard English, not en-Qabs"
+            );
+        }
+
+        for tag in ["en-Qabs", "en-Qabs-US"] {
+            let requested: Vec<LanguageIdentifier> = vec![tag.parse().expect("valid lang tag")];
+            let loader = fluent_language_loader!();
+            loader
+                .load_fallback_language(&Localizations)
+                .expect("fallback en-US language should load");
+            select_language(&loader, &requested);
+
+            assert_eq!(
+                loader.get("navigation-page-home"),
+                "ǝɯoH",
+                "locale '{tag}' should select upside-down English"
+            );
+            assert_eq!(
+                loader.get("app-title"),
+                "ʇɹoԀ ʇɟɐɹƆ",
+                "locale '{tag}' should select upside-down English"
             );
         }
     }
