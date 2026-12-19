@@ -64,6 +64,7 @@ pub struct LaunchCommand {
     pub game_args: Vec<String>,
     pub env_vars: BTreeMap<String, String>,
     pub max_memory_mb: u32,
+    pub wrapper_command: Vec<String>,
 }
 
 impl std::fmt::Debug for LaunchCommand {
@@ -91,6 +92,7 @@ impl std::fmt::Debug for LaunchCommand {
             .field("game_args", &sanitized_game_args)
             .field("env_vars", &self.env_vars.keys().collect::<Vec<_>>())
             .field("max_memory_mb", &self.max_memory_mb)
+            .field("wrapper_command", &self.wrapper_command)
             .finish()
     }
 }
@@ -185,6 +187,33 @@ impl LaunchCommand {
         }
 
         env
+    }
+
+    fn resolve_wrapper_command(instance: &Instance, global_config: &LauncherConfig) -> Vec<String> {
+        let raw = if instance.config.custom_settings {
+            instance
+                .config
+                .wrapper_command
+                .as_deref()
+                .unwrap_or(&global_config.wrapper_command)
+        } else {
+            &global_config.wrapper_command
+        };
+
+        let Some((program, args)) = raw.split_first() else {
+            return Vec::new();
+        };
+
+        let program = program.trim();
+        if program.is_empty() {
+            warn!("Ignoring wrapper command with empty executable name");
+            return Vec::new();
+        }
+
+        let mut resolved = Vec::with_capacity(raw.len());
+        resolved.push(program.to_string());
+        resolved.extend(args.iter().cloned());
+        resolved
     }
 
     fn build_param_vars(
@@ -528,6 +557,8 @@ impl LaunchCommand {
             Self::inject_gcompat_preload(&mut env_vars, inherited_ld_preload.as_deref(), &gcompat);
         }
 
+        let wrapper_command = Self::resolve_wrapper_command(instance, global_config);
+
         Ok(Self {
             java_path: java.path.to_path_buf(),
             game_dir: instance.game_dir().to_path_buf(),
@@ -536,6 +567,7 @@ impl LaunchCommand {
             game_args,
             env_vars,
             max_memory_mb: max_mem,
+            wrapper_command,
         })
     }
 
@@ -576,14 +608,25 @@ impl LaunchCommand {
             self.java_path.display()
         );
 
+        // don't print sensitive game arguments
         debug!("Working directory: {}", self.game_dir.display());
         debug!("JVM arguments: {:?}", self.jvm_args);
         debug!("Main class: {}", self.main_class);
 
         let (stdout, stderr) = Self::open_game_output_stdio(&self.game_dir);
 
-        // don't print sensitive game arguments
-        let child = tokio::process::Command::new(&self.java_path)
+        let (mut command, wrapper_program) =
+            if let Some((program, wrapper_args)) = self.wrapper_command.split_first() {
+                info!("Wrapping game process with command: {program}");
+                debug!("Wrapper arguments: {:?}", wrapper_args);
+                let mut cmd = tokio::process::Command::new(program);
+                cmd.args(wrapper_args).arg(&self.java_path);
+                (cmd, Some(program))
+            } else {
+                (tokio::process::Command::new(&self.java_path), None)
+            };
+
+        let child = command
             .current_dir(&self.game_dir)
             .envs(&self.env_vars)
             .args(&self.jvm_args)
@@ -593,9 +636,15 @@ impl LaunchCommand {
             .stdout(stdout)
             .stderr(stderr)
             .spawn()
-            .map_err(|source| CoreError::ProcessSpawn {
-                java_path: self.java_path.clone(),
-                source,
+            .map_err(|source| match wrapper_program {
+                Some(program) => CoreError::WrapperProcessSpawn {
+                    program: program.clone(),
+                    source,
+                },
+                None => CoreError::ProcessSpawn {
+                    java_path: self.java_path.clone(),
+                    source,
+                },
             })?;
 
         let pid = child.id();
@@ -1624,6 +1673,7 @@ mod tests {
                 "super_secret_env_value".to_string(),
             )]),
             max_memory_mb: 8096,
+            wrapper_command: Vec::new(),
         };
 
         let debug_str = format!("{cmd:?}");

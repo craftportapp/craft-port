@@ -82,6 +82,12 @@ impl LocalizeError for craftport_core::CoreError {
                 java_path = java_path,
                 source = source
             ),
+            Self::WrapperProcessSpawn { program, source } => crate::t!(
+                "core-error-wrapper-process-spawn",
+                "Failed to spawn game process with wrapper '{program}': {source}",
+                program = program,
+                source = source
+            ),
             Self::JoinPaths(arg0) => crate::t!(
                 "core-error-join-paths",
                 "Failed to join classpath entries: {arg0}",

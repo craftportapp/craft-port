@@ -6,7 +6,9 @@ use std::sync::Arc;
 
 use craftport_common::Language;
 use craftport_common::platform::is_flatpak;
-use craftport_common::string::{format_env_vars, parse_env_vars};
+use craftport_common::string::{
+    format_env_vars, format_shell_args, parse_env_vars, parse_shell_args,
+};
 use craftport_core::java::{self, JavaInstallation, JavaSource};
 use craftport_core::{LauncherConfig, LauncherDirs};
 use craftport_minecraft::DownloadSource;
@@ -83,6 +85,7 @@ pub enum SettingsInput {
     CurseForgeKeyLoaded(Option<String>),
     SetCurseForgeKey(String),
     CurseForgeKeySaved(Result<String, String>),
+    SetWrapperCommand(String),
     Refresh,
 }
 
@@ -418,6 +421,32 @@ impl SimpleComponent for SettingsPage {
 
                 },
 
+                add = &adw::EntryRow {
+                    #[watch]
+                    set_title:
+                    &t!("settings-graphics-wrapper-command-title", "Wrapper Command"),
+                    #[watch]
+                    set_text: &format_shell_args(&model.config.read().wrapper_command),
+
+                    connect_entry_activated[sender] => move |entry| {
+                        let text = entry.text().trim().to_string();
+                            sender.input(SettingsInput::SetWrapperCommand(text)
+                        );
+                    },
+
+                    add_controller = gtk::EventControllerFocus {
+                        connect_leave[sender] => move |controller| {
+                            if let Some(entry) = controller
+                                .widget()
+                                .and_then(|w|
+                                w.downcast::<adw::EntryRow>().ok())
+                            {
+                                let text = entry.text().trim().to_string();
+                                sender.input(SettingsInput::SetWrapperCommand(text));
+                            }
+                        }
+                    },
+                },
             },
 
             adw::PreferencesGroup {
@@ -938,6 +967,9 @@ impl SimpleComponent for SettingsPage {
             #[cfg(feature = "update-check")]
             SettingsInput::SetAutoCheckUpdates(val) => {
                 self.update_field(val, |c| &mut c.auto_check_updates, &sender);
+            }
+            SettingsInput::SetWrapperCommand(raw) => {
+                self.update_field(parse_shell_args(&raw), |c| &mut c.wrapper_command, &sender);
             }
         }
     }

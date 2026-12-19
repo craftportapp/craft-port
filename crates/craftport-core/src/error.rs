@@ -59,6 +59,13 @@ pub enum CoreError {
         source: std::io::Error,
     },
 
+    #[error("Failed to spawn game process with wrapper '{program}': {source}")]
+    WrapperProcessSpawn {
+        program: String,
+        #[source]
+        source: std::io::Error,
+    },
+
     #[error("Failed to join classpath entries: {0}")]
     JoinPaths(#[from] std::env::JoinPathsError),
 

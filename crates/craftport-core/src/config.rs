@@ -72,6 +72,8 @@ pub struct LauncherConfig {
     /// Whether to automatically check for updates daily.
     #[cfg(feature = "update-check")]
     pub auto_check_updates: bool,
+    /// Wrapper command prepended before the Java executable.
+    pub wrapper_command: Vec<String>,
 }
 
 impl Default for LauncherConfig {
@@ -99,6 +101,7 @@ impl Default for LauncherConfig {
             window_maximized: false,
             #[cfg(feature = "update-check")]
             auto_check_updates: true,
+            wrapper_command: Vec::new(),
         }
     }
 }
@@ -149,6 +152,7 @@ impl LauncherConfig {
             window_maximized: false,
             #[cfg(feature = "update-check")]
             auto_check_updates: true,
+            wrapper_command: Vec::new(),
         }
     }
 
@@ -332,6 +336,7 @@ mod tests {
                     window_maximized: false,
                     #[cfg(feature = "update-check")]
                     auto_check_updates: true,
+                    wrapper_command: Vec::new(),
                 };
 
                 let toml_str = toml::to_string_pretty(&config).expect("failed to serialize config");

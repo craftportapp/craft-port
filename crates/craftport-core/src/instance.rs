@@ -135,6 +135,8 @@ pub struct InstanceConfig {
     /// Custom LWJGL native library directory passed via `-Dorg.lwjgl.librarypath`
     #[serde(default)]
     pub custom_lwjgl_library_path: Option<String>,
+    #[serde(default)]
+    pub wrapper_command: Option<Vec<String>>,
 }
 
 impl InstanceConfig {
