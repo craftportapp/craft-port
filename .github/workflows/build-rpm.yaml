@@ -64,6 +64,10 @@ jobs:
             rpm-build rpmdevtools cargo rust gcc pkgconf-pkg-config \
             gtk4-devel libadwaita-devel glib2-devel openssl-devel libxml2 \
             desktop-file-utils appstream tar gzip
+      
+      - name: Get Rust version
+        id: rustc
+        run: echo "ver=$(rustc -Vv | sha256sum | cut -c1-12)" >> "${GITHUB_OUTPUT}"
 
       - name: Cache Cargo registry and target
         uses: actions/cache@v6
@@ -73,22 +77,12 @@ jobs:
             .ci-cache/cargo-home/registry/cache
             .ci-cache/cargo-home/git/db
             .ci-cache/target
-          key: fedora44-cargo-x86_64-${{ hashFiles('Cargo.lock') }}
+          key: fedora44-cargo-x86_64-${{ steps.rustc.outputs.ver }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
-            fedora44-cargo-x86_64-
-
-      - name: Warm release build cache
-        if: ${{ !inputs.package }}
-        env:
-          CARGO_HOME: ${{ github.workspace }}/.ci-cache/cargo-home
-          CARGO_TARGET_DIR: ${{ github.workspace }}/.ci-cache/target
-        run: |
-          mkdir -p "${CARGO_HOME}" "${CARGO_TARGET_DIR}"
-          cargo build --release --locked -p craftport-gui --features update-check
+            fedora44-cargo-x86_64-${{ steps.rustc.outputs.ver }}-
 
       # Pull a fast one on rpmbuild by faking an upstream tarball
       - name: Build .rpm
-        if: inputs.package
         env:
           CARGO_HOME: ${{ github.workspace }}/.ci-cache/cargo-home
           CARGO_TARGET_DIR: ${{ github.workspace }}/.ci-cache/target
@@ -114,7 +108,9 @@ jobs:
             "${HOME}/rpmbuild/SPECS/craft-port.spec"
 
           rpmbuild -bb "${HOME}/rpmbuild/SPECS/craft-port.spec"
-          cp "${HOME}"/rpmbuild/RPMS/*/*.rpm dist/
+          if [[ "${{ inputs.package }}" == "true" ]]; then
+            cp "${HOME}"/rpmbuild/RPMS/*/*.rpm dist/
+          fi
 
       - name: Upload rpm artifact
         if: inputs.package

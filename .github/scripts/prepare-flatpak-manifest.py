@@ -20,6 +20,10 @@ for key in ("CLIENT_ID", "CURSEFORGE_API_KEY"):
     if val:
         env[key] = val
 
+target_dir = os.environ.get("FLATPAK_CARGO_TARGET_DIR", "").strip()
+if target_dir:
+    env["CARGO_TARGET_DIR"] = target_dir
+
 for module in manifest.get("modules", []):
     new_sources = []
     for src in module.get("sources", []):
@@ -30,13 +34,21 @@ for module in manifest.get("modules", []):
         else:
             new_sources.append(src)
     module["sources"] = new_sources
-    if os.environ.get("ENABLE_UPDATE_CHECK") == "1" and module.get("name") == "craft-port":
-        module["build-commands"] = [
-            f"{cmd} --features update-check"
-            if cmd == "cargo --offline build --release --locked -p craftport-gui"
-            else cmd
-            for cmd in module.get("build-commands", [])
-        ]
+    if module.get("name") == "craft-port":
+        cmds = module.get("build-commands", [])
+        if os.environ.get("ENABLE_UPDATE_CHECK") == "1":
+            cmds = [
+                f"{cmd} --features update-check"
+                if cmd == "cargo --offline build --release --locked -p craftport-gui"
+                else cmd
+                for cmd in cmds
+            ]
+        if target_dir:
+            cmds = [
+                cmd.replace("target/release/craft-port", f"{target_dir}/release/craft-port")
+                for cmd in cmds
+            ]
+        module["build-commands"] = cmds
 
 with manifest_out.open("w", encoding="utf-8") as f:
     json.dump(manifest, f, indent=2)
