@@ -1016,9 +1016,17 @@ reauth-dialog-heading = 会话已过期
 # Source: Sign In
 reauth-dialog-sign-in = 登录
 # Source: Clear custom API key and restore default
-settings-downloads-cf-api-key-clear = 清除自定义 API 密钥并恢复默认
+settings-credentials-cf-api-key-clear = 清除自定义 API 密钥并恢复默认
 # Source: CurseForge API Key
-settings-downloads-cf-api-key-title = CurseForge API 密钥
+settings-credentials-cf-api-key-title = CurseForge API 密钥
+# Source: Override built-in service credentials. Leave empty to use defaults.
+settings-credentials-description = 覆盖内置服务凭据，留空则使用默认值。
+# Source: Clear custom Client ID and restore default
+settings-credentials-ms-client-id-clear = 清除自定义 Client ID 并恢复默认
+# Source: Microsoft Client ID
+settings-credentials-ms-client-id-title = 微软 Client ID
+# Source: Custom Credentials
+settings-credentials-title = 自定义凭据
 # Source: How many files can be downloaded at the same time
 settings-downloads-concurrent-subtitle = 允许同时下载的最大文件数
 # Source: Max Concurrent Downloads
@@ -1115,6 +1123,10 @@ settings-launcher-title = 启动器
 settings-toast-cf-api-key-cleared = 已清除自定义 CurseForge API 密钥。
 # Source: CurseForge API key saved.
 settings-toast-cf-api-key-saved = 已保存 CurseForge API 密钥。
+# Source: Custom Client ID cleared.
+settings-toast-client-id-cleared = 已清除自定义 Client ID。
+# Source: Client ID saved.
+settings-toast-client-id-saved = 已保存 Client ID。
 # Source: Deleted Java runtime.
 settings-toast-delete-java-success = 已删除 Java 运行时。
 # Source: This Java runtime is already in the list.

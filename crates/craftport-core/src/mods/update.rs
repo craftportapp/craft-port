@@ -6,6 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use craftport_common::fs::is_safe_filename;
+use craftport_minecraft::curseforge::CF_API_KEY;
 use craftport_minecraft::download::{DownloadTask, download_file_with_progress};
 use craftport_minecraft::{
     AssetFile, DownloadSource, ProjectHost, ReleaseType, curseforge, modrinth,
@@ -248,7 +249,7 @@ async fn check_curseforge_updates(
     loaders: &[&str],
     game_version: &str,
 ) -> Result<HashMap<String, ModUpdate>> {
-    if items.is_empty() || curseforge::api_key().is_none() {
+    if items.is_empty() || CF_API_KEY.resolve().is_none() {
         return Ok(HashMap::new());
     }
 
