@@ -3,7 +3,7 @@
 
 use std::{collections::HashMap, path::Path, time::Duration};
 
-use parking_lot::RwLock;
+use craftport_common::keyring::CachedSecret;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -17,93 +17,18 @@ pub const MINECRAFT_GAME_ID: u32 = 432;
 pub const DEFAULT_SEARCH_TTL: Duration = Duration::from_secs(900);
 pub const CURSEFORGE_API_KEY: Option<&'static str> = option_env!("CURSEFORGE_API_KEY");
 
-const CF_KEYRING_LABEL: &str = "Craft Port (CurseForge API Key)";
-const CF_KEYRING_ATTR_KEY: &str = "kind";
-const CF_KEYRING_ATTR_VAL: &str = "curseforge-api-key";
-
-#[derive(Debug, Default)]
-enum CustomKeyCache {
-    #[default]
-    Unloaded,
-    Loaded(Option<String>),
-}
-
-static CUSTOM_API_KEY: RwLock<CustomKeyCache> = RwLock::new(CustomKeyCache::Unloaded);
-
-fn set_cached_key(key: Option<String>) {
-    let cleaned = key.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-    *CUSTOM_API_KEY.write() = CustomKeyCache::Loaded(cleaned);
-}
-
-pub fn custom_api_key() -> Option<String> {
-    match &*CUSTOM_API_KEY.read() {
-        CustomKeyCache::Loaded(key) => key.clone(),
-        CustomKeyCache::Unloaded => None,
-    }
-}
-
-/// Loads the custom API key from the keyring once and caches the result.
-/// Subsequent calls return the cached value directly without querying `oo7`.
-pub async fn load_custom_api_key() -> Result<Option<String>> {
-    if let CustomKeyCache::Loaded(key) = &*CUSTOM_API_KEY.read() {
-        return Ok(key.clone());
-    }
-
-    let key = craftport_common::keyring::get_secret(CF_KEYRING_ATTR_KEY, CF_KEYRING_ATTR_VAL)
-        .await?
-        .and_then(|bytes| String::from_utf8(bytes).ok())
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
-
-    set_cached_key(key.clone());
-    Ok(key)
-}
-
-pub async fn save_api_key(raw: &str) -> Result<()> {
-    let trimmed = raw.trim();
-
-    if trimmed.is_empty() {
-        delete_api_key().await?;
-        return Ok(());
-    }
-
-    craftport_common::keyring::set_secret(
-        CF_KEYRING_LABEL,
-        CF_KEYRING_ATTR_KEY,
-        CF_KEYRING_ATTR_VAL,
-        trimmed,
-    )
-    .await?;
-    set_cached_key(Some(trimmed.to_string()));
-    Ok(())
-}
-
-pub async fn delete_api_key() -> Result<()> {
-    craftport_common::keyring::delete_secret(CF_KEYRING_ATTR_KEY, CF_KEYRING_ATTR_VAL).await?;
-    set_cached_key(None);
-    Ok(())
-}
-
-/// Uses the user-configured key first, falling back to the environment variable, and then the default key.
-pub fn api_key() -> Option<String> {
-    if let Some(custom) = custom_api_key() {
-        return Some(custom);
-    }
-
-    std::env::var("CURSEFORGE_API_KEY")
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|k| !k.is_empty())
-        .or_else(|| {
-            CURSEFORGE_API_KEY
-                .map(str::trim)
-                .filter(|k| !k.is_empty())
-                .map(str::to_string)
-        })
-}
+pub static CF_API_KEY: CachedSecret = CachedSecret::new(
+    "Craft Port (CurseForge API Key)",
+    "kind",
+    "curseforge-api-key",
+    "CURSEFORGE_API_KEY",
+    CURSEFORGE_API_KEY,
+);
 
 fn require_api_key() -> Result<String> {
-    api_key().ok_or(MinecraftError::CurseForgeApiKeyMissing)
+    CF_API_KEY
+        .resolve()
+        .ok_or(MinecraftError::CurseForgeApiKeyMissing)
 }
 
 // Oh look, a magic number. The world is saved.
@@ -1023,120 +948,6 @@ pub(crate) mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn test_api_key_and_require_api_key() {
-        let _lock = ENV_LOCK.lock().await;
-
-        {
-            let _guard = EnvGuard::set("CURSEFORGE_API_KEY", "  test-secret-key \n");
-            assert_eq!(api_key().as_deref(), Some("test-secret-key"));
-            assert_eq!(
-                require_api_key().expect("api key should be present"),
-                "test-secret-key"
-            );
-        }
-
-        let compile_time_fallback = CURSEFORGE_API_KEY
-            .filter(|k| !k.trim().is_empty())
-            .map(str::to_string);
-
-        {
-            let _guard = EnvGuard::set("CURSEFORGE_API_KEY", "   \t\n ");
-            assert_eq!(api_key(), compile_time_fallback);
-            if compile_time_fallback.is_none() {
-                assert!(matches!(
-                    require_api_key(),
-                    Err(MinecraftError::CurseForgeApiKeyMissing)
-                ));
-            }
-        }
-
-        {
-            let _guard = EnvGuard::remove("CURSEFORGE_API_KEY");
-            assert_eq!(api_key(), compile_time_fallback);
-            if compile_time_fallback.is_none() {
-                assert!(matches!(
-                    require_api_key(),
-                    Err(MinecraftError::CurseForgeApiKeyMissing)
-                ));
-            }
-        }
-    }
-
-    struct CustomKeyCacheGuard {
-        original: CustomKeyCache,
-    }
-
-    impl CustomKeyCacheGuard {
-        fn new() -> Self {
-            let original = match &*CUSTOM_API_KEY.read() {
-                CustomKeyCache::Unloaded => CustomKeyCache::Unloaded,
-                CustomKeyCache::Loaded(val) => CustomKeyCache::Loaded(val.clone()),
-            };
-            Self { original }
-        }
-    }
-
-    impl Drop for CustomKeyCacheGuard {
-        fn drop(&mut self) {
-            let restored = match &self.original {
-                CustomKeyCache::Unloaded => CustomKeyCache::Unloaded,
-                CustomKeyCache::Loaded(val) => CustomKeyCache::Loaded(val.clone()),
-            };
-            *CUSTOM_API_KEY.write() = restored;
-        }
-    }
-
-    #[tokio::test]
-    async fn test_custom_api_key_cache_and_priority() {
-        let _lock = ENV_LOCK.lock().await;
-        let _cache_guard = CustomKeyCacheGuard::new();
-
-        *CUSTOM_API_KEY.write() = CustomKeyCache::Unloaded;
-        assert_eq!(custom_api_key(), None);
-
-        set_cached_key(Some("  \t\n ".to_string()));
-        assert_eq!(custom_api_key(), None);
-        assert_eq!(
-            load_custom_api_key()
-                .await
-                .expect("cached None should return without keyring access"),
-            None
-        );
-
-        set_cached_key(Some("  custom-cf-key \n".to_string()));
-        assert_eq!(custom_api_key().as_deref(), Some("custom-cf-key"));
-        assert_eq!(
-            load_custom_api_key()
-                .await
-                .expect("cached Some should return without keyring access")
-                .as_deref(),
-            Some("custom-cf-key")
-        );
-
-        {
-            let _env_guard = EnvGuard::set("CURSEFORGE_API_KEY", "env-cf-key");
-            assert_eq!(api_key().as_deref(), Some("custom-cf-key"));
-            assert_eq!(
-                require_api_key().expect("custom key should satisfy require_api_key"),
-                "custom-cf-key"
-            );
-
-            set_cached_key(None);
-            assert_eq!(custom_api_key(), None);
-            assert_eq!(api_key().as_deref(), Some("env-cf-key"));
-        }
-
-        let compile_time_fallback = CURSEFORGE_API_KEY
-            .map(str::trim)
-            .filter(|k| !k.is_empty())
-            .map(str::to_string);
-        {
-            let _env_guard = EnvGuard::remove("CURSEFORGE_API_KEY");
-            assert_eq!(api_key(), compile_time_fallback);
-        }
-    }
-
     #[test]
     fn test_mod_loader_type() {
         assert_eq!(mod_loader_type("forge"), Some(1));
@@ -1992,8 +1803,6 @@ pub(crate) mod tests {
 
         // Empty slice succeeds immediately without checking API key or network.
         {
-            let _custom = CustomKeyCacheGuard::new();
-            *CUSTOM_API_KEY.write() = CustomKeyCache::Loaded(None);
             let _guard = EnvGuard::remove("CURSEFORGE_API_KEY");
             let empty = fetch_fingerprints_with_base_url(&client, &[], "http://127.0.0.1:1")
                 .await
@@ -2009,8 +1818,6 @@ pub(crate) mod tests {
             }
         }
 
-        let _custom = CustomKeyCacheGuard::new();
-        *CUSTOM_API_KEY.write() = CustomKeyCache::Loaded(None);
         let _guard = EnvGuard::set("CURSEFORGE_API_KEY", "fp-secret-key");
 
         // 203 unique fingerprints (with duplicates and reverse order) should sort, dedup,
@@ -2133,8 +1940,6 @@ pub(crate) mod tests {
 
         // Empty mod_ids succeeds immediately without API key or network.
         {
-            let _custom = CustomKeyCacheGuard::new();
-            *CUSTOM_API_KEY.write() = CustomKeyCache::Loaded(None);
             let _guard = EnvGuard::remove("CURSEFORGE_API_KEY");
             let empty = fetch_latest_versions_with_base_url(
                 &client,
@@ -2164,8 +1969,6 @@ pub(crate) mod tests {
             }
         }
 
-        let _custom = CustomKeyCacheGuard::new();
-        *CUSTOM_API_KEY.write() = CustomKeyCache::Loaded(None);
         let _guard = EnvGuard::set("CURSEFORGE_API_KEY", "cf-latest-key");
 
         // Non-empty loaders that map to no CurseForge loader IDs short-circuit cleanly.

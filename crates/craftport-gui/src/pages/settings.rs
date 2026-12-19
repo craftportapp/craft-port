@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use craftport_auth::microsoft::CLIENT_ID;
 use craftport_common::Language;
 use craftport_common::platform::is_flatpak;
 use craftport_common::string::{
@@ -12,10 +13,11 @@ use craftport_common::string::{
 use craftport_core::java::{self, JavaInstallation, JavaSource};
 use craftport_core::{LauncherConfig, LauncherDirs};
 use craftport_minecraft::DownloadSource;
+use craftport_minecraft::curseforge::CF_API_KEY;
 use libadwaita::prelude::*;
 use relm4::{ComponentParts, SimpleComponent};
 use relm4::{SharedState, prelude::*};
-use tracing::error;
+use tracing::{error, warn};
 
 use crate::i18n::{LocalizeError, apply_language};
 use crate::t;
@@ -39,6 +41,8 @@ pub struct SettingsPage {
     max_memory_dirty: bool,
     cf_api_key: String,
     cf_api_key_busy: bool,
+    client_id: String,
+    client_id_busy: bool,
     #[cfg(feature = "update-check")]
     update_check_row: adw::SwitchRow,
 }
@@ -48,6 +52,8 @@ pub enum SettingsOutput {
     /// Cleans up instance-specific Java settings when the corresponding global Java installation has been removed.
     JavaRemoved(PathBuf),
     ShowToast(String),
+    /// Prevent the Microsoft login button in the accounts page from not being updated
+    ClientIdChanged,
 }
 
 #[derive(Debug)]
@@ -83,8 +89,11 @@ pub enum SettingsInput {
         result: Result<(), String>,
     },
     CurseForgeKeyLoaded(Option<String>),
+    ClientIdLoaded(Option<String>),
     SetCurseForgeKey(String),
+    SetClientId(String),
     CurseForgeKeySaved(Result<String, String>),
+    ClientIdSaved(Result<String, String>),
     SetWrapperCommand(String),
     Refresh,
 }
@@ -491,10 +500,23 @@ impl SimpleComponent for SettingsPage {
 
                 },
 
+
+            },
+
+            adw::PreferencesGroup {
+                #[watch]
+                set_title: &t!("settings-credentials-title", "Custom Credentials"),
+
+                #[watch]
+                set_description: Some(&t!(
+                    "settings-credentials-description",
+                    "Override built-in service credentials. Leave empty to use defaults."
+                )),
+
                 add = &adw::PasswordEntryRow {
                     #[watch]
                     set_title: &t!(
-                        "settings-downloads-cf-api-key-title",
+                        "settings-credentials-cf-api-key-title",
                         "CurseForge API Key"
                     ),
                     #[watch]
@@ -529,7 +551,7 @@ impl SimpleComponent for SettingsPage {
                         set_visible: !model.cf_api_key.is_empty(),
                         #[watch]
                         set_tooltip_text: Some(&t!(
-                            "settings-downloads-cf-api-key-clear",
+                            "settings-credentials-cf-api-key-clear",
                             "Clear custom API key and restore default"
                         )),
 
@@ -538,6 +560,54 @@ impl SimpleComponent for SettingsPage {
                         },
                     },
 
+                },
+
+                add = &adw::PasswordEntryRow {
+                    #[watch]
+                    set_title: &t!(
+                        "settings-credentials-client-id-title",
+                        "Microsoft Client ID"
+                    ),
+                    #[watch]
+                    set_text: &model.client_id,
+                    #[watch]
+                    set_sensitive: !model.client_id_busy,
+
+                    connect_entry_activated[sender] => move |entry| {
+                        sender.input(SettingsInput::SetClientId(
+                            entry.text().trim().to_string(),
+                        ));
+                    },
+
+                    add_controller = gtk::EventControllerFocus {
+                        connect_leave[sender] => move |controller| {
+                            if let Some(entry) = controller
+                                .widget()
+                                .and_then(|w| w.downcast::<adw::PasswordEntryRow>().ok())
+                            {
+                                sender.input(SettingsInput::SetClientId(
+                                    entry.text().trim().to_string(),
+                                ));
+                            }
+                        }
+                    },
+
+                    add_suffix = &gtk::Button {
+                        set_icon_name: "edit-clear-symbolic",
+                        add_css_class: "flat",
+                        set_valign: gtk::Align::Center,
+                        #[watch]
+                        set_visible: !model.client_id.is_empty(),
+                        #[watch]
+                        set_tooltip_text: Some(&t!(
+                            "settings-credentials-client-id-clear",
+                            "Clear custom Client ID and restore default"
+                        )),
+
+                        connect_clicked[sender] => move |_| {
+                            sender.input(SettingsInput::SetClientId(String::new()));
+                        },
+                    },
                 },
             },
 
@@ -603,11 +673,19 @@ impl SimpleComponent for SettingsPage {
         // Load keyring to memory
         let sender_bg = sender.clone();
         relm4::tokio::task::spawn(async move {
-            match craftport_minecraft::curseforge::load_custom_api_key().await {
+            match CF_API_KEY.load().await {
                 Ok(key) => sender_bg.input(SettingsInput::CurseForgeKeyLoaded(key)),
                 Err(err) => {
-                    tracing::warn!("Failed to load custom CurseForge API key from keyring: {err}");
+                    warn!("Failed to load custom CurseForge API key from keyring: {err}");
                     sender_bg.input(SettingsInput::CurseForgeKeyLoaded(None));
+                }
+            }
+
+            match CLIENT_ID.load().await {
+                Ok(id) => sender_bg.input(SettingsInput::ClientIdLoaded(id)),
+                Err(err) => {
+                    warn!("Failed to load custom Client ID from keyring: {err}");
+                    sender_bg.input(SettingsInput::ClientIdLoaded(None));
                 }
             }
         });
@@ -631,6 +709,8 @@ impl SimpleComponent for SettingsPage {
             max_memory_dirty: false,
             cf_api_key: String::new(),
             cf_api_key_busy: true,
+            client_id: String::new(),
+            client_id_busy: true,
             #[cfg(feature = "update-check")]
             update_check_row,
         };
@@ -913,6 +993,11 @@ impl SimpleComponent for SettingsPage {
                 self.cf_api_key_busy = false;
                 self.cf_api_key = key.unwrap_or_default();
             }
+            SettingsInput::ClientIdLoaded(id) => {
+                self.client_id_busy = false;
+                self.client_id = id.unwrap_or_default();
+                let _ = sender.output(SettingsOutput::ClientIdChanged);
+            }
             SettingsInput::CurseForgeKeySaved(result) => {
                 self.cf_api_key_busy = false;
                 match result {
@@ -936,6 +1021,27 @@ impl SimpleComponent for SettingsPage {
                     }
                 }
             }
+            SettingsInput::ClientIdSaved(result) => {
+                self.client_id_busy = false;
+                match result {
+                    Ok(saved) => {
+                        self.client_id = saved;
+                        let msg = if self.client_id.is_empty() {
+                            t!(
+                                "settings-toast-client-id-cleared",
+                                "Custom Client ID cleared."
+                            )
+                        } else {
+                            t!("settings-toast-client-id-saved", "Client ID saved.")
+                        };
+                        let _ = sender.output(SettingsOutput::ShowToast(msg));
+                        let _ = sender.output(SettingsOutput::ClientIdChanged);
+                    }
+                    Err(err) => {
+                        let _ = sender.output(SettingsOutput::ShowToast(err));
+                    }
+                }
+            }
             SettingsInput::SetCurseForgeKey(raw) => {
                 if self.cf_api_key_busy {
                     return;
@@ -951,11 +1057,39 @@ impl SimpleComponent for SettingsPage {
 
                 let sender_bg = sender.clone();
                 relm4::tokio::spawn(async move {
-                    let result = craftport_minecraft::curseforge::save_api_key(&raw)
-                        .await
-                        .map(|()| trimmed)
-                        .map_err(|e| e.to_i18n());
+                    let result = CF_API_KEY.save(&raw).await.map(|()| trimmed).map_err(|e| {
+                        t!(
+                            "settings-error-save-credential",
+                            "Failed to save credential: {err}",
+                            err = e
+                        )
+                    });
                     sender_bg.input(SettingsInput::CurseForgeKeySaved(result));
+                });
+            }
+            SettingsInput::SetClientId(raw) => {
+                if self.client_id_busy {
+                    return;
+                }
+
+                let trimmed = raw.trim().to_string();
+
+                if trimmed == self.client_id {
+                    return;
+                }
+
+                self.client_id_busy = true;
+
+                let sender_bg = sender.clone();
+                relm4::tokio::spawn(async move {
+                    let result = CLIENT_ID.save(&raw).await.map(|()| trimmed).map_err(|e| {
+                        t!(
+                            "settings-error-save-credential",
+                            "Failed to save credential: {err}",
+                            err = e
+                        )
+                    });
+                    sender_bg.input(SettingsInput::ClientIdSaved(result));
                 });
             }
             SettingsInput::SetUseSystemNativeLibs(val) => {
@@ -1014,6 +1148,13 @@ mod tests {
         assert_eq!(removed1, removed2);
         assert_ne!(removed1, removed3);
         assert_ne!(msg1, removed1);
+
+        assert_eq!(
+            SettingsOutput::ClientIdChanged,
+            SettingsOutput::ClientIdChanged
+        );
+        assert_ne!(SettingsOutput::ClientIdChanged, msg1);
+        assert_ne!(SettingsOutput::ClientIdChanged, removed1);
     }
 
     #[test]

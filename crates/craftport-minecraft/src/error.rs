@@ -97,9 +97,6 @@ pub enum MinecraftError {
     #[error("CurseForge project ID {id} is invalid")]
     CurseForgeInvalidId { id: String },
 
-    #[error("Keyring error: {0}")]
-    Keyring(#[from] craftport_common::keyring::KeyringError),
-
     #[error("Failed to parse TOML: {0}")]
     Toml(#[from] toml::de::Error),
 

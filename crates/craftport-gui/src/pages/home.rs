@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use adw::prelude::*;
-use craftport_auth::microsoft::{MicrosoftAuth, microsoft_client_id};
+use craftport_auth::microsoft::{CLIENT_ID, MicrosoftAuth};
 use craftport_auth::{Account, AccountStore, AccountType, CredentialStore};
 use craftport_core::crash::{CrashContext, ExitReason};
 use craftport_core::java::ManagedJavaVersion;
@@ -343,7 +343,7 @@ impl HomePage {
         let old_username = account.username.clone();
         let old_skin_url = account.skin_url.clone();
         let access_token =
-            Self::access_token(&mut account, &client, microsoft_client_id().as_deref()).await?;
+            Self::access_token(&mut account, &client, CLIENT_ID.resolve().as_deref()).await?;
 
         if old_username != account.username || old_skin_url != account.skin_url {
             let _ = out.send(HomeCmdOutput::UpdateProfile {

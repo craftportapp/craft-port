@@ -457,6 +457,7 @@ dependencies = [
  "hex",
  "iana-time-zone",
  "oo7",
+ "parking_lot",
  "reqwest",
  "semver",
  "serde",
@@ -532,7 +533,6 @@ version = "0.4.0"
 dependencies = [
  "craftport-common",
  "hex",
- "parking_lot",
  "reqwest",
  "serde",
  "serde_json",

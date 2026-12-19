@@ -17,3 +17,4 @@ reqwest = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 oo7 = { workspace = true }
+parking_lot = { workspace = true }

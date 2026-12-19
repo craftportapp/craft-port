@@ -4,7 +4,7 @@
 use std::{path::PathBuf, sync::Arc};
 
 use craftport_auth::microsoft::session::MicrosoftLoginSession;
-use craftport_auth::microsoft::{MicrosoftAuth, microsoft_client_id};
+use craftport_auth::microsoft::{CLIENT_ID, MicrosoftAuth};
 use craftport_auth::{Account, AccountStore, CredentialStore};
 use gtk::prelude::*;
 use libadwaita::prelude::*;
@@ -280,7 +280,7 @@ impl Component for MsLoginDialog {
                 self.reauth_dialog.present(Some(&self.parent));
             }
             MsLoginInput::Start => {
-                let Some(client_id) = microsoft_client_id() else {
+                let Some(client_id) = CLIENT_ID.resolve() else {
                     let _ = sender.output(MsLoginOutput::ShowToast(t!(
                         "ms-login-error-client-id-empty",
                         "Microsoft Client ID is not configured"
