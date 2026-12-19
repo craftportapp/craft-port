@@ -292,6 +292,7 @@ mod tests {
         assert!(!config.window_maximized);
         #[cfg(feature = "update-check")]
         assert!(config.auto_check_updates);
+        assert!(config.wrapper_command.is_empty());
     }
 
     #[test]
@@ -378,6 +379,32 @@ mod tests {
         assert!(!config.window_maximized);
         #[cfg(feature = "update-check")]
         assert!(config.auto_check_updates);
+        assert!(config.wrapper_command.is_empty());
+    }
+
+    #[test]
+    fn test_wrapper_command_serde_roundtrip() {
+        let config = LauncherConfig {
+            wrapper_command: vec![
+                "mangohud".to_string(),
+                "--dlsym".to_string(),
+                "arg with spaces".to_string(),
+            ],
+            ..Default::default()
+        };
+
+        let toml_str = toml::to_string_pretty(&config).expect("failed to serialize config");
+        let deserialized: LauncherConfig =
+            toml::from_str(&toml_str).expect("failed to deserialize config");
+        assert_eq!(deserialized.wrapper_command, config.wrapper_command);
+        assert_eq!(deserialized, config);
+
+        let legacy_toml = r#"
+            max_memory_mb = 4096
+        "#;
+        let legacy: LauncherConfig =
+            toml::from_str(legacy_toml).expect("failed to parse legacy config");
+        assert!(legacy.wrapper_command.is_empty());
     }
 
     #[test]
@@ -422,6 +449,7 @@ mod tests {
         assert!(!config.window_maximized);
         #[cfg(feature = "update-check")]
         assert!(config.auto_check_updates);
+        assert!(config.wrapper_command.is_empty());
         assert!((16..=64).contains(&config.max_concurrent_downloads));
         if craftport_common::region::is_mainland_china() {
             assert_eq!(config.download_source, DownloadSource::Bmclapi);

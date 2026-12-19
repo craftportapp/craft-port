@@ -253,6 +253,15 @@ mod tests {
             "Failed to spawn game process with Java '/mock/bin/java': not found"
         );
 
+        let wrapper_proc_err = CoreError::WrapperProcessSpawn {
+            program: "gamemoderun".to_string(),
+            source: std::io::Error::new(std::io::ErrorKind::NotFound, "not found"),
+        };
+        assert_eq!(
+            wrapper_proc_err.to_string(),
+            "Failed to spawn game process with wrapper 'gamemoderun': not found"
+        );
+
         let join_err = std::env::join_paths([std::path::Path::new("foo:bar")])
             .expect_err("path separator should fail join_paths");
         let core_join_err = CoreError::from(join_err);

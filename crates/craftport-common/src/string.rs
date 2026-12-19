@@ -342,4 +342,56 @@ MULTI="line two" ESC="\"q\"\\s""#,
         assert_eq!(format_bytes(1_572_864), "1.5 MB");
         assert_eq!(format_bytes(10 * 1024 * 1024), "10.0 MB");
     }
+
+    #[test]
+    fn test_normalize_wrapper_command() {
+        assert_eq!(normalize_wrapper_command(&[]), Vec::<String>::new());
+        assert_eq!(
+            normalize_wrapper_command(&["".to_string()]),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            normalize_wrapper_command(&["   \t ".to_string()]),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            normalize_wrapper_command(&["".to_string(), "gamemoderun".to_string()]),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            normalize_wrapper_command(&["  ".to_string(), "--flag".to_string()]),
+            Vec::<String>::new()
+        );
+
+        assert_eq!(
+            normalize_wrapper_command(&["gamemoderun".to_string()]),
+            vec!["gamemoderun"]
+        );
+        assert_eq!(
+            normalize_wrapper_command(&["mangohud".to_string(), "--dlsym".to_string()]),
+            vec!["mangohud", "--dlsym"]
+        );
+        assert_eq!(
+            normalize_wrapper_command(&[
+                "  mangohud  ".to_string(),
+                "--dlsym".to_string(),
+                "  spaced arg  ".to_string(),
+                "".to_string(),
+            ]),
+            vec!["mangohud", "--dlsym", "  spaced arg  ", ""]
+        );
+
+        assert_eq!(
+            normalize_wrapper_command(&parse_shell_args(r#""""#)),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            normalize_wrapper_command(&parse_shell_args(r#""   " gamemoderun"#)),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            normalize_wrapper_command(&parse_shell_args(r#"mangohud --dlsym "foo bar""#)),
+            vec!["mangohud", "--dlsym", "foo bar"]
+        );
+    }
 }

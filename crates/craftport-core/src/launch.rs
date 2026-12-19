@@ -2713,4 +2713,227 @@ mod tests {
             vec!["-Dorg.lwjgl.librarypath=/user/override".to_string()]
         );
     }
+
+    #[test]
+    fn test_resolve_wrapper_command_precedence_and_normalization() {
+        let mut instance = mock_instance("wrapper_inst");
+        let mut global = LauncherConfig::default();
+
+        // 1. Empty by default
+        assert!(LaunchCommand::resolve_wrapper_command(&instance, &global).is_empty());
+
+        // 2. custom_settings = false always uses global and ignores instance overrides
+        global.wrapper_command = vec!["gamemoderun".to_string()];
+        instance.config.custom_settings = false;
+        instance.config.wrapper_command = Some(vec!["mangohud".to_string(), "--dlsym".to_string()]);
+        assert_eq!(
+            LaunchCommand::resolve_wrapper_command(&instance, &global),
+            vec!["gamemoderun"]
+        );
+
+        instance.config.wrapper_command = Some(Vec::new());
+        assert_eq!(
+            LaunchCommand::resolve_wrapper_command(&instance, &global),
+            vec!["gamemoderun"]
+        );
+
+        // 3. custom_settings = true with None falls back to global
+        instance.config.custom_settings = true;
+        instance.config.wrapper_command = None;
+        assert_eq!(
+            LaunchCommand::resolve_wrapper_command(&instance, &global),
+            vec!["gamemoderun"]
+        );
+
+        // 4. custom_settings = true with Some([]) explicitly disables global wrapper
+        instance.config.wrapper_command = Some(Vec::new());
+        assert!(LaunchCommand::resolve_wrapper_command(&instance, &global).is_empty());
+
+        // 5. custom_settings = true with Some([...]) overrides global
+        instance.config.wrapper_command = Some(vec!["mangohud".to_string(), "--dlsym".to_string()]);
+        assert_eq!(
+            LaunchCommand::resolve_wrapper_command(&instance, &global),
+            vec!["mangohud", "--dlsym"]
+        );
+
+        // 6. Empty or whitespace-only executable name is ignored
+        instance.config.wrapper_command = Some(vec!["".to_string(), "gamemoderun".to_string()]);
+        assert!(LaunchCommand::resolve_wrapper_command(&instance, &global).is_empty());
+
+        instance.config.wrapper_command = Some(vec!["   \t ".to_string(), "--flag".to_string()]);
+        assert!(LaunchCommand::resolve_wrapper_command(&instance, &global).is_empty());
+
+        // 7. Leading/trailing whitespace on program is trimmed while args are preserved
+        instance.config.wrapper_command = Some(vec![
+            "  prime-run  ".to_string(),
+            "--flag".to_string(),
+            "  spaced arg  ".to_string(),
+            "".to_string(),
+        ]);
+        assert_eq!(
+            LaunchCommand::resolve_wrapper_command(&instance, &global),
+            vec!["prime-run", "--flag", "  spaced arg  ", ""]
+        );
+    }
+
+    #[test]
+    fn test_launch_command_build_wrapper_command() {
+        let dirs = LauncherDirs::with_paths(
+            PathBuf::from("/mock/config"),
+            PathBuf::from("/mock/data"),
+            PathBuf::from("/mock/cache"),
+        );
+        let account = Account::new_offline("Steve").expect("failed to create account");
+        let java = mock_java("/mock/java/bin/java", 21);
+        let metadata = mock_version_metadata("1.21.4", false, Some(21));
+
+        let global = LauncherConfig {
+            auto_memory: false,
+            use_system_native_libs: false,
+            use_system_allocator: false,
+            wrapper_command: vec!["gamemoderun".to_string()],
+            ..Default::default()
+        };
+
+        // 1. Global wrapper applies when custom_settings is disabled
+        let mut instance = mock_instance("wrapper_build");
+        let cmd_global = LaunchCommand::build(
+            &instance,
+            &global,
+            &dirs,
+            &metadata,
+            &account,
+            "secret_access_token",
+            &java,
+        )
+        .expect("build should succeed");
+        assert_eq!(cmd_global.wrapper_command, vec!["gamemoderun"]);
+
+        let debug_str = format!("{cmd_global:?}");
+        assert!(debug_str.contains("wrapper_command: [\"gamemoderun\"]"));
+        assert!(!debug_str.contains("secret_access_token"));
+
+        // 2. Instance custom override replaces global wrapper
+        instance.config.custom_settings = true;
+        instance.config.wrapper_command = Some(vec!["mangohud".to_string(), "--dlsym".to_string()]);
+        let cmd_override =
+            LaunchCommand::build(&instance, &global, &dirs, &metadata, &account, "0", &java)
+                .expect("build should succeed");
+        assert_eq!(cmd_override.wrapper_command, vec!["mangohud", "--dlsym"]);
+
+        // 3. Instance explicit empty override disables global wrapper
+        instance.config.wrapper_command = Some(Vec::new());
+        let cmd_disabled =
+            LaunchCommand::build(&instance, &global, &dirs, &metadata, &account, "0", &java)
+                .expect("build should succeed");
+        assert!(cmd_disabled.wrapper_command.is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_launch_command_spawn_with_wrapper_and_errors() {
+        use craftport_common::fs::TempDirGuard;
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = TempDirGuard::create_in_temp("craftport-launch-wrapper-spawn")
+            .expect("create temp dir");
+        let game_dir = temp.path().join("game");
+        fs::create_dir_all(&game_dir).expect("create game dir");
+
+        let wrapper_script = temp.path().join("mock-wrapper.sh");
+        fs::write(
+            &wrapper_script,
+            "#!/bin/sh\nprintf 'PWD=%s\\n' \"$PWD\"\nprintf 'ENV=%s\\n' \"$WRAPPER_TEST_ENV\"\nfor arg in \"$@\"; do\n    printf 'ARG=%s\\n' \"$arg\"\ndone\n",
+        )
+        .expect("write wrapper script");
+        fs::set_permissions(&wrapper_script, fs::Permissions::from_mode(0o755))
+            .expect("chmod wrapper script");
+
+        // 1. Spawning with a wrapper runs the wrapper and passes args in the expected order
+        let cmd = LaunchCommand {
+            java_path: PathBuf::from("/mock/bin/java"),
+            game_dir: game_dir.clone(),
+            jvm_args: vec!["-Xmx512M".to_string(), "-Dfoo=bar".to_string()],
+            main_class: "net.minecraft.client.main.Main".to_string(),
+            game_args: vec!["--username".to_string(), "Steve".to_string()],
+            env_vars: BTreeMap::from([(
+                "WRAPPER_TEST_ENV".to_string(),
+                "wrapper_value".to_string(),
+            )]),
+            max_memory_mb: 512,
+            wrapper_command: vec![
+                wrapper_script.to_string_lossy().into_owned(),
+                "--wrapper-flag".to_string(),
+                "wrapper arg with space".to_string(),
+            ],
+        };
+
+        let proc = cmd.spawn().await.expect("wrapper spawn should succeed");
+        let status = proc.wait().await.expect("wrapper wait should succeed");
+        assert!(status.success(), "wrapper process should exit cleanly");
+
+        let output = fs::read_to_string(game_dir.join("logs").join("game-output.log"))
+            .expect("read game-output.log");
+        let lines: Vec<&str> = output.lines().collect();
+        assert!(lines.len() >= 2, "unexpected wrapper output: {output:?}");
+
+        let actual_pwd = lines[0]
+            .strip_prefix("PWD=")
+            .expect("first line should record PWD");
+        assert_eq!(
+            fs::canonicalize(actual_pwd).expect("canonicalize actual pwd"),
+            fs::canonicalize(&game_dir).expect("canonicalize game dir")
+        );
+        assert_eq!(lines[1], "ENV=wrapper_value");
+        assert_eq!(
+            &lines[2..],
+            &[
+                "ARG=--wrapper-flag",
+                "ARG=wrapper arg with space",
+                "ARG=/mock/bin/java",
+                "ARG=-Xmx512M",
+                "ARG=-Dfoo=bar",
+                "ARG=net.minecraft.client.main.Main",
+                "ARG=--username",
+                "ARG=Steve",
+            ]
+        );
+
+        // 2. Failing to spawn a missing wrapper returns CoreError::WrapperProcessSpawn
+        let missing_wrapper = temp.path().join("does-not-exist-wrapper");
+        let missing_wrapper_str = missing_wrapper.to_string_lossy().into_owned();
+        let wrapper_err_cmd = LaunchCommand {
+            wrapper_command: vec![missing_wrapper_str.clone(), "--flag".to_string()],
+            ..cmd.clone()
+        };
+        let err = wrapper_err_cmd
+            .spawn()
+            .await
+            .err()
+            .expect("missing wrapper should fail to spawn");
+        match err {
+            CoreError::WrapperProcessSpawn { program, .. } => {
+                assert_eq!(program, missing_wrapper_str);
+            }
+            other => panic!("expected CoreError::WrapperProcessSpawn, got {other:?}"),
+        }
+
+        // 3. Failing to spawn Java without a wrapper returns CoreError::ProcessSpawn
+        let missing_java = temp.path().join("does-not-exist-java");
+        let java_err_cmd = LaunchCommand {
+            java_path: missing_java.clone(),
+            wrapper_command: Vec::new(),
+            ..cmd
+        };
+        let err = java_err_cmd
+            .spawn()
+            .await
+            .err()
+            .expect("missing java should fail to spawn");
+        match err {
+            CoreError::ProcessSpawn { java_path, .. } => {
+                assert_eq!(java_path, missing_java);
+            }
+            other => panic!("expected CoreError::ProcessSpawn, got {other:?}"),
+        }
+    }
 }
