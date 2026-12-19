@@ -1801,6 +1801,25 @@ pub(crate) mod tests {
         let _lock = ENV_LOCK.lock().await;
         let client = no_proxy_client();
 
+        // Empty slice succeeds immediately without checking API key or network.
+        {
+            let _guard = EnvGuard::remove("CURSEFORGE_API_KEY");
+            let empty = fetch_fingerprints_with_base_url(&client, &[], "http://127.0.0.1:1")
+                .await
+                .expect("empty fingerprints should succeed");
+            assert!(empty.is_empty());
+
+            let compile_time_fallback = CURSEFORGE_API_KEY.filter(|k| !k.trim().is_empty());
+            if compile_time_fallback.is_none() {
+                let err = fetch_fingerprints_with_base_url(&client, &[42], "http://127.0.0.1:1")
+                    .await
+                    .expect_err("missing API key should fail for non-empty fingerprints");
+                assert!(matches!(err, MinecraftError::CurseForgeApiKeyMissing));
+            }
+        }
+
+        let _guard = EnvGuard::set("CURSEFORGE_API_KEY", "fp-secret-key");
+
         // 203 unique fingerprints (with duplicates and reverse order) should sort, dedup,
         // and split into chunks of 200 + 3.
         let mut input: Vec<u32> = (1001..=1203).rev().collect();
@@ -1918,6 +1937,39 @@ pub(crate) mod tests {
 
         let _lock = ENV_LOCK.lock().await;
         let client = no_proxy_client();
+
+        // Empty mod_ids succeeds immediately without API key or network.
+        {
+            let _guard = EnvGuard::remove("CURSEFORGE_API_KEY");
+            let empty = fetch_latest_versions_with_base_url(
+                &client,
+                &[],
+                &["fabric"],
+                &["1.21.1"],
+                "http://127.0.0.1:1",
+            )
+            .await
+            .expect("empty mod_ids should succeed");
+            assert!(empty.is_empty());
+
+            if CURSEFORGE_API_KEY
+                .filter(|k| !k.trim().is_empty())
+                .is_none()
+            {
+                let err = fetch_latest_versions_with_base_url(
+                    &client,
+                    &[1],
+                    &["fabric"],
+                    &["1.21.1"],
+                    "http://127.0.0.1:1",
+                )
+                .await
+                .expect_err("missing API key should fail");
+                assert!(matches!(err, MinecraftError::CurseForgeApiKeyMissing));
+            }
+        }
+
+        let _guard = EnvGuard::set("CURSEFORGE_API_KEY", "cf-latest-key");
 
         // Non-empty loaders that map to no CurseForge loader IDs short-circuit cleanly.
         let unknown_loaders = fetch_latest_versions_with_base_url(

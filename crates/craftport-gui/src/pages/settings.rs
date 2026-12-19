@@ -1148,6 +1148,13 @@ mod tests {
         assert_eq!(removed1, removed2);
         assert_ne!(removed1, removed3);
         assert_ne!(msg1, removed1);
+
+        assert_eq!(
+            SettingsOutput::ClientIdChanged,
+            SettingsOutput::ClientIdChanged
+        );
+        assert_ne!(SettingsOutput::ClientIdChanged, msg1);
+        assert_ne!(SettingsOutput::ClientIdChanged, removed1);
     }
 
     #[test]
