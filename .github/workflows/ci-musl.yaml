@@ -26,9 +26,9 @@ jobs:
         uses: actions/cache@v6
         with:
           path: .ci-cache/apk
-          key: alpine-edge-apk-x86_64-${{ hashFiles('.github/scripts/ci-alpine-musl.sh') }}
+          key: alpine3.25-apk-x86_64-${{ hashFiles('.github/scripts/ci-alpine-musl.sh') }}
           restore-keys: |
-            alpine-edge-apk-x86_64-
+            alpine3.25-apk-x86_64-
 
       - name: Cache Cargo registry and target
         uses: actions/cache@v6
@@ -38,9 +38,9 @@ jobs:
             .ci-cache/cargo-home/registry/cache
             .ci-cache/cargo-home/git/db
             .ci-cache/target
-          key: alpine-musl-cargo-x86_64-${{ hashFiles('Cargo.lock') }}
+          key: alpine3.25-musl-cargo-x86_64-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
-            alpine-musl-cargo-x86_64-
+            alpine3.25-musl-cargo-x86_64-
 
       - name: Build and test in Alpine (musl)
         run: |
