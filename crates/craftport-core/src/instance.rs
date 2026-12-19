@@ -135,6 +135,8 @@ pub struct InstanceConfig {
     /// Custom LWJGL native library directory passed via `-Dorg.lwjgl.librarypath`
     #[serde(default)]
     pub custom_lwjgl_library_path: Option<String>,
+    #[serde(default)]
+    pub wrapper_command: Option<Vec<String>>,
 }
 
 impl InstanceConfig {
@@ -1105,6 +1107,7 @@ mod tests {
         assert!(!config.disable_default_lwjgl);
         assert_eq!(config.custom_classpath, None);
         assert_eq!(config.custom_lwjgl_library_path, None);
+        assert_eq!(config.wrapper_command, None);
 
         let err = InstanceConfig::new("../invalid", "Invalid", "1.21");
         assert!(matches!(err, Err(CoreError::InvalidInstanceId { .. })));
@@ -1308,6 +1311,34 @@ game_version = "1.20.1"
         assert!(!legacy.disable_default_lwjgl);
         assert_eq!(legacy.custom_classpath, None);
         assert_eq!(legacy.custom_lwjgl_library_path, None);
+    }
+
+    #[test]
+    fn test_instance_config_wrapper_command_toml_serde() {
+        for value in [
+            None,
+            Some(Vec::new()),
+            Some(vec!["mangohud".to_string(), "--dlsym".to_string()]),
+        ] {
+            let mut config = InstanceConfig::new("wrapper-inst", "Wrapper Instance", "1.21.4")
+                .expect("should create config");
+            config.wrapper_command = value.clone();
+
+            let serialized = toml::to_string_pretty(&config).expect("should serialize config");
+            let deserialized: InstanceConfig =
+                toml::from_str(&serialized).expect("should deserialize config");
+            assert_eq!(deserialized.wrapper_command, value);
+        }
+
+        // Legacy configs without `wrapper_command` should default to `None`.
+        let legacy_toml = r#"
+id = "legacy-inst"
+name = "Legacy Instance"
+game_version = "1.20.1"
+"#;
+        let legacy: InstanceConfig = toml::from_str(legacy_toml)
+            .expect("legacy config without wrapper_command should parse");
+        assert_eq!(legacy.wrapper_command, None);
     }
 
     #[test]

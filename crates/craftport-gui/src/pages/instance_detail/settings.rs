@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use craftport_common::platform::is_flatpak;
 use craftport_common::string::{
-    format_env_vars, format_shell_args, parse_env_vars, parse_shell_args,
+    format_env_vars, format_shell_args, normalize_wrapper_command, parse_env_vars, parse_shell_args,
 };
 use craftport_core::manager::InstanceManager;
 use craftport_core::{InstanceConfig, LauncherConfig};
@@ -51,6 +51,7 @@ pub enum InstanceSettingsInput {
     SetDisableDefaultLwjgl(bool),
     SetCustomClasspath(String),
     SetCustomLwjglLibraryPath(String),
+    SetWrapperCommand(String),
     Refresh,
 }
 
@@ -291,6 +292,51 @@ impl InstanceSettings {
         if changed {
             self.save_config(sender);
         }
+    }
+
+    fn set_wrapper_command(&self, raw: String, sender: &ComponentSender<Self>) {
+        let Some(current) = self.current.as_deref() else {
+            return;
+        };
+
+        let global = self.config.read().wrapper_command.clone();
+        let parsed = normalize_wrapper_command(&parse_shell_args(&raw));
+
+        let changed = {
+            let mut instances = self.instances.write();
+            let Some(ins) = instances.instance_mut(current) else {
+                return;
+            };
+            if !ins.config.custom_settings {
+                return;
+            }
+            let effective = ins.config.wrapper_command.as_deref().unwrap_or(&global);
+            if effective == parsed.as_slice() {
+                false
+            } else {
+                ins.config.wrapper_command = Some(parsed);
+                true
+            }
+        };
+
+        if changed {
+            self.save_config(sender);
+        }
+    }
+
+    fn current_wrapper_command(&self) -> String {
+        if let Some(current) = self.current.as_deref() {
+            let instances = self.instances.read();
+            if let Some(wrapper) = instances
+                .instance(current)
+                .filter(|ins| ins.config.custom_settings)
+                .and_then(|ins| ins.config.wrapper_command.as_deref())
+            {
+                return format_shell_args(wrapper);
+            }
+        }
+
+        format_shell_args(&self.config.read().wrapper_command)
     }
 }
 
@@ -605,6 +651,34 @@ impl SimpleComponent for InstanceSettings {
                         }
                     },
                 },
+
+                add = &adw::EntryRow {
+                    #[watch]
+                    set_title:
+                    &t!("settings-graphics-wrapper-command-title", "Wrapper Command"),
+                    #[watch]
+                    set_text: &model.current_wrapper_command(),
+
+                    connect_entry_activated[sender] => move |entry| {
+                        let text = entry.text().trim().to_string();
+                            sender.input(InstanceSettingsInput::SetWrapperCommand(text)
+                        );
+                    },
+
+                    add_controller = gtk::EventControllerFocus {
+                        connect_leave[sender] => move |controller| {
+                            if let Some(entry) = controller
+                                .widget()
+                                .and_then(|w|
+                                w.downcast::<adw::EntryRow>().ok())
+                            {
+                                let text = entry.text().trim().to_string();
+                                sender.input(InstanceSettingsInput::SetWrapperCommand(text));
+                            }
+                        }
+                    },
+                },
+
             },
 
             adw::PreferencesGroup {
@@ -983,6 +1057,9 @@ impl SimpleComponent for InstanceSettings {
             InstanceSettingsInput::SetCustomLwjglLibraryPath(raw) => {
                 let val = (!raw.is_empty()).then_some(raw);
                 self.set_instance_setting(val, |ins| &mut ins.custom_lwjgl_library_path, &sender);
+            }
+            InstanceSettingsInput::SetWrapperCommand(raw) => {
+                self.set_wrapper_command(raw, &sender);
             }
         }
     }

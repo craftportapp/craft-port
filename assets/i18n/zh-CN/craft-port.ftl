@@ -177,6 +177,8 @@ core-error-system-time = 系统时钟错误：{ $arg0 }
 core-error-unsupported-architecture = 不支持的 CPU 架构：{ $arch }
 # Source: Failed to check for updates: { $reason }
 core-error-update-check-failed = 检查更新失败：{ $reason }
+# Source: Failed to spawn game process with wrapper '{ $program }': { $source }
+core-error-wrapper-process-spawn = 使用包装命令 '{ $program }' 启动游戏进程失败：{ $source }
 # Source: Zip archive error at path '{ $path }': { $source }
 core-error-zip = 路径 '{ $path }' 处的 Zip 归档错误：{ $source }
 # Source: Close
@@ -1057,6 +1059,8 @@ settings-graphics-system-native-libs-subtitle = 优先使用系统安装的 GLFW
 settings-graphics-system-native-libs-title = 使用系统原生库
 # Source: Graphics & Environment
 settings-graphics-title = 图形与环境
+# Source: Wrapper Command
+settings-graphics-wrapper-command-title = 包装命令
 # Source: Auto-detect (Recommended)
 settings-java-auto-detect = 自动检测（推荐）
 # Source: Automatically allocate maximum memory based on available RAM
