@@ -7,7 +7,7 @@ use std::sync::Arc;
 use craftport_common::Language;
 use craftport_common::platform::is_flatpak;
 use craftport_common::string::{
-    format_env_vars, format_shell_args, parse_env_vars, parse_shell_args,
+    format_env_vars, format_shell_args, normalize_wrapper_command, parse_env_vars, parse_shell_args,
 };
 use craftport_core::java::{self, JavaInstallation, JavaSource};
 use craftport_core::{LauncherConfig, LauncherDirs};
@@ -969,7 +969,11 @@ impl SimpleComponent for SettingsPage {
                 self.update_field(val, |c| &mut c.auto_check_updates, &sender);
             }
             SettingsInput::SetWrapperCommand(raw) => {
-                self.update_field(parse_shell_args(&raw), |c| &mut c.wrapper_command, &sender);
+                self.update_field(
+                    normalize_wrapper_command(&parse_shell_args(&raw)),
+                    |c| &mut c.wrapper_command,
+                    &sender,
+                );
             }
         }
     }

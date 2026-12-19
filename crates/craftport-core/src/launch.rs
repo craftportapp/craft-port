@@ -13,6 +13,7 @@ use craftport_auth::{Account, AccountType};
 use craftport_common::{
     lwjgl::{LwjglMajor, detect_lwjgl_major},
     platform::{Libc, is_flatpak},
+    string::normalize_wrapper_command,
 };
 use craftport_minecraft::{VersionMetadata, VersionType};
 use tracing::{debug, info, warn};
@@ -200,19 +201,11 @@ impl LaunchCommand {
             &global_config.wrapper_command
         };
 
-        let Some((program, args)) = raw.split_first() else {
-            return Vec::new();
-        };
-
-        let program = program.trim();
-        if program.is_empty() {
+        let resolved = normalize_wrapper_command(raw);
+        if !raw.is_empty() && resolved.is_empty() {
             warn!("Ignoring wrapper command with empty executable name");
-            return Vec::new();
         }
 
-        let mut resolved = Vec::with_capacity(raw.len());
-        resolved.push(program.to_string());
-        resolved.extend(args.iter().cloned());
         resolved
     }
 

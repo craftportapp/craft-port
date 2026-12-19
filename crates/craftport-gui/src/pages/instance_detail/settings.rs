@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use craftport_common::platform::is_flatpak;
 use craftport_common::string::{
-    format_env_vars, format_shell_args, parse_env_vars, parse_shell_args,
+    format_env_vars, format_shell_args, normalize_wrapper_command, parse_env_vars, parse_shell_args,
 };
 use craftport_core::manager::InstanceManager;
 use craftport_core::{InstanceConfig, LauncherConfig};
@@ -300,7 +300,7 @@ impl InstanceSettings {
         };
 
         let global = self.config.read().wrapper_command.clone();
-        let parsed = parse_shell_args(&raw);
+        let parsed = normalize_wrapper_command(&parse_shell_args(&raw));
 
         let changed = {
             let mut instances = self.instances.write();

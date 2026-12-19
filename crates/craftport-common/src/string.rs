@@ -155,6 +155,22 @@ pub fn format_bytes(bytes: u64) -> String {
     }
 }
 
+pub fn normalize_wrapper_command(raw: &[String]) -> Vec<String> {
+    let Some((program, args)) = raw.split_first() else {
+        return Vec::new();
+    };
+
+    let program = program.trim();
+    if program.is_empty() {
+        return Vec::new();
+    }
+
+    let mut resolved = Vec::with_capacity(raw.len());
+    resolved.push(program.to_string());
+    resolved.extend(args.iter().cloned());
+    resolved
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
