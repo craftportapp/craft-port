@@ -110,8 +110,14 @@ impl CachedSecret {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
 
-        *self.cache.write() = CacheState::Loaded(val.clone());
-        Ok(val)
+        let mut cache = self.cache.write();
+        match &*cache {
+            CacheState::Loaded(existing) => Ok(existing.clone()),
+            CacheState::Unloaded => {
+                *cache = CacheState::Loaded(val.clone());
+                Ok(val)
+            }
+        }
     }
 
     pub async fn save(&self, raw: &str) -> Result<(), KeyringError> {

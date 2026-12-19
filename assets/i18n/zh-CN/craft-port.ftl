@@ -921,8 +921,6 @@ minecraft-error-invalid-maven-coordinate = 无效的 Maven 坐标：'{ $coordina
 minecraft-error-io = 路径 '{ $path }' 处发生 I/O 错误：{ $source }
 # Source: Failed to parse JSON: { $arg0 }
 minecraft-error-json = 解析 JSON 失败：{ $arg0 }
-# Source: Keyring error: { $arg0 }
-minecraft-error-keyring = 密钥环错误：{ $arg0 }
 # Source: Main-Class attribute not found in manifest of jar '{ $jar_path }'
 minecraft-error-missing-main-class = 在 jar '{ $jar_path }' 的清单中未找到 Main-Class 属性
 # Source: Modpack dependency '{ $dependency }' has an empty version
@@ -1019,12 +1017,12 @@ reauth-dialog-sign-in = 登录
 settings-credentials-cf-api-key-clear = 清除自定义 API 密钥并恢复默认
 # Source: CurseForge API Key
 settings-credentials-cf-api-key-title = CurseForge API 密钥
-# Source: Override built-in service credentials. Leave empty to use defaults.
-settings-credentials-description = 覆盖内置服务凭据，留空则使用默认值。
 # Source: Clear custom Client ID and restore default
-settings-credentials-ms-client-id-clear = 清除自定义 Client ID 并恢复默认
+settings-credentials-client-id-clear = 清除自定义 Client ID 并恢复默认
 # Source: Microsoft Client ID
-settings-credentials-ms-client-id-title = 微软 Client ID
+settings-credentials-client-id-title = 微软 Client ID
+# Source: Override built-in service credentials. Leave empty to use defaults.
+settings-credentials-description = 覆盖内置的凭据，留空则使用默认值。
 # Source: Custom Credentials
 settings-credentials-title = 自定义凭据
 # Source: How many files can be downloaded at the same time
@@ -1037,6 +1035,8 @@ settings-downloads-source-title = 下载源
 settings-downloads-title = 下载
 # Source: Failed to save configuration: { $err }
 settings-error-save-configuration = 保存配置失败：{ $err }
+# Source: Failed to save credential: { $err }
+settings-error-save-credential = 保存凭据失败：{ $err }
 # Source: Set Minecraft language to match the launcher on first launch
 settings-game-auto-language-subtitle = 首次启动时将 Minecraft 语言设置为与启动器一致
 # Source: Auto-Set Game Language

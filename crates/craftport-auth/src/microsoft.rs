@@ -10,16 +10,6 @@ use craftport_common::keyring::CachedSecret;
 
 pub use types::{MicrosoftLoginResult, MicrosoftRefreshResult};
 
-const DEFAULT_CLIENT_ID: Option<&'static str> = option_env!("CLIENT_ID");
-
-pub static CLIENT_ID: CachedSecret = CachedSecret::new(
-    "Craft Port (Microsoft Client ID)",
-    "kind",
-    "microsoft-client-id",
-    "CLIENT_ID",
-    DEFAULT_CLIENT_ID,
-);
-
 use crate::{
     Account, AuthError, Result,
     microsoft::{
@@ -31,6 +21,16 @@ use crate::{
         types::*,
     },
 };
+
+const DEFAULT_CLIENT_ID: Option<&'static str> = option_env!("CLIENT_ID");
+
+pub static CLIENT_ID: CachedSecret = CachedSecret::new(
+    "Craft Port (Microsoft Client ID)",
+    "kind",
+    "microsoft-client-id",
+    "CLIENT_ID",
+    DEFAULT_CLIENT_ID,
+);
 
 pub struct MicrosoftAuth;
 

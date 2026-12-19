@@ -212,6 +212,7 @@ pub enum AccountsInput {
     OpenXboxStore,
     SelectAccount(Uuid),
     RemoveAccount(Uuid),
+    ClientIdChanged,
     Refresh,
 }
 
@@ -536,6 +537,7 @@ impl Component for AccountsPage {
             AccountsInput::StartMicrosoftLogin => {
                 let _ = sender.output(AccountsOutput::RequestMicrosoftLogin);
             }
+            AccountsInput::ClientIdChanged => {}
         }
     }
 }

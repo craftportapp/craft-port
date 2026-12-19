@@ -52,6 +52,8 @@ pub enum SettingsOutput {
     /// Cleans up instance-specific Java settings when the corresponding global Java installation has been removed.
     JavaRemoved(PathBuf),
     ShowToast(String),
+    /// Prevent the Microsoft login button in the accounts page from not being updated
+    ClientIdChanged,
 }
 
 #[derive(Debug)]
@@ -563,7 +565,7 @@ impl SimpleComponent for SettingsPage {
                 add = &adw::PasswordEntryRow {
                     #[watch]
                     set_title: &t!(
-                        "settings-credentials-ms-client-id-title",
+                        "settings-credentials-client-id-title",
                         "Microsoft Client ID"
                     ),
                     #[watch]
@@ -591,24 +593,22 @@ impl SimpleComponent for SettingsPage {
                     },
 
                     add_suffix = &gtk::Button {
-                    set_icon_name: "edit-clear-symbolic",
-                    add_css_class: "flat",
-                    set_valign: gtk::Align::Center,
-                    #[watch]
-                    set_visible: !model.client_id.is_empty(),
-                    #[watch]
-                    set_tooltip_text: Some(&t!(
-                        "settings-credentials-ms-client-id-clear",
-                        "Clear custom Client ID and restore default"
-                    )),
+                        set_icon_name: "edit-clear-symbolic",
+                        add_css_class: "flat",
+                        set_valign: gtk::Align::Center,
+                        #[watch]
+                        set_visible: !model.client_id.is_empty(),
+                        #[watch]
+                        set_tooltip_text: Some(&t!(
+                            "settings-credentials-client-id-clear",
+                            "Clear custom Client ID and restore default"
+                        )),
 
-                    connect_clicked[sender] => move |_| {
-                        sender.input(SettingsInput::SetClientId(String::new()));
+                        connect_clicked[sender] => move |_| {
+                            sender.input(SettingsInput::SetClientId(String::new()));
+                        },
                     },
-            },
-        },
-
-
+                },
             },
 
             #[name = "launcher_group"]
@@ -682,7 +682,7 @@ impl SimpleComponent for SettingsPage {
             }
 
             match CLIENT_ID.load().await {
-                Ok(key) => sender_bg.input(SettingsInput::ClientIdLoaded(key)),
+                Ok(id) => sender_bg.input(SettingsInput::ClientIdLoaded(id)),
                 Err(err) => {
                     warn!("Failed to load custom Client ID from keyring: {err}");
                     sender_bg.input(SettingsInput::ClientIdLoaded(None));
@@ -993,9 +993,10 @@ impl SimpleComponent for SettingsPage {
                 self.cf_api_key_busy = false;
                 self.cf_api_key = key.unwrap_or_default();
             }
-            SettingsInput::ClientIdLoaded(key) => {
+            SettingsInput::ClientIdLoaded(id) => {
                 self.client_id_busy = false;
-                self.client_id = key.unwrap_or_default();
+                self.client_id = id.unwrap_or_default();
+                let _ = sender.output(SettingsOutput::ClientIdChanged);
             }
             SettingsInput::CurseForgeKeySaved(result) => {
                 self.cf_api_key_busy = false;
@@ -1034,6 +1035,7 @@ impl SimpleComponent for SettingsPage {
                             t!("settings-toast-client-id-saved", "Client ID saved.")
                         };
                         let _ = sender.output(SettingsOutput::ShowToast(msg));
+                        let _ = sender.output(SettingsOutput::ClientIdChanged);
                     }
                     Err(err) => {
                         let _ = sender.output(SettingsOutput::ShowToast(err));
@@ -1055,11 +1057,13 @@ impl SimpleComponent for SettingsPage {
 
                 let sender_bg = sender.clone();
                 relm4::tokio::spawn(async move {
-                    let result = CF_API_KEY
-                        .save(&raw)
-                        .await
-                        .map(|()| trimmed)
-                        .map_err(|e| e.to_string());
+                    let result = CF_API_KEY.save(&raw).await.map(|()| trimmed).map_err(|e| {
+                        t!(
+                            "settings-error-save-credential",
+                            "Failed to save credential: {err}",
+                            err = e
+                        )
+                    });
                     sender_bg.input(SettingsInput::CurseForgeKeySaved(result));
                 });
             }
@@ -1078,11 +1082,13 @@ impl SimpleComponent for SettingsPage {
 
                 let sender_bg = sender.clone();
                 relm4::tokio::spawn(async move {
-                    let result = CLIENT_ID
-                        .save(&raw)
-                        .await
-                        .map(|()| trimmed)
-                        .map_err(|e| e.to_string());
+                    let result = CLIENT_ID.save(&raw).await.map(|()| trimmed).map_err(|e| {
+                        t!(
+                            "settings-error-save-credential",
+                            "Failed to save credential: {err}",
+                            err = e
+                        )
+                    });
                     sender_bg.input(SettingsInput::ClientIdSaved(result));
                 });
             }
