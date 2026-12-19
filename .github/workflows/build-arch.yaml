@@ -62,6 +62,10 @@ jobs:
           pacman -Syu --noconfirm \
             base-devel rust cargo pkgconf gtk4 libadwaita \
             glib2-devel openssl libxml2 hicolor-icon-theme gnome-keyring tar
+      
+      - name: Get Rust version
+        id: rustc
+        run: echo "ver=$(rustc -Vv | sha256sum | cut -c1-12)" >> "${GITHUB_OUTPUT}"
 
       - name: Cache Cargo registry and target
         uses: actions/cache@v6
@@ -71,23 +75,12 @@ jobs:
             .ci-cache/cargo-home/registry/cache
             .ci-cache/cargo-home/git/db
             .ci-cache/target
-          key: arch-cargo-x86_64-${{ hashFiles('Cargo.lock') }}
+          key: arch-cargo-x86_64-${{ steps.rustc.outputs.ver }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
-            arch-cargo-x86_64-
-
-      - name: Warm release build cache
-        if: ${{ !inputs.package }}
-        env:
-          CARGO_HOME: ${{ github.workspace }}/.ci-cache/cargo-home
-          CARGO_TARGET_DIR: ${{ github.workspace }}/.ci-cache/target
-        run: |
-          mkdir -p "${CARGO_HOME}" "${CARGO_TARGET_DIR}"
-          # update-check is temporarily enabled here; turn it off after uploading to AUR.
-          cargo build --release --locked -p craftport-gui --features update-check
+            arch-cargo-x86_64-${{ steps.rustc.outputs.ver }}-
 
       # Pull a fast one on makepkg by faking an upstream tarball
       - name: Build .pkg.tar.zst
-        if: inputs.package
         env:
           CARGO_HOME: ${{ github.workspace }}/.ci-cache/cargo-home
           CARGO_TARGET_DIR: ${{ github.workspace }}/.ci-cache/target
@@ -112,10 +105,15 @@ jobs:
           sed -i 's|"target/release/\$pkgname"|"${CARGO_TARGET_DIR:-target}/release/$pkgname"|' /tmp/archbuild/PKGBUILD
 
           chown -R builder:builder /tmp/archbuild "${GITHUB_WORKSPACE}/.ci-cache"
-
+          MAKEPKG_ARGS="--noconfirm"
+          if [[ "${{ inputs.package }}" != "true" ]]; then
+            MAKEPKG_ARGS="--noconfirm --noarchive"
+          fi
           su --whitelist-environment=CLIENT_ID,CURSEFORGE_API_KEY,CARGO_HOME,CARGO_TARGET_DIR \
-            - builder -c 'cd /tmp/archbuild && makepkg --noconfirm'
-          cp /tmp/archbuild/*.pkg.tar.zst dist/
+            - builder -c "cd /tmp/archbuild && makepkg ${MAKEPKG_ARGS}"
+          if [[ "${{ inputs.package }}" == "true" ]]; then
+            cp /tmp/archbuild/*.pkg.tar.zst dist/
+          fi
 
       - name: Upload Arch package artifact
         if: inputs.package

@@ -57,15 +57,28 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y flatpak flatpak-builder python3-pip
+      
+      - name: Install Flatpak SDK and resolve Rust commit
+        id: sdk
+        run: |
+          set -euo pipefail
+          flatpak remote-add --user --if-not-exists flathub \
+            https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y flathub org.gnome.Platform//50 org.gnome.Sdk//50
+          EXT_VER="$(flatpak info --user --show-metadata org.gnome.Sdk//50 | awk -F= '/^\[Extension org\.freedesktop\.Sdk\.Extension\]/{f=1} f && /^version=/{print $2; exit}')"
+          flatpak install --user -y flathub "org.freedesktop.Sdk.Extension.rust-stable//${EXT_VER}"
+          RUST_COMMIT="$(flatpak info --user --show-commit "org.freedesktop.Sdk.Extension.rust-stable//${EXT_VER}" | cut -c1-12)"
+          echo "rust_commit=${RUST_COMMIT}" >> "${GITHUB_OUTPUT}"
 
       - name: Cache Flatpak builder state
         uses: actions/cache@v6
         with:
           path: |
             ${{ runner.temp }}/flatpak-state/downloads
-          key: flatpak-x86_64-${{ hashFiles('Cargo.lock', 'packaging/flatpak/io.github.craftportapp.CraftPort.yml') }}
+            ${{ runner.temp }}/flatpak-state/ccache/cargo-target
+          key: flatpak-x86_64-${{ steps.sdk.outputs.rust_commit }}-${{ hashFiles('Cargo.lock', 'packaging/flatpak/io.github.craftportapp.CraftPort.yml') }}
           restore-keys: |
-            flatpak-x86_64-
+            flatpak-x86_64-${{ steps.sdk.outputs.rust_commit }}-
 
       - name: Generate offline Cargo sources
         run: |
@@ -78,16 +91,15 @@ jobs:
 
       - name: Prepare temporary manifest
         env:
-          CLIENT_ID: ${{ inputs.package && secrets.CLIENT_ID || '' }}
-          CURSEFORGE_API_KEY: ${{ inputs.package && secrets.CURSEFORGE_API_KEY || '' }}
+          CLIENT_ID: ${{ secrets.CLIENT_ID }}
+          CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
           ENABLE_UPDATE_CHECK: "1"
+          FLATPAK_CARGO_TARGET_DIR: "/run/ccache/cargo-target"
         run: python3 .github/scripts/prepare-flatpak-manifest.py
 
       - name: Build Flatpak
         run: |
-          flatpak remote-add --user --if-not-exists flathub \
-            https://dl.flathub.org/repo/flathub.flatpakrepo
-          flatpak-builder --user --force-clean --install-deps-from=flathub \
+          flatpak-builder --user --force-clean --ccache --install-deps-from=flathub \
             --state-dir="${RUNNER_TEMP}/flatpak-state" \
             --repo="${RUNNER_TEMP}/flatpak-repo" \
             "${RUNNER_TEMP}/flatpak-build" \

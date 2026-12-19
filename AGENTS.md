@@ -54,7 +54,7 @@ Before delivering any changes, you must run the following commands from the work
 - `cargo test --workspace`
 - `cargo test --workspace --all-features`
 
-**All three checks must pass across the entire workspace before the work can be considered complete.**
+**All five checks must pass across the entire workspace before the work can be considered complete.**
 
 - Do not assume that a check passes simply because the code appears correct.
 - Do not claim that any check passed unless you actually ran the corresponding command and verified its result.
@@ -72,4 +72,4 @@ The restriction on code modifications applies throughout the entire workflow, in
 
 Strictly prohibit outputting full-file, copy-paste-ready code for direct replacement (short, targeted snippets are acceptable when changes are minimal, at most one function), and strictly forbid cluttering persistent directories with junk or temporary files.
 
-Read the `CONTRIBUTING.md` file.
+Also review CONTRIBUTING.md to ensure full alignment with repository conventions.
