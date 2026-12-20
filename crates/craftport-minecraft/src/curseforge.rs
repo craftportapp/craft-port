@@ -462,15 +462,16 @@ impl ModFile {
                 index,
                 Self::FILES_PAGE_SIZE,
             );
-            let req = client
+
+            let resp: ModFilesResponse = client
                 .get(&url)
                 .header("x-api-key", &api_key)
                 .header(reqwest::header::ACCEPT, "application/json")
                 .send()
                 .await?
-                .error_for_status()?;
-
-            let resp: ModFilesResponse = req.json().await?;
+                .error_for_status()?
+                .json()
+                .await?;
 
             let count = resp.data.len();
             if count == 0 {
@@ -621,21 +622,22 @@ pub(crate) async fn fetch_projects_batch_with_base_url(
     unique_ids.sort_unstable();
     unique_ids.dedup();
 
-    let url = format!("{base_url}/mods");
+    let url = format!("{}/mods", base_url.trim_end_matches('/'));
     let mut results = Vec::with_capacity(unique_ids.len());
 
     for chunk in unique_ids.chunks(BATCH_CHUNK_SIZE) {
         let body = serde_json::json!({"modIds": chunk});
-        let req = client
+
+        let resp: DataResponse<Vec<ModInfo>> = client
             .post(&url)
             .header("x-api-key", &api_key)
             .header(reqwest::header::ACCEPT, "application/json")
             .json(&body)
             .send()
             .await?
-            .error_for_status()?;
-
-        let resp: DataResponse<Vec<ModInfo>> = req.json().await?;
+            .error_for_status()?
+            .json()
+            .await?;
 
         results.extend(resp.data);
     }
@@ -661,21 +663,23 @@ pub(crate) async fn fetch_files_batch_with_base_url(
     unique_ids.sort_unstable();
     unique_ids.dedup();
 
-    let url = format!("{base_url}/mods/files");
+    let url = format!("{}/mods/files", base_url.trim_end_matches('/'));
     let mut results = Vec::with_capacity(unique_ids.len());
 
     for chunk in unique_ids.chunks(BATCH_CHUNK_SIZE) {
         let body = serde_json::json!({ "fileIds": chunk });
-        let req = client
+
+        let resp: DataResponse<Vec<ModFile>> = client
             .post(&url)
             .header("x-api-key", &api_key)
             .header(reqwest::header::ACCEPT, "application/json")
             .json(&body)
             .send()
             .await?
-            .error_for_status()?;
+            .error_for_status()?
+            .json()
+            .await?;
 
-        let resp: DataResponse<Vec<ModFile>> = req.json().await?;
         results.extend(resp.data);
     }
 
@@ -1545,6 +1549,10 @@ mod tests {
             assert_eq!(api_key, Some("test-key"));
             assert_eq!(accept, Some("application/json"));
 
+            assert!(
+                req_line.starts_with("GET "),
+                "expected GET request, got: {req_line}"
+            );
             let target = req_line.split_whitespace().nth(1).expect("request target");
             let parsed = url::Url::parse(&format!("http://localhost{target}")).expect("parse url");
             let pairs: HashMap<String, String> = parsed.query_pairs().into_owned().collect();
@@ -1571,6 +1579,57 @@ mod tests {
                 _ => unreachable!(),
             }
         }
+
+        // Non-2xx HTTP status on the first page propagates Http error.
+        let err_listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind error server");
+        let err_addr = err_listener.local_addr().expect("get error addr");
+        let page0_payload = serde_json::to_string(&page0).expect("serialize page0");
+        let err_server = tokio::spawn(async move {
+            // Request 1: immediate 503 on first page.
+            let (mut stream, _) = err_listener.accept().await.expect("accept 503 conn");
+            let _ = read_http_request(&mut stream).await;
+            let resp = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            stream
+                .write_all(resp.as_bytes())
+                .await
+                .expect("write 503 response");
+
+            // Request 2 & 3: page 0 succeeds (50 of 65), page 1 fails with 500.
+            let (mut stream, _) = err_listener.accept().await.expect("accept page0 conn");
+            let _ = read_http_request(&mut stream).await;
+            let ok_resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                page0_payload.len(),
+                page0_payload
+            );
+            stream
+                .write_all(ok_resp.as_bytes())
+                .await
+                .expect("write page0 response");
+
+            let (mut stream, _) = err_listener.accept().await.expect("accept page1 500 conn");
+            let _ = read_http_request(&mut stream).await;
+            let err_resp = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            stream
+                .write_all(err_resp.as_bytes())
+                .await
+                .expect("write 500 response");
+        });
+
+        let err_base_url = format!("http://{err_addr}/v1");
+        let err = ModFile::fetch_list_with_base_url(&client, mod_id, None, None, &err_base_url)
+            .await
+            .expect_err("503 response should fail");
+        assert!(matches!(err, MinecraftError::Http(_)));
+
+        // Non-2xx HTTP status mid-pagination propagates Http error.
+        let mid_err = ModFile::fetch_list_with_base_url(&client, mod_id, None, None, &err_base_url)
+            .await
+            .expect_err("500 response on second page should fail");
+        assert!(matches!(mid_err, MinecraftError::Http(_)));
+        err_server.await.expect("join error server");
     }
 
     #[tokio::test]
@@ -1646,7 +1705,8 @@ mod tests {
             captured
         });
 
-        let base_url = format!("http://{addr}/v1");
+        // Trailing slash in base_url should be normalized without producing "//mods".
+        let base_url = format!("http://{addr}/v1/");
         let mods = fetch_projects_batch_with_base_url(&client, &input_ids, &base_url)
             .await
             .expect("should fetch chunked mods batch from mock server");
@@ -1676,6 +1736,28 @@ mod tests {
 
         let ids: Vec<u64> = mods.iter().map(|m| m.id).collect();
         assert_eq!(ids, vec![1, 205]);
+
+        // Non-2xx HTTP status propagates Http error.
+        let err_listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind error server");
+        let err_addr = err_listener.local_addr().expect("get error addr");
+        let err_server = tokio::spawn(async move {
+            let (mut stream, _) = err_listener.accept().await.expect("accept error conn");
+            let _ = read_http_request(&mut stream).await;
+            let resp = "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            stream
+                .write_all(resp.as_bytes())
+                .await
+                .expect("write 502 response");
+        });
+
+        let err =
+            fetch_projects_batch_with_base_url(&client, &[1], &format!("http://{err_addr}/v1"))
+                .await
+                .expect_err("502 response should fail");
+        assert!(matches!(err, MinecraftError::Http(_)));
+        err_server.await.expect("join error server");
     }
 
     #[tokio::test]
@@ -1750,7 +1832,8 @@ mod tests {
             captured
         });
 
-        let base_url = format!("http://{addr}/v1");
+        // Trailing slash in base_url should be normalized without producing "//mods/files".
+        let base_url = format!("http://{addr}/v1/");
         let files = fetch_files_batch_with_base_url(&client, &input_ids, &base_url)
             .await
             .expect("should fetch chunked files batch from mock server");
@@ -1780,6 +1863,28 @@ mod tests {
 
         let ids: Vec<u64> = files.iter().map(|f| f.id).collect();
         assert_eq!(ids, vec![1001, 1203]);
+
+        // Non-2xx HTTP status propagates Http error.
+        let err_listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind error server");
+        let err_addr = err_listener.local_addr().expect("get error addr");
+        let err_server = tokio::spawn(async move {
+            let (mut stream, _) = err_listener.accept().await.expect("accept error conn");
+            let _ = read_http_request(&mut stream).await;
+            let resp = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            stream
+                .write_all(resp.as_bytes())
+                .await
+                .expect("write 500 response");
+        });
+
+        let err =
+            fetch_files_batch_with_base_url(&client, &[1001], &format!("http://{err_addr}/v1"))
+                .await
+                .expect_err("500 response should fail");
+        assert!(matches!(err, MinecraftError::Http(_)));
+        err_server.await.expect("join error server");
     }
 
     #[test]

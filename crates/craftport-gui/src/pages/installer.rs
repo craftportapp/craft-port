@@ -66,6 +66,7 @@ impl AssetCacheKey {
     ) -> Self {
         let download_source = match host {
             ProjectHost::Modrinth => download_source,
+            // CurseForge is unaffected by mirror download sources, preventing duplicate caching of the same data across different mirrors.
             ProjectHost::CurseForge => DownloadSource::Official,
         };
         Self {

@@ -258,7 +258,7 @@ impl ProjectVersion {
         }
     }
 
-    /// Pull the version list of the specified project (without cache)
+    /// Pull the version list of the specified project
     pub async fn fetch_list(
         client: &reqwest::Client,
         project_id_or_slug: &str,
@@ -1113,7 +1113,7 @@ mod tests {
 
         let server = tokio::spawn(async move {
             let (mut stream, _) = listener.accept().await.expect("accept conn");
-            let (req_line, _) = read_http_post(&mut stream).await;
+            let (req_line, _) = read_http_request(&mut stream).await;
             let resp = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                 resp_body.len(),
@@ -1139,6 +1139,10 @@ mod tests {
         .expect("should fetch ProjectVersion list from mock server");
 
         let req_line = server.await.expect("join mock server");
+        assert!(
+            req_line.starts_with("GET "),
+            "expected GET request, got: {req_line}"
+        );
         let target = req_line
             .split_whitespace()
             .nth(1)
@@ -1155,6 +1159,33 @@ mod tests {
             Some(r#"["1.20.1"]"#)
         );
         assert_eq!(loaded, versions);
+
+        // Non-2xx HTTP status propagates Http error.
+        let err_listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind error server");
+        let err_addr = err_listener.local_addr().expect("get error addr");
+        let err_server = tokio::spawn(async move {
+            let (mut stream, _) = err_listener.accept().await.expect("accept error conn");
+            let _ = read_http_request(&mut stream).await;
+            let resp = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            stream
+                .write_all(resp.as_bytes())
+                .await
+                .expect("write 404 response");
+        });
+
+        let err = ProjectVersion::fetch_list_with_base_url(
+            &client,
+            "missing-project",
+            &[],
+            &[],
+            &format!("http://{err_addr}/v2"),
+        )
+        .await
+        .expect_err("404 response should fail");
+        assert!(matches!(err, crate::MinecraftError::Http(_)));
+        err_server.await.expect("join error server");
     }
     #[test]
     fn test_asset_item_data_from_search_hit() {
@@ -1388,7 +1419,7 @@ mod tests {
 
         let server = tokio::spawn(async move {
             let (mut stream, _) = listener.accept().await.expect("accept conn");
-            let (req_line, _) = read_http_post(&mut stream).await;
+            let (req_line, _) = read_http_request(&mut stream).await;
             let resp = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                 resp_body.len(),
@@ -1407,6 +1438,10 @@ mod tests {
             .expect("should fetch ProjectDetail list from mock server");
 
         let req_line = server.await.expect("join mock server");
+        assert!(
+            req_line.starts_with("GET "),
+            "expected GET request, got: {req_line}"
+        );
         let target = req_line
             .split_whitespace()
             .nth(1)
@@ -1419,6 +1454,31 @@ mod tests {
             Some(r#"["AANobbMI","P7dR8mSH"]"#)
         );
         assert_eq!(loaded, details);
+
+        // Non-2xx HTTP status propagates Http error.
+        let err_listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind error server");
+        let err_addr = err_listener.local_addr().expect("get error addr");
+        let err_server = tokio::spawn(async move {
+            let (mut stream, _) = err_listener.accept().await.expect("accept error conn");
+            let _ = read_http_request(&mut stream).await;
+            let resp = "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            stream
+                .write_all(resp.as_bytes())
+                .await
+                .expect("write 502 response");
+        });
+
+        let err = ProjectDetail::fetch_batch_with_base_url(
+            &client,
+            &ids,
+            &format!("http://{err_addr}/v2"),
+        )
+        .await
+        .expect_err("502 response should fail");
+        assert!(matches!(err, crate::MinecraftError::Http(_)));
+        err_server.await.expect("join error server");
     }
     #[test]
     fn test_modrinth_website_url() {
@@ -1521,7 +1581,11 @@ mod tests {
             let mut captured_ids = Vec::new();
             for body in resp_bodies {
                 let (mut stream, _) = listener.accept().await.expect("accept conn");
-                let (req_line, _) = read_http_post(&mut stream).await;
+                let (req_line, _) = read_http_request(&mut stream).await;
+                assert!(
+                    req_line.starts_with("GET "),
+                    "expected GET request, got: {req_line}"
+                );
                 let target = req_line
                     .split_whitespace()
                     .nth(1)
@@ -1558,8 +1622,49 @@ mod tests {
 
         let loaded_ids: Vec<&str> = loaded.iter().map(|d| d.id.as_str()).collect();
         assert_eq!(loaded_ids, vec!["id001", "id103"]);
+
+        // Non-2xx HTTP status on a subsequent chunk propagates Http error.
+        let err_listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mid-chunk error server");
+        let err_addr = err_listener.local_addr().expect("get error addr");
+        let chunk1_body =
+            serde_json::to_string(&vec![make_detail("id001")]).expect("serialize chunk1");
+        let err_server = tokio::spawn(async move {
+            let (mut stream, _) = err_listener.accept().await.expect("accept chunk1 conn");
+            let _ = read_http_request(&mut stream).await;
+            let ok_resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                chunk1_body.len(),
+                chunk1_body
+            );
+            stream
+                .write_all(ok_resp.as_bytes())
+                .await
+                .expect("write chunk1 response");
+
+            let (mut stream, _) = err_listener.accept().await.expect("accept chunk2 conn");
+            let _ = read_http_request(&mut stream).await;
+            let err_resp =
+                "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            stream
+                .write_all(err_resp.as_bytes())
+                .await
+                .expect("write chunk2 502 response");
+        });
+
+        let err = ProjectDetail::fetch_batch_with_base_url(
+            &client,
+            &input_ids,
+            &format!("http://{err_addr}/v2"),
+        )
+        .await
+        .expect_err("502 response on second chunk should fail");
+        assert!(matches!(err, crate::MinecraftError::Http(_)));
+        err_server.await.expect("join mid-chunk error server");
     }
-    async fn read_http_post(stream: &mut tokio::net::TcpStream) -> (String, Vec<u8>) {
+
+    async fn read_http_request(stream: &mut tokio::net::TcpStream) -> (String, Vec<u8>) {
         use tokio::io::AsyncReadExt;
 
         let mut buf = Vec::new();
@@ -1646,7 +1751,7 @@ mod tests {
             let mut captured = Vec::new();
             for chunk_idx in 0..2 {
                 let (mut stream, _) = listener.accept().await.expect("accept conn");
-                let (req_line, body) = read_http_post(&mut stream).await;
+                let (req_line, body) = read_http_request(&mut stream).await;
                 let parsed: serde_json::Value =
                     serde_json::from_slice(&body).expect("parse request json");
                 captured.push((req_line, parsed));
@@ -1731,7 +1836,7 @@ mod tests {
         let err_addr = err_listener.local_addr().expect("get error addr");
         let err_server = tokio::spawn(async move {
             let (mut stream, _) = err_listener.accept().await.expect("accept error conn");
-            let _ = read_http_post(&mut stream).await;
+            let _ = read_http_request(&mut stream).await;
             let resp = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
             stream
                 .write_all(resp.as_bytes())
@@ -1798,7 +1903,7 @@ mod tests {
             let mut captured = Vec::new();
             for chunk_idx in 0..2 {
                 let (mut stream, _) = listener.accept().await.expect("accept conn");
-                let (req_line, body) = read_http_post(&mut stream).await;
+                let (req_line, body) = read_http_request(&mut stream).await;
                 let parsed: serde_json::Value =
                     serde_json::from_slice(&body).expect("parse request json");
                 captured.push((req_line, parsed));
@@ -1889,7 +1994,7 @@ mod tests {
         let err_addr = err_listener.local_addr().expect("get error addr");
         let err_server = tokio::spawn(async move {
             let (mut stream, _) = err_listener.accept().await.expect("accept error conn");
-            let _ = read_http_post(&mut stream).await;
+            let _ = read_http_request(&mut stream).await;
             let resp = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
             stream
                 .write_all(resp.as_bytes())
