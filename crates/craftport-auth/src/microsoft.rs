@@ -6,9 +6,9 @@ pub mod pkce;
 pub mod session;
 pub mod types;
 
-pub use types::{MicrosoftLoginResult, MicrosoftRefreshResult};
+use craftport_common::keyring::CachedSecret;
 
-const CLIENT_ID: Option<&'static str> = option_env!("CLIENT_ID");
+pub use types::{MicrosoftLoginResult, MicrosoftRefreshResult};
 
 use crate::{
     Account, AuthError, Result,
@@ -22,20 +22,15 @@ use crate::{
     },
 };
 
-/// Client ID obtained from environment variables, used for Microsoft login
-/// It is unavailable if the Microsoft login method is not available.
-pub fn microsoft_client_id() -> Option<String> {
-    std::env::var("CLIENT_ID")
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|k| !k.is_empty())
-        .or_else(|| {
-            CLIENT_ID
-                .map(str::trim)
-                .filter(|k| !k.is_empty())
-                .map(str::to_string)
-        })
-}
+const DEFAULT_CLIENT_ID: Option<&'static str> = option_env!("CLIENT_ID");
+
+pub static CLIENT_ID: CachedSecret = CachedSecret::new(
+    "Craft Port (Microsoft Client ID)",
+    "kind",
+    "microsoft-client-id",
+    "CLIENT_ID",
+    DEFAULT_CLIENT_ID,
+);
 
 pub struct MicrosoftAuth;
 
@@ -212,15 +207,15 @@ mod tests {
     }
 
     #[test]
-    fn test_microsoft_client_id_resolution() {
+    fn test_client_id_resolution() {
         let _lock = ENV_LOCK.lock().expect("lock CLIENT_ID env mutex");
 
         {
             let _guard = EnvGuard::set("CLIENT_ID", "  custom-client-id \n");
-            assert_eq!(microsoft_client_id().as_deref(), Some("custom-client-id"));
+            assert_eq!(CLIENT_ID.resolve().as_deref(), Some("custom-client-id"));
         }
 
-        let compile_time_fallback = CLIENT_ID
+        let compile_time_fallback = DEFAULT_CLIENT_ID
             .map(str::trim)
             .filter(|k| !k.is_empty())
             .map(str::to_string);
@@ -228,12 +223,12 @@ mod tests {
 
         {
             let _guard = EnvGuard::set("CLIENT_ID", "   \t\n ");
-            assert_eq!(microsoft_client_id(), compile_time_fallback);
+            assert_eq!(CLIENT_ID.resolve(), compile_time_fallback);
         }
 
         {
             let _guard = EnvGuard::remove("CLIENT_ID");
-            assert_eq!(microsoft_client_id(), compile_time_fallback);
+            assert_eq!(CLIENT_ID.resolve(), compile_time_fallback);
         }
     }
 }

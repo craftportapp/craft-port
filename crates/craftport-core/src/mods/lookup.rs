@@ -7,7 +7,11 @@ use std::{
     time::Duration,
 };
 
-use craftport_minecraft::{Cached, DownloadSource, ProjectHost, ReleaseType, curseforge, modrinth};
+use craftport_minecraft::{
+    Cached, DownloadSource, ProjectHost, ReleaseType,
+    curseforge::{self, CF_API_KEY},
+    modrinth,
+};
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
@@ -148,7 +152,7 @@ async fn lookup_curseforge(
         return CurseForgeLookup::default();
     }
 
-    if curseforge::api_key().is_none() {
+    if CF_API_KEY.resolve().is_none() {
         let not_found = items.iter().map(|(sha1, _)| sha1.clone()).collect();
 
         return CurseForgeLookup {

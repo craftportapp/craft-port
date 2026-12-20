@@ -384,11 +384,6 @@ impl LocalizeError for craftport_minecraft::MinecraftError {
                 "CurseForge project ID {id} is invalid",
                 id = id
             ),
-            Self::Keyring(arg0) => crate::t!(
-                "minecraft-error-keyring",
-                "Keyring error: {arg0}",
-                arg0 = arg0
-            ),
             Self::Toml(arg0) => crate::t!(
                 "minecraft-error-toml",
                 "Failed to parse TOML: {arg0}",

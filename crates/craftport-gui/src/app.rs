@@ -18,7 +18,7 @@ use crate::{
         spawn_java_install, spawn_modpack_install,
     },
     pages::{
-        accounts::{AccountsInit, AccountsOutput, AccountsPage},
+        accounts::{AccountsInit, AccountsInput, AccountsOutput, AccountsPage},
         download::{DownloadInit, DownloadInput, DownloadOutput, DownloadPage},
         export::{ExportInit, ExportInput, ExportOutput, ExportPage},
         home::{HomeInit, HomeInput, HomeOutput, HomePage},
@@ -308,6 +308,7 @@ pub enum AppMsg {
     LaunchInstance(String),
     JavaScanFinished(Vec<JavaInstallation>),
     JavaRemoved(PathBuf),
+    ClientIdChanged,
     OpenLogsFolder,
     ShowAbout,
     GameCrashed(Box<CrashContext>),
@@ -683,6 +684,7 @@ impl SimpleComponent for AppModel {
             .forward(sender.input_sender(), |msg| match msg {
                 SettingsOutput::ShowToast(message) => AppMsg::ShowToast(message),
                 SettingsOutput::JavaRemoved(path) => AppMsg::JavaRemoved(path),
+                SettingsOutput::ClientIdChanged => AppMsg::ClientIdChanged,
             });
 
         let tasks_page = TasksPage::builder()
@@ -1300,6 +1302,9 @@ impl SimpleComponent for AppModel {
                 );
                 self.current_page = NavPage::Tasks;
                 self.current_view = AppView::Main;
+            }
+            AppMsg::ClientIdChanged => {
+                self.accounts_page.emit(AccountsInput::ClientIdChanged);
             }
         }
     }
