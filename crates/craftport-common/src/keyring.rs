@@ -160,48 +160,8 @@ impl CachedSecret {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
-
     use super::*;
-
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
-
-    struct EnvGuard {
-        key: &'static str,
-        original: Option<String>,
-    }
-
-    impl EnvGuard {
-        fn set(key: &'static str, val: &str) -> Self {
-            let original = std::env::var(key).ok();
-            // SAFETY: Tests serialize env access via ENV_LOCK.
-            unsafe {
-                std::env::set_var(key, val);
-            }
-            Self { key, original }
-        }
-
-        fn remove(key: &'static str) -> Self {
-            let original = std::env::var(key).ok();
-            // SAFETY: Tests serialize env access via ENV_LOCK.
-            unsafe {
-                std::env::remove_var(key);
-            }
-            Self { key, original }
-        }
-    }
-
-    impl Drop for EnvGuard {
-        fn drop(&mut self) {
-            // SAFETY: Tests serialize env access via ENV_LOCK.
-            unsafe {
-                match &self.original {
-                    Some(val) => std::env::set_var(self.key, val),
-                    None => std::env::remove_var(self.key),
-                }
-            }
-        }
-    }
+    use crate::test_util::TempEnv;
 
     #[test]
     fn test_service_name_constant() {
@@ -219,7 +179,7 @@ mod tests {
     #[test]
     fn test_cached_secret_resolve_priority_and_trimming() {
         const TEST_ENV: &str = "CRAFTPORT_TEST_CACHED_SECRET";
-        let _lock = ENV_LOCK.lock().expect("lock test env mutex");
+        let mut env = TempEnv::lock_blocking();
 
         let with_default = CachedSecret::new(
             "Test Secret",
@@ -246,47 +206,37 @@ mod tests {
         // Unloaded cache returns None from custom().
         assert_eq!(with_default.custom(), None);
 
-        {
-            let _env = EnvGuard::remove(TEST_ENV);
-            assert_eq!(with_default.resolve().as_deref(), Some("default-secret"));
-            assert_eq!(blank_default.resolve(), None);
-            assert_eq!(no_default.resolve(), None);
-        }
+        env.remove(TEST_ENV);
+        assert_eq!(with_default.resolve().as_deref(), Some("default-secret"));
+        assert_eq!(blank_default.resolve(), None);
+        assert_eq!(no_default.resolve(), None);
 
         // Non-empty env overrides default and is trimmed.
-        {
-            let _env = EnvGuard::set(TEST_ENV, "  env-secret \t");
-            assert_eq!(with_default.resolve().as_deref(), Some("env-secret"));
-            assert_eq!(blank_default.resolve().as_deref(), Some("env-secret"));
-            assert_eq!(no_default.resolve().as_deref(), Some("env-secret"));
-        }
+        env.set(TEST_ENV, "  env-secret \t");
+        assert_eq!(with_default.resolve().as_deref(), Some("env-secret"));
+        assert_eq!(blank_default.resolve().as_deref(), Some("env-secret"));
+        assert_eq!(no_default.resolve().as_deref(), Some("env-secret"));
 
         // Whitespace-only env falls back to default.
-        {
-            let _env = EnvGuard::set(TEST_ENV, "  \t\n ");
-            assert_eq!(with_default.resolve().as_deref(), Some("default-secret"));
-            assert_eq!(blank_default.resolve(), None);
-            assert_eq!(no_default.resolve(), None);
-        }
+        env.set(TEST_ENV, "  \t\n ");
+        assert_eq!(with_default.resolve().as_deref(), Some("default-secret"));
+        assert_eq!(blank_default.resolve(), None);
+        assert_eq!(no_default.resolve(), None);
 
         // Cached custom value overrides both env and default.
-        {
-            let _env = EnvGuard::set(TEST_ENV, "env-secret");
-            *with_default.cache.write() = CacheState::Loaded(Some("custom-secret".to_string()));
-            assert_eq!(with_default.custom().as_deref(), Some("custom-secret"));
-            assert_eq!(with_default.resolve().as_deref(), Some("custom-secret"));
+        env.set(TEST_ENV, "env-secret");
+        *with_default.cache.write() = CacheState::Loaded(Some("custom-secret".to_string()));
+        assert_eq!(with_default.custom().as_deref(), Some("custom-secret"));
+        assert_eq!(with_default.resolve().as_deref(), Some("custom-secret"));
 
-            // Loaded(None) falls back to env.
-            *with_default.cache.write() = CacheState::Loaded(None);
-            assert_eq!(with_default.custom(), None);
-            assert_eq!(with_default.resolve().as_deref(), Some("env-secret"));
-        }
+        // Loaded(None) falls back to env.
+        *with_default.cache.write() = CacheState::Loaded(None);
+        assert_eq!(with_default.custom(), None);
+        assert_eq!(with_default.resolve().as_deref(), Some("env-secret"));
 
         // Loaded(None) with env removed falls back to default.
-        {
-            let _env = EnvGuard::remove(TEST_ENV);
-            assert_eq!(with_default.resolve().as_deref(), Some("default-secret"));
-        }
+        env.remove(TEST_ENV);
+        assert_eq!(with_default.resolve().as_deref(), Some("default-secret"));
     }
 
     #[tokio::test]

@@ -449,9 +449,11 @@ mod tests {
         let client = test_client();
         let result = download_and_verify_file(&client, &task, DownloadSource::Official).await;
         match result {
-            Err(MinecraftError::HashMismatch {
-                target, expected, ..
-            }) => {
+            Err(MinecraftError::Cache(craftport_common::CacheError::HashMismatch {
+                target,
+                expected,
+                ..
+            })) => {
                 assert_eq!(target, "corrupted.bin");
                 assert_eq!(expected, "0000000000000000000000000000000000000000");
             }
@@ -631,7 +633,12 @@ mod tests {
         let bad_res =
             download_file_with_progress(&client, &bad_task, DownloadSource::Official, |_, _| {})
                 .await;
-        assert!(matches!(bad_res, Err(MinecraftError::HashMismatch { .. })));
+        assert!(matches!(
+            bad_res,
+            Err(MinecraftError::Cache(
+                craftport_common::CacheError::HashMismatch { .. }
+            ))
+        ));
         assert!(!bad_dest.exists());
 
         server_handle.abort();

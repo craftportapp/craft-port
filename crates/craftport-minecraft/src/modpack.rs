@@ -423,11 +423,14 @@ pub fn normalize_relative_path(raw: &str) -> Result<String> {
     Ok(parts.join("/"))
 }
 
-/*
 #[cfg(test)]
 mod tests {
     use super::*;
-    use craftport_common::fs::TempDirGuard;
+    use craftport_common::{
+        cache::disk::{DiskCached, key_for_url},
+        fs::TempDirGuard,
+        test_util::TempEnv,
+    };
     use zip::ZipWriter;
     use zip::write::SimpleFileOptions;
 
@@ -818,48 +821,14 @@ mod tests {
 
     #[tokio::test]
     async fn test_modpack_manifest_resolve_files_mixed_and_optional() {
-        let _lock = crate::curseforge::tests::ENV_LOCK.lock().await;
+        let mut env = TempEnv::lock().await;
         let temp =
             TempDirGuard::create_in_temp("resolve_mixed").expect("failed to create temp test dir");
-        let client = reqwest::Client::new();
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("create test client");
         let game_dir = Path::new("/tmp/test_mixed_instance");
-
-        struct EnvGuard {
-            key: &'static str,
-            original: Option<String>,
-        }
-
-        impl EnvGuard {
-            fn set(key: &'static str, val: &str) -> Self {
-                let original = std::env::var(key).ok();
-                // SAFETY: Tests serialize access via curseforge::tests::ENV_LOCK to avoid concurrent env modification.
-                unsafe {
-                    std::env::set_var(key, val);
-                }
-                Self { key, original }
-            }
-
-            fn remove(key: &'static str) -> Self {
-                let original = std::env::var(key).ok();
-                // SAFETY: Tests serialize access via curseforge::tests::ENV_LOCK to avoid concurrent env modification.
-                unsafe {
-                    std::env::remove_var(key);
-                }
-                Self { key, original }
-            }
-        }
-
-        impl Drop for EnvGuard {
-            fn drop(&mut self) {
-                // SAFETY: Tests serialize access via curseforge::tests::ENV_LOCK to avoid concurrent env modification.
-                unsafe {
-                    match &self.original {
-                        Some(val) => std::env::set_var(self.key, val),
-                        None => std::env::remove_var(self.key),
-                    }
-                }
-            }
-        }
 
         // 1. Direct-only manifest succeeds without CurseForge API key and filters invalid entries
         let direct_manifest = ModpackManifest {
@@ -919,30 +888,28 @@ mod tests {
             ],
         };
 
-        {
-            let _guard = EnvGuard::remove("CURSEFORGE_API_KEY");
-            let req_only = direct_manifest
-                .resolve_files(&client, temp.path(), false)
-                .await
-                .expect("direct-only manifest should resolve without API key");
-            assert!(!req_only.has_manual_files());
-            assert_eq!(req_only.files.len(), 1);
-            assert_eq!(req_only.files[0].path, "mods/sodium.jar");
-            assert_eq!(
-                req_only.files[0].urls,
-                vec!["https://cdn.modrinth.com/sodium.jar".to_string()]
-            );
+        env.remove("CURSEFORGE_API_KEY");
+        let req_only = direct_manifest
+            .resolve_files(&client, temp.path(), false)
+            .await
+            .expect("direct-only manifest should resolve without API key");
+        assert!(!req_only.has_manual_files());
+        assert_eq!(req_only.files.len(), 1);
+        assert_eq!(req_only.files[0].path, "mods/sodium.jar");
+        assert_eq!(
+            req_only.files[0].urls,
+            vec!["https://cdn.modrinth.com/sodium.jar".to_string()]
+        );
 
-            let with_opt = direct_manifest
-                .resolve_files(&client, temp.path(), true)
-                .await
-                .expect("direct-only manifest with optional should resolve without API key");
-            assert_eq!(with_opt.files.len(), 2);
-            assert_eq!(with_opt.files[1].path, "mods/iris.jar");
-        }
+        let with_opt = direct_manifest
+            .resolve_files(&client, temp.path(), true)
+            .await
+            .expect("direct-only manifest with optional should resolve without API key");
+        assert_eq!(with_opt.files.len(), 2);
+        assert_eq!(with_opt.files[1].path, "mods/iris.jar");
 
         // 2. Mixed Direct + CurseForge manifest with include_optional toggling
-        let _guard = EnvGuard::set("CURSEFORGE_API_KEY", "test-mixed-key");
+        env.set("CURSEFORGE_API_KEY", "test-mixed-key");
 
         #[derive(serde::Serialize, serde::Deserialize)]
         struct TestDataResponse<T> {
@@ -952,11 +919,9 @@ mod tests {
         let write_cache = |endpoint: &str, body: &serde_json::Value, data: serde_json::Value| {
             let url = format!("{}/{endpoint}", crate::curseforge::CURSEFORGE_API_BASE_URL);
             let cache_seed = format!("POST:{url}:{body}");
-            let cache_file = temp
-                .path()
-                .join(crate::cache::cache_key_for_url(&cache_seed));
+            let cache_file = temp.path().join(key_for_url(&cache_seed));
             let resp = TestDataResponse { data };
-            crate::cache::Cached::new(resp, crate::curseforge::DEFAULT_SEARCH_TTL)
+            DiskCached::new(resp, crate::curseforge::DEFAULT_SEARCH_TTL)
                 .expect("create cache entry")
                 .save_to_file(&cache_file)
                 .expect("save cache entry");
@@ -1160,5 +1125,3 @@ mod tests {
         assert_eq!(legacy.md5, None);
     }
 }
-
-*/

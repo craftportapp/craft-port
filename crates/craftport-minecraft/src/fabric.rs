@@ -132,11 +132,13 @@ impl MetaLoaderEntry {
         .await?)
     }
 }
-/*
 #[cfg(test)]
 mod tests {
     use super::*;
-    use craftport_common::fs::TempDirGuard;
+    use craftport_common::{
+        cache::disk::{DiskCached, key_for_url},
+        fs::TempDirGuard,
+    };
     use std::fs;
 
     #[test]
@@ -412,7 +414,7 @@ mod tests {
         );
 
         let upstream_url = MetaLoaderEntry::list_url(QUILT_META_BASE_URL, "1.21.1");
-        let cache_key = crate::cache::cache_key_for_url(&upstream_url);
+        let cache_key = key_for_url(&upstream_url);
         let cache_file = temp.path().join(cache_key);
 
         let sample_entry = MetaLoaderEntry {
@@ -430,7 +432,7 @@ mod tests {
             }),
         };
 
-        let cached = crate::cache::Cached::new(
+        let cached = DiskCached::new(
             vec![sample_entry.clone()],
             std::time::Duration::from_secs(3600),
         )
@@ -458,7 +460,7 @@ mod tests {
         let temp = TempDirGuard::create_in_temp("fabric_list_cached")
             .expect("failed to create temp test dir");
         let upstream_url = MetaLoaderEntry::list_url(FABRIC_META_BASE_URL, "1.20.1");
-        let cache_key = crate::cache::cache_key_for_url(&upstream_url);
+        let cache_key = key_for_url(&upstream_url);
         let cache_file = temp.path().join(cache_key);
 
         let sample_entry = MetaLoaderEntry {
@@ -476,7 +478,7 @@ mod tests {
             }),
         };
 
-        let cached = crate::cache::Cached::new(
+        let cached = DiskCached::new(
             vec![sample_entry.clone()],
             std::time::Duration::from_secs(3600),
         )
@@ -485,7 +487,10 @@ mod tests {
             .save_to_file(&cache_file)
             .expect("failed to save cache");
 
-        let client = reqwest::Client::new();
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("create test client");
         let loaded = MetaLoaderEntry::fetch_list_with_cache(
             MetaLoader::Fabric,
             &client,
@@ -500,4 +505,3 @@ mod tests {
         assert_eq!(loaded, vec![sample_entry]);
     }
 }
-*/

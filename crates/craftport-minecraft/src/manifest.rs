@@ -119,11 +119,13 @@ impl VersionManifest {
     }
 }
 
-/*
 #[cfg(test)]
 mod tests {
     use super::*;
-    use craftport_common::fs::TempDirGuard;
+    use craftport_common::{
+        cache::disk::{DiskCached, key_for_url},
+        fs::TempDirGuard,
+    };
 
     fn sample_manifest() -> VersionManifest {
         let json_str = r#"{
@@ -245,16 +247,19 @@ mod tests {
         let manifest = sample_manifest();
         let dummy_url = "https://example.com/mock_manifest.json";
 
-        let cache_key = cache_key_for_url(dummy_url);
+        let cache_key = key_for_url(dummy_url);
         let cache_path = temp.path().join(cache_key);
 
-        let cached = Cached::new(manifest.clone(), Duration::from_secs(3600))
+        let cached = DiskCached::new(manifest.clone(), Duration::from_secs(3600))
             .expect("failed to create cached");
         cached
             .save_to_file(&cache_path)
             .expect("failed to save cache");
 
-        let client = reqwest::Client::new();
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("create test client");
         let loaded = VersionManifest::fetch_with_cache(
             &client,
             dummy_url,
@@ -281,23 +286,26 @@ mod tests {
         let official_url = VERSION_MANIFEST_URL;
         let bmclapi_url = DownloadSource::Bmclapi.rewrite_url(official_url);
 
-        let official_cache_key = cache_key_for_url(official_url);
+        let official_cache_key = key_for_url(official_url);
         let official_cache_path = temp.path().join(official_cache_key);
-        let cached_official = Cached::new(manifest_official.clone(), Duration::from_secs(3600))
+        let cached_official = DiskCached::new(manifest_official.clone(), Duration::from_secs(3600))
             .expect("failed to create official cached");
         cached_official
             .save_to_file(&official_cache_path)
             .expect("failed to save official cache");
 
-        let bmclapi_cache_key = cache_key_for_url(&bmclapi_url);
+        let bmclapi_cache_key = key_for_url(&bmclapi_url);
         let bmclapi_cache_path = temp.path().join(bmclapi_cache_key);
-        let cached_bmclapi = Cached::new(manifest_bmclapi.clone(), Duration::from_secs(3600))
+        let cached_bmclapi = DiskCached::new(manifest_bmclapi.clone(), Duration::from_secs(3600))
             .expect("failed to create bmclapi cached");
         cached_bmclapi
             .save_to_file(&bmclapi_cache_path)
             .expect("failed to save bmclapi cache");
 
-        let client = reqwest::Client::new();
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("create test client");
         let loaded_official = VersionManifest::fetch_with_cache(
             &client,
             official_url,
@@ -338,28 +346,26 @@ mod tests {
         let manifest = sample_manifest();
         let dummy_url = "https://example.com/custom_manifest.json";
 
-        let custom_cache_key = cache_key_for_url(dummy_url);
+        let custom_cache_key = key_for_url(dummy_url);
         let custom_cache_path = temp.path().join(custom_cache_key);
         assert!(!custom_cache_path.exists());
 
         manifest.save_cache(temp.path(), dummy_url, Duration::from_secs(3600));
         assert!(custom_cache_path.exists());
 
-        let cached = Cached::<VersionManifest>::load_from_file(&custom_cache_path)
+        let cached = DiskCached::<VersionManifest>::load_from_file(&custom_cache_path)
             .expect("should load saved cache");
         assert_eq!(cached.data, manifest);
 
-        let default_cache_key = cache_key_for_url(VERSION_MANIFEST_URL);
+        let default_cache_key = key_for_url(VERSION_MANIFEST_URL);
         let default_cache_path = temp.path().join(default_cache_key);
         assert!(!default_cache_path.exists());
 
         manifest.cache_from_url(temp.path(), VERSION_MANIFEST_URL);
         assert!(default_cache_path.exists());
 
-        let default_cached = Cached::<VersionManifest>::load_from_file(&default_cache_path)
+        let default_cached = DiskCached::<VersionManifest>::load_from_file(&default_cache_path)
             .expect("should load default saved cache");
         assert_eq!(default_cached.data, manifest);
     }
 }
-
-*/

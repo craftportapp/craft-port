@@ -163,57 +163,15 @@ impl MicrosoftAuth {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
-
     use super::*;
-
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
-
-    struct EnvGuard {
-        key: &'static str,
-        original: Option<String>,
-    }
-
-    impl EnvGuard {
-        fn set(key: &'static str, val: &str) -> Self {
-            let original = std::env::var(key).ok();
-            // SAFETY: Tests serialize access via ENV_LOCK to avoid concurrent env modification.
-            unsafe {
-                std::env::set_var(key, val);
-            }
-            Self { key, original }
-        }
-
-        fn remove(key: &'static str) -> Self {
-            let original = std::env::var(key).ok();
-            // SAFETY: Tests serialize access via ENV_LOCK to avoid concurrent env modification.
-            unsafe {
-                std::env::remove_var(key);
-            }
-            Self { key, original }
-        }
-    }
-
-    impl Drop for EnvGuard {
-        fn drop(&mut self) {
-            // SAFETY: Tests serialize access via ENV_LOCK to avoid concurrent env modification.
-            unsafe {
-                match &self.original {
-                    Some(val) => std::env::set_var(self.key, val),
-                    None => std::env::remove_var(self.key),
-                }
-            }
-        }
-    }
+    use craftport_common::test_util::TempEnv;
 
     #[test]
     fn test_client_id_resolution() {
-        let _lock = ENV_LOCK.lock().expect("lock CLIENT_ID env mutex");
+        let mut env = TempEnv::lock_blocking();
 
-        {
-            let _guard = EnvGuard::set("CLIENT_ID", "  custom-client-id \n");
-            assert_eq!(CLIENT_ID.resolve().as_deref(), Some("custom-client-id"));
-        }
+        env.set("CLIENT_ID", "  custom-client-id \n");
+        assert_eq!(CLIENT_ID.resolve().as_deref(), Some("custom-client-id"));
 
         let compile_time_fallback = DEFAULT_CLIENT_ID
             .map(str::trim)
@@ -221,14 +179,10 @@ mod tests {
             .map(str::to_string);
         assert!(compile_time_fallback.is_some());
 
-        {
-            let _guard = EnvGuard::set("CLIENT_ID", "   \t\n ");
-            assert_eq!(CLIENT_ID.resolve(), compile_time_fallback);
-        }
+        env.set("CLIENT_ID", "   \t\n ");
+        assert_eq!(CLIENT_ID.resolve(), compile_time_fallback);
 
-        {
-            let _guard = EnvGuard::remove("CLIENT_ID");
-            assert_eq!(CLIENT_ID.resolve(), compile_time_fallback);
-        }
+        env.remove("CLIENT_ID");
+        assert_eq!(CLIENT_ID.resolve(), compile_time_fallback);
     }
 }

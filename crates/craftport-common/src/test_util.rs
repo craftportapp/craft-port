@@ -56,3 +56,46 @@ impl Drop for TempEnv {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_temp_env_blocking_set_remove_and_reverse_restore() {
+        const KEY: &str = "CRAFTPORT_TEST_TEMP_ENV_BLOCKING";
+
+        // Ensure clean baseline, then set an initial value in an outer guard.
+        let mut outer = TempEnv::lock_blocking();
+        outer.set(KEY, "initial");
+        assert_eq!(std::env::var(KEY).ok().as_deref(), Some("initial"));
+        drop(outer);
+        assert_eq!(std::env::var(KEY).ok(), None);
+
+        // Multiple mutations on the same key must restore in reverse order.
+        let mut env = TempEnv::lock_blocking();
+        env.set(KEY, "first").remove(KEY).set(KEY, "second");
+        assert_eq!(std::env::var(KEY).ok().as_deref(), Some("second"));
+        drop(env);
+
+        assert_eq!(std::env::var(KEY).ok(), None);
+    }
+
+    #[tokio::test]
+    async fn test_temp_env_async_restores_existing_value() {
+        const KEY: &str = "CRAFTPORT_TEST_TEMP_ENV_ASYNC";
+
+        // Seed a value via a guard, then verify nested mutations within the same guard restore cleanly.
+        {
+            let mut env = TempEnv::lock().await;
+            env.set(KEY, "first");
+            assert_eq!(std::env::var(KEY).ok().as_deref(), Some("first"));
+            env.remove(KEY);
+            assert_eq!(std::env::var(KEY).ok(), None);
+            env.set(KEY, "second");
+            assert_eq!(std::env::var(KEY).ok().as_deref(), Some("second"));
+        }
+
+        assert_eq!(std::env::var(KEY).ok(), None);
+    }
+}

@@ -598,11 +598,13 @@ impl From<ProjectDetail> for AssetItemData {
     }
 }
 
-/*
 #[cfg(test)]
 mod tests {
     use super::*;
-    use craftport_common::fs::TempDirGuard;
+    use craftport_common::{
+        cache::disk::{DiskCached, key_for_url},
+        fs::TempDirGuard,
+    };
 
     #[test]
     fn test_project_type_and_search_index_properties_and_serde() {
@@ -855,14 +857,14 @@ mod tests {
             limit: 20,
         };
         let upstream_url = params.build_url(MODRINTH_API_BASE_URL);
-        let cache_file = temp
-            .path()
-            .join(crate::cache::cache_key_for_url(&upstream_url));
-        let cached =
-            crate::cache::Cached::new(response.clone(), DEFAULT_SEARCH_TTL).expect("create cache");
+        let cache_file = temp.path().join(key_for_url(&upstream_url));
+        let cached = DiskCached::new(response.clone(), DEFAULT_SEARCH_TTL).expect("create cache");
         cached.save_to_file(&cache_file).expect("save search cache");
 
-        let client = reqwest::Client::new();
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("create test client");
         let loaded = SearchResponse::fetch_with_cache(
             &client,
             &params,
@@ -1060,16 +1062,16 @@ mod tests {
             .expect("failed to create temp test dir");
         let upstream_url =
             ProjectVersion::list_url(MODRINTH_API_BASE_URL, "AANobbMI", &["fabric"], &["1.20.1"]);
-        let cache_file = temp
-            .path()
-            .join(crate::cache::cache_key_for_url(&upstream_url));
-        let cached =
-            crate::cache::Cached::new(versions.clone(), DEFAULT_SEARCH_TTL).expect("create cache");
+        let cache_file = temp.path().join(key_for_url(&upstream_url));
+        let cached = DiskCached::new(versions.clone(), DEFAULT_SEARCH_TTL).expect("create cache");
         cached
             .save_to_file(&cache_file)
             .expect("save version list cache");
 
-        let client = reqwest::Client::new();
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("create test client");
         let loaded = ProjectVersion::fetch_list_with_cache(
             &client,
             "AANobbMI",
@@ -1315,11 +1317,8 @@ mod tests {
         assert!(empty.is_empty());
 
         let upstream_url = ProjectDetail::batch_url(MODRINTH_API_BASE_URL, &ids);
-        let cache_file = temp
-            .path()
-            .join(crate::cache::cache_key_for_url(&upstream_url));
-        let cached =
-            crate::cache::Cached::new(details.clone(), DEFAULT_SEARCH_TTL).expect("create cache");
+        let cache_file = temp.path().join(key_for_url(&upstream_url));
+        let cached = DiskCached::new(details.clone(), DEFAULT_SEARCH_TTL).expect("create cache");
         cached
             .save_to_file(&cache_file)
             .expect("save project detail cache");
@@ -1432,10 +1431,8 @@ mod tests {
 
         for (chunk, sample_id) in [(chunk1, "id001"), (chunk2, "id103")] {
             let upstream_url = ProjectDetail::batch_url(MODRINTH_API_BASE_URL, chunk);
-            let cache_file = temp
-                .path()
-                .join(crate::cache::cache_key_for_url(&upstream_url));
-            crate::cache::Cached::new(vec![make_detail(sample_id)], DEFAULT_SEARCH_TTL)
+            let cache_file = temp.path().join(key_for_url(&upstream_url));
+            DiskCached::new(vec![make_detail(sample_id)], DEFAULT_SEARCH_TTL)
                 .expect("create chunk cache")
                 .save_to_file(&cache_file)
                 .expect("save chunk cache");
@@ -1805,4 +1802,3 @@ mod tests {
         err_server.await.expect("join error server");
     }
 }
-*/
