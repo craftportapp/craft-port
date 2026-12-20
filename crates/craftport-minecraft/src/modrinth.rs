@@ -139,23 +139,23 @@ pub struct SearchResponse {
 }
 
 impl SearchResponse {
-    pub async fn fetch_with_cache(
+    pub async fn fetch(
         client: &reqwest::Client,
         params: &SearchParams,
-        cache_dir: &Path,
         download_source: DownloadSource,
-        force_refresh: bool,
     ) -> Result<Self> {
-        let upstream_url = params.build_url(MODRINTH_API_BASE_URL);
-        fetch_cached_json(
-            client,
-            &upstream_url,
-            cache_dir,
-            DEFAULT_SEARCH_TTL,
-            download_source,
-            force_refresh,
-        )
-        .await
+        let base_url = download_source.rewrite_url(MODRINTH_API_BASE_URL);
+        Self::fetch_with_base_url(client, params, &base_url).await
+    }
+
+    async fn fetch_with_base_url(
+        client: &reqwest::Client,
+        params: &SearchParams,
+        base_url: &str,
+    ) -> Result<Self> {
+        let url = params.build_url(base_url);
+        let resp = client.get(&url).send().await?.error_for_status()?;
+        Ok(resp.json().await?)
     }
 }
 
@@ -865,15 +865,9 @@ mod tests {
             .no_proxy()
             .build()
             .expect("create test client");
-        let loaded = SearchResponse::fetch_with_cache(
-            &client,
-            &params,
-            temp.path(),
-            DownloadSource::Official,
-            false,
-        )
-        .await
-        .expect("should load SearchResponse from local cache");
+        let loaded = SearchResponse::fetch(&client, &params, DownloadSource::Official)
+            .await
+            .expect("should load SearchResponse from local cache");
         assert_eq!(loaded, response);
     }
 

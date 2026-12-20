@@ -249,26 +249,25 @@ pub struct SearchResponse {
 }
 
 impl SearchResponse {
-    pub async fn fetch_with_cache(
+    pub async fn fetch(client: &reqwest::Client, params: &SearchParams) -> Result<Self> {
+        Self::fetch_with_base_url(client, params, CURSEFORGE_API_BASE_URL).await
+    }
+
+    async fn fetch_with_base_url(
         client: &reqwest::Client,
         params: &SearchParams,
-        cache_dir: &Path,
-        force_refresh: bool,
+        base_url: &str,
     ) -> Result<Self> {
         let api_key = require_api_key()?;
-        let url = params.url();
-        let req = client
+        let url = params.build_url(base_url);
+        let resp = client
             .get(&url)
             .header("x-api-key", &api_key)
-            .header(reqwest::header::ACCEPT, "application/json");
-        Ok(craftport_common::cache::disk::fetch_request(
-            req,
-            &url,
-            cache_dir,
-            DEFAULT_SEARCH_TTL,
-            force_refresh,
-        )
-        .await?)
+            .header(reqwest::header::ACCEPT, "application/json")
+            .send()
+            .await?
+            .error_for_status()?;
+        Ok(resp.json().await?)
     }
 }
 
@@ -1332,7 +1331,7 @@ mod tests {
             .is_none()
         {
             env.remove("CURSEFORGE_API_KEY");
-            let err = SearchResponse::fetch_with_cache(&client, &params, temp.path(), false)
+            let err = SearchResponse::fetch(&client, &params)
                 .await
                 .expect_err("should fail without api key");
             assert!(matches!(err, MinecraftError::CurseForgeApiKeyMissing));
@@ -1355,7 +1354,7 @@ mod tests {
             .save_to_file(&cache_file)
             .expect("save search cache");
 
-        let loaded = SearchResponse::fetch_with_cache(&client, &params, temp.path(), false)
+        let loaded = SearchResponse::fetch(&client, &params)
             .await
             .expect("should load SearchResponse from local cache");
         assert_eq!(loaded, expected);
