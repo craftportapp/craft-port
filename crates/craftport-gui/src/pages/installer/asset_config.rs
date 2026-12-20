@@ -42,7 +42,6 @@ pub struct AssetConfigInit {
     pub mgr: Arc<SharedState<InstanceManager>>,
     pub config: Arc<SharedState<LauncherConfig>>,
     pub client: reqwest::Client,
-    pub cache_dir: PathBuf,
 }
 
 #[derive(Debug)]

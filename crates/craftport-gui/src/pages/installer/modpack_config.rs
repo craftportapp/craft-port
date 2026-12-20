@@ -30,7 +30,6 @@ pub enum ModpackSource {
 pub struct ModpackInit {
     pub config: Arc<SharedState<LauncherConfig>>,
     pub client: reqwest::Client,
-    pub cache_dir: std::path::PathBuf,
     pub mgr: Arc<SharedState<InstanceManager>>,
 }
 

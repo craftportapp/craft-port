@@ -373,7 +373,6 @@ impl Component for InstallerPage {
                 mgr: Arc::clone(&init.mgr),
                 config: Arc::clone(&init.config),
                 client: init.client.clone(),
-                cache_dir: init.cache_dir.clone(),
             })
             .forward(sender.input_sender(), |msg| match msg {
                 AssetConfigOutput::Back => InstallerInput::CancelClicked,
@@ -404,7 +403,6 @@ impl Component for InstallerPage {
             .launch(ModpackInit {
                 config: Arc::clone(&init.config),
                 client: init.client.clone(),
-                cache_dir: init.cache_dir.clone(),
                 mgr: Arc::clone(&init.mgr),
             })
             .forward(sender.input_sender(), |msg| match msg {
