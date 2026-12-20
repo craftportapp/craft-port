@@ -656,52 +656,56 @@ impl Component for BrowserPage {
                     },
                 },
 
-                add_named[Some("list")] = &gtk::ScrolledWindow {
-                    set_vexpand: true,
-                    set_hscrollbar_policy: gtk::PolicyType::Never,
-                    set_margin_top: 12,
-                    set_margin_bottom: 12,
+                add_named[Some("list")] = &gtk::Box {
+                    set_orientation: gtk::Orientation::Vertical,
 
-                    #[name = "list_clamp"]
-                    adw::ClampScrollable {
-                        set_maximum_size: 720,
-                        set_margin_start: 12,
-                        set_margin_end: 12,
+                    gtk::ScrolledWindow {
+                        set_vexpand: true,
+                        set_hscrollbar_policy: gtk::PolicyType::Never,
+                        set_margin_top: 12,
+                        set_margin_bottom: 12,
+
+                        #[name = "list_clamp"]
+                        adw::ClampScrollable {
+                            set_maximum_size: 720,
+                            set_margin_start: 12,
+                            set_margin_end: 12,
+                        },
                     },
-                },
 
+                    // Bottom: Pagination bar
+                    gtk::Box {
+                        set_orientation: gtk::Orientation::Horizontal,
+                        set_halign: gtk::Align::Center,
+                        set_spacing: 12,
+                        set_margin_bottom: 16,
+
+                        gtk::Button {
+                            set_icon_name: "go-previous-symbolic",
+                            #[watch]
+                            set_sensitive: model.can_go_prev(),
+                            connect_clicked => BrowserInput::PrevPage,
+                        },
+
+                        gtk::Label {
+                            add_css_class: "numeric",
+                            #[watch]
+                            set_label: &model.current_page_display(),
+                        },
+
+                        gtk::Button {
+                            set_icon_name: "go-next-symbolic",
+                            #[watch]
+                            set_sensitive: model.can_go_next(),
+                            connect_clicked => BrowserInput::NextPage,
+                        },
+                    },
+
+                },
                 #[watch]
                 set_visible_child_name: model.content_page(),
             },
-            // Bottom: Pagination bar
-            gtk::Box {
-                set_orientation: gtk::Orientation::Horizontal,
-                set_halign: gtk::Align::Center,
-                set_spacing: 12,
-                set_margin_bottom: 16,
-                #[watch]
-                set_visible: model.content_page() == "list",
 
-                gtk::Button {
-                    set_icon_name: "go-previous-symbolic",
-                    #[watch]
-                    set_sensitive: model.can_go_prev(),
-                    connect_clicked => BrowserInput::PrevPage,
-                },
-
-                gtk::Label {
-                    add_css_class: "numeric",
-                    #[watch]
-                    set_label: &model.current_page_display(),
-                },
-
-                gtk::Button {
-                    set_icon_name: "go-next-symbolic",
-                    #[watch]
-                    set_sensitive: model.can_go_next(),
-                    connect_clicked => BrowserInput::NextPage,
-                },
-            },
         }
     }
 
