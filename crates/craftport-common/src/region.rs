@@ -36,76 +36,29 @@ pub fn is_mainland_china() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
-
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
-
-    struct EnvGuard {
-        key: &'static str,
-        original: Option<String>,
-    }
-
-    impl EnvGuard {
-        fn set(key: &'static str, val: &str) -> Self {
-            let original = env::var(key).ok();
-            // SAFETY: Tests serialize access via ENV_LOCK to avoid concurrent env modification.
-            unsafe {
-                env::set_var(key, val);
-            }
-            Self { key, original }
-        }
-
-        fn remove(key: &'static str) -> Self {
-            let original = env::var(key).ok();
-            // SAFETY: Tests serialize access via ENV_LOCK to avoid concurrent env modification.
-            unsafe {
-                env::remove_var(key);
-            }
-            Self { key, original }
-        }
-    }
-
-    impl Drop for EnvGuard {
-        fn drop(&mut self) {
-            // SAFETY: Tests serialize access via ENV_LOCK to avoid concurrent env modification.
-            unsafe {
-                match &self.original {
-                    Some(val) => env::set_var(self.key, val),
-                    None => env::remove_var(self.key),
-                }
-            }
-        }
-    }
+    use crate::test_util::TempEnv;
 
     #[test]
     fn test_is_mainland_china_env_override() {
-        let _lock = ENV_LOCK.lock().expect("Failed to lock ENV_LOCK");
+        let mut env = TempEnv::lock_blocking();
 
-        {
-            let _guard = EnvGuard::set("CRAFT_PORT_REGION", "CN");
-            assert!(is_mainland_china());
-        }
+        env.set("CRAFT_PORT_REGION", "CN");
+        assert!(is_mainland_china());
 
-        {
-            let _guard = EnvGuard::set("CRAFT_PORT_REGION", "china");
-            assert!(is_mainland_china());
-        }
+        env.set("CRAFT_PORT_REGION", "china");
+        assert!(is_mainland_china());
 
-        {
-            let _guard = EnvGuard::set("CRAFT_PORT_REGION", "US");
-            assert!(!is_mainland_china());
-        }
+        env.set("CRAFT_PORT_REGION", "US");
+        assert!(!is_mainland_china());
 
-        {
-            let _guard = EnvGuard::set("CRAFT_PORT_REGION", "GLOBAL");
-            assert!(!is_mainland_china());
-        }
+        env.set("CRAFT_PORT_REGION", "GLOBAL");
+        assert!(!is_mainland_china());
     }
 
     #[test]
     fn test_is_mainland_china_fallback_deterministic() {
-        let _lock = ENV_LOCK.lock().expect("Failed to lock ENV_LOCK");
-        let _guard = EnvGuard::remove("CRAFT_PORT_REGION");
+        let mut env = TempEnv::lock_blocking();
+        env.remove("CRAFT_PORT_REGION");
         let first = is_mainland_china();
         let second = is_mainland_china();
         assert_eq!(first, second);

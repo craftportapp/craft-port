@@ -161,6 +161,7 @@ impl LocalizeError for craftport_core::CoreError {
                 "Invalid release URL: {url}",
                 url = url
             ),
+            Self::Cache(arg0) => crate::t!("core-error-cache", "Cache error: {arg0}", arg0 = arg0),
         }
     }
 }
@@ -271,22 +272,6 @@ impl LocalizeError for craftport_minecraft::MinecraftError {
                 "minecraft-error-version-not-found",
                 "Minecraft version '{version_id}' not found in manifest",
                 version_id = version_id
-            ),
-            Self::SystemTime(arg0) => crate::t!(
-                "minecraft-error-system-time",
-                "System clock error: {arg0}",
-                arg0 = arg0
-            ),
-            Self::HashMismatch {
-                target,
-                expected,
-                actual,
-            } => crate::t!(
-                "minecraft-error-hash-mismatch",
-                "SHA-1 mismatch for '{target}': expected {expected}, actual {actual}",
-                target = target,
-                expected = expected,
-                actual = actual
             ),
             Self::Zip { path, source } => crate::t!(
                 "minecraft-error-zip",
@@ -399,6 +384,9 @@ impl LocalizeError for craftport_minecraft::MinecraftError {
                 "Invalid native patch table: {reason}",
                 reason = reason
             ),
+            Self::Cache(arg0) => {
+                crate::t!("minecraft-error-cache", "Cache error: {arg0}", arg0 = arg0)
+            }
         }
     }
 }
@@ -426,6 +414,45 @@ impl LocalizeError for craftport_common::DownloadError {
                 "download-error-checksum-mismatch",
                 "Checksum mismatch for '{path}': expected {expected}, got {actual}",
                 path = path,
+                expected = expected,
+                actual = actual
+            ),
+        }
+    }
+}
+
+impl LocalizeError for craftport_common::CacheError {
+    fn to_i18n(&self) -> String {
+        match self {
+            Self::Http(arg0) => crate::t!(
+                "cache-error-http",
+                "HTTP request failed: {arg0}",
+                arg0 = arg0
+            ),
+            Self::Json(arg0) => crate::t!(
+                "cache-error-json",
+                "Failed to parse JSON: {arg0}",
+                arg0 = arg0
+            ),
+            Self::Io { path, source } => crate::t!(
+                "cache-error-io",
+                "I/O error at path '{path}': {source}",
+                path = path,
+                source = source
+            ),
+            Self::SystemTime(arg0) => crate::t!(
+                "cache-error-system-time",
+                "System clock error: {arg0}",
+                arg0 = arg0
+            ),
+            Self::HashMismatch {
+                target,
+                expected,
+                actual,
+            } => crate::t!(
+                "cache-error-hash-mismatch",
+                "SHA-1 mismatch for '{target}': expected {expected}, actual {actual}",
+                target = target,
                 expected = expected,
                 actual = actual
             ),

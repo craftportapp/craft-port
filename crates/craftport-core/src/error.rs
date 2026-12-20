@@ -111,6 +111,9 @@ pub enum CoreError {
 
     #[error("Invalid release URL: {url}")]
     InvalidUpdateUrl { url: String },
+
+    #[error("Cache error: {0}")]
+    Cache(#[from] craftport_common::CacheError),
 }
 
 pub type Result<T> = std::result::Result<T, CoreError>;

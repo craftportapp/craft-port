@@ -244,7 +244,6 @@ impl SimpleComponent for DownloadPage {
                     project_type,
                     config: Arc::clone(&init.config),
                     client: init.client.clone(),
-                    cache_dir: init.cache_dir.clone(),
                     icon_cache: Arc::clone(&init.icon_cache),
                 })
                 .forward(sender.input_sender(), |msg| match msg {

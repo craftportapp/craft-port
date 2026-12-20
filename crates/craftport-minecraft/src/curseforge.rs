@@ -9,12 +9,11 @@ use serde::{Deserialize, Serialize};
 use crate::{
     AssetDependency, AssetFile, AssetFilterState, AssetItemData, AssetVersion, DependencyType,
     MinecraftError, ProjectHost, ProjectType, ReleaseType, Result, SearchIndex,
-    cache::fetch_cached_request,
 };
 
 pub const CURSEFORGE_API_BASE_URL: &str = "https://api.curseforge.com/v1";
 pub const MINECRAFT_GAME_ID: u32 = 432;
-pub const DEFAULT_SEARCH_TTL: Duration = Duration::from_secs(900);
+pub const DEFAULT_API_CACHE_TTL: Duration = Duration::from_secs(900);
 pub const CURSEFORGE_API_KEY: Option<&'static str> = option_env!("CURSEFORGE_API_KEY");
 
 pub static CF_API_KEY: CachedSecret = CachedSecret::new(
@@ -250,19 +249,25 @@ pub struct SearchResponse {
 }
 
 impl SearchResponse {
-    pub async fn fetch_with_cache(
+    pub async fn fetch(client: &reqwest::Client, params: &SearchParams) -> Result<Self> {
+        Self::fetch_with_base_url(client, params, CURSEFORGE_API_BASE_URL).await
+    }
+
+    async fn fetch_with_base_url(
         client: &reqwest::Client,
         params: &SearchParams,
-        cache_dir: &Path,
-        force_refresh: bool,
+        base_url: &str,
     ) -> Result<Self> {
         let api_key = require_api_key()?;
-        let url = params.url();
-        let req = client
+        let url = params.build_url(base_url);
+        let resp = client
             .get(&url)
             .header("x-api-key", &api_key)
-            .header(reqwest::header::ACCEPT, "application/json");
-        fetch_cached_request(req, &url, cache_dir, DEFAULT_SEARCH_TTL, force_refresh).await
+            .header(reqwest::header::ACCEPT, "application/json")
+            .send()
+            .await?
+            .error_for_status()?;
+        Ok(resp.json().await?)
     }
 }
 
@@ -448,9 +453,14 @@ impl ModFile {
                 .header("x-api-key", &api_key)
                 .header(reqwest::header::ACCEPT, "application/json");
 
-            let resp: ModFilesResponse =
-                fetch_cached_request(req, &url, cache_dir, DEFAULT_SEARCH_TTL, force_refresh)
-                    .await?;
+            let resp: ModFilesResponse = craftport_common::cache::disk::fetch_request(
+                req,
+                &url,
+                cache_dir,
+                DEFAULT_API_CACHE_TTL,
+                force_refresh,
+            )
+            .await?;
 
             let count = resp.data.len();
             if count == 0 {
@@ -607,11 +617,11 @@ pub async fn fetch_projects_batch_with_cache(
             .header(reqwest::header::ACCEPT, "application/json")
             .json(&body);
 
-        let resp: DataResponse<Vec<ModInfo>> = fetch_cached_request(
+        let resp: DataResponse<Vec<ModInfo>> = craftport_common::cache::disk::fetch_request(
             req,
             &cache_seed,
             cache_dir,
-            DEFAULT_SEARCH_TTL,
+            DEFAULT_API_CACHE_TTL,
             force_refresh,
         )
         .await?;
@@ -649,11 +659,11 @@ pub async fn fetch_files_batch_with_cache(
             .header(reqwest::header::ACCEPT, "application/json")
             .json(&body);
 
-        let resp: DataResponse<Vec<ModFile>> = fetch_cached_request(
+        let resp: DataResponse<Vec<ModFile>> = craftport_common::cache::disk::fetch_request(
             req,
             &cache_seed,
             cache_dir,
-            DEFAULT_SEARCH_TTL,
+            DEFAULT_API_CACHE_TTL,
             force_refresh,
         )
         .await?;
@@ -851,49 +861,14 @@ async fn fetch_latest_versions_with_base_url(
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
-    use craftport_common::fs::TempDirGuard;
+    use craftport_common::{
+        cache::disk::{DiskCached, key_for_url},
+        fs::TempDirGuard,
+        test_util::TempEnv,
+    };
     use std::collections::HashMap;
-
-    pub(crate) static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-    struct EnvGuard {
-        key: &'static str,
-        original: Option<String>,
-    }
-
-    impl EnvGuard {
-        fn set(key: &'static str, val: &str) -> Self {
-            let original = std::env::var(key).ok();
-            // SAFETY: Tests serialize access via ENV_LOCK to avoid concurrent env modification.
-            unsafe {
-                std::env::set_var(key, val);
-            }
-            Self { key, original }
-        }
-
-        fn remove(key: &'static str) -> Self {
-            let original = std::env::var(key).ok();
-            // SAFETY: Tests serialize access via ENV_LOCK to avoid concurrent env modification.
-            unsafe {
-                std::env::remove_var(key);
-            }
-            Self { key, original }
-        }
-    }
-
-    impl Drop for EnvGuard {
-        fn drop(&mut self) {
-            // SAFETY: Tests serialize access via ENV_LOCK to avoid concurrent env modification.
-            unsafe {
-                match &self.original {
-                    Some(val) => std::env::set_var(self.key, val),
-                    None => std::env::remove_var(self.key),
-                }
-            }
-        }
-    }
 
     fn sample_mod_info(id: u64, name: &str) -> ModInfo {
         ModInfo {
@@ -1334,11 +1309,12 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn test_search_response_fetch_with_cache() {
-        let _lock = ENV_LOCK.lock().await;
-        let temp =
-            TempDirGuard::create_in_temp("search_fetch").expect("failed to create temp test dir");
-        let client = reqwest::Client::new();
+    async fn test_search_response_fetch() {
+        use tokio::io::AsyncWriteExt;
+        use tokio::net::TcpListener;
+
+        let mut env = TempEnv::lock().await;
+        let client = no_proxy_client();
 
         let params = SearchParams {
             query: "sodium".to_string(),
@@ -1355,14 +1331,14 @@ pub(crate) mod tests {
             .filter(|k| !k.trim().is_empty())
             .is_none()
         {
-            let _guard = EnvGuard::remove("CURSEFORGE_API_KEY");
-            let err = SearchResponse::fetch_with_cache(&client, &params, temp.path(), false)
+            env.remove("CURSEFORGE_API_KEY");
+            let err = SearchResponse::fetch_with_base_url(&client, &params, "http://127.0.0.1:1")
                 .await
                 .expect_err("should fail without api key");
             assert!(matches!(err, MinecraftError::CurseForgeApiKeyMissing));
         }
 
-        let _guard = EnvGuard::set("CURSEFORGE_API_KEY", "test-key");
+        env.set("CURSEFORGE_API_KEY", "test-search-key");
         let expected = SearchResponse {
             data: vec![sample_mod_info(394_468, "Sodium")],
             pagination: Pagination {
@@ -1373,33 +1349,87 @@ pub(crate) mod tests {
             },
         };
 
-        let cache_file = temp
-            .path()
-            .join(crate::cache::cache_key_for_url(&params.url()));
-        crate::cache::Cached::new(expected.clone(), DEFAULT_SEARCH_TTL)
-            .expect("create search cache")
-            .save_to_file(&cache_file)
-            .expect("save search cache");
-
-        let loaded = SearchResponse::fetch_with_cache(&client, &params, temp.path(), false)
+        let listener = TcpListener::bind("127.0.0.1:0")
             .await
-            .expect("should load SearchResponse from local cache");
+            .expect("bind mock cf search server");
+        let addr = listener.local_addr().expect("get local addr");
+        let payload = serde_json::to_vec(&expected).expect("serialize mock cf search response");
+
+        let server = tokio::spawn(async move {
+            // 1. First request returns 200 OK with SearchResponse JSON.
+            let (mut stream, _) = listener.accept().await.expect("accept first request");
+            let (req_line, headers, _body) = read_http_request(&mut stream).await;
+            let header = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                payload.len()
+            );
+            stream
+                .write_all(header.as_bytes())
+                .await
+                .expect("write response header");
+            stream
+                .write_all(&payload)
+                .await
+                .expect("write response body");
+            stream.flush().await.expect("flush response");
+
+            // 2. Second request returns HTTP 500.
+            let (mut err_stream, _) = listener.accept().await.expect("accept second request");
+            let _ = read_http_request(&mut err_stream).await;
+            err_stream
+                .write_all(
+                    b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await
+                .expect("write 500 response");
+            err_stream.flush().await.expect("flush 500 response");
+
+            (req_line, headers)
+        });
+
+        let base_url = format!("http://{addr}/v1");
+        let loaded = SearchResponse::fetch_with_base_url(&client, &params, &base_url)
+            .await
+            .expect("should fetch SearchResponse from mock server");
         assert_eq!(loaded, expected);
+
+        let err = SearchResponse::fetch_with_base_url(&client, &params, &base_url)
+            .await
+            .expect_err("500 response should return Http error");
+        assert!(matches!(err, MinecraftError::Http(_)));
+
+        let (req_line, headers) = server.await.expect("join mock server");
+        assert!(req_line.starts_with("GET /v1/mods/search?"));
+        assert!(req_line.contains("searchFilter=sodium"));
+        assert_eq!(
+            headers
+                .iter()
+                .find(|(k, _)| k == "x-api-key")
+                .map(|(_, v)| v.as_str()),
+            Some("test-search-key")
+        );
+        assert_eq!(
+            headers
+                .iter()
+                .find(|(k, _)| k == "accept")
+                .map(|(_, v)| v.as_str()),
+            Some("application/json")
+        );
     }
 
     #[tokio::test]
     async fn test_mod_file_fetch_list_with_cache_pagination() {
-        let _lock = ENV_LOCK.lock().await;
+        let mut env = TempEnv::lock().await;
         let temp = TempDirGuard::create_in_temp("files_pagination")
             .expect("failed to create temp test dir");
-        let client = reqwest::Client::new();
+        let client = no_proxy_client();
         let mod_id = 238_222_u64;
 
         if CURSEFORGE_API_KEY
             .filter(|k| !k.trim().is_empty())
             .is_none()
         {
-            let _guard = EnvGuard::remove("CURSEFORGE_API_KEY");
+            env.remove("CURSEFORGE_API_KEY");
             let err = ModFile::fetch_list_with_cache(
                 &client,
                 mod_id,
@@ -1413,7 +1443,7 @@ pub(crate) mod tests {
             assert!(matches!(err, MinecraftError::CurseForgeApiKeyMissing));
         }
 
-        let _guard = EnvGuard::set("CURSEFORGE_API_KEY", "test-key");
+        env.set("CURSEFORGE_API_KEY", "test-key");
 
         // Pre-seed two pages: page 0 with 50 files, page 1 with 15 files (total 65)
         let page0_files: Vec<ModFile> = (1..=50).map(|id| sample_mod_file(id, mod_id)).collect();
@@ -1447,8 +1477,8 @@ pub(crate) mod tests {
                 index,
                 ModFile::FILES_PAGE_SIZE,
             );
-            let cache_file = temp.path().join(crate::cache::cache_key_for_url(&url));
-            crate::cache::Cached::new(resp.clone(), DEFAULT_SEARCH_TTL)
+            let cache_file = temp.path().join(key_for_url(&url));
+            DiskCached::new(resp.clone(), DEFAULT_API_CACHE_TTL)
                 .expect("create page cache")
                 .save_to_file(&cache_file)
                 .expect("save page cache");
@@ -1487,13 +1517,9 @@ pub(crate) mod tests {
                 total_count: 0,
             },
         };
-        crate::cache::Cached::new(empty_resp, DEFAULT_SEARCH_TTL)
+        DiskCached::new(empty_resp, DEFAULT_API_CACHE_TTL)
             .expect("create empty page cache")
-            .save_to_file(
-                &temp
-                    .path()
-                    .join(crate::cache::cache_key_for_url(&empty_url)),
-            )
+            .save_to_file(&temp.path().join(key_for_url(&empty_url)))
             .expect("save empty page cache");
 
         let empty_loaded =
@@ -1505,31 +1531,29 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn test_fetch_mods_batch_with_cache() {
-        let _lock = ENV_LOCK.lock().await;
+        let mut env = TempEnv::lock().await;
         let temp =
             TempDirGuard::create_in_temp("mods_batch").expect("failed to create temp test dir");
-        let client = reqwest::Client::new();
+        let client = no_proxy_client();
 
         // Empty input returns empty Vec immediately even without an API key
-        {
-            let _guard = EnvGuard::remove("CURSEFORGE_API_KEY");
-            let empty = fetch_projects_batch_with_cache(&client, &[], temp.path(), false)
-                .await
-                .expect("empty slice should succeed");
-            assert!(empty.is_empty());
+        env.remove("CURSEFORGE_API_KEY");
+        let empty = fetch_projects_batch_with_cache(&client, &[], temp.path(), false)
+            .await
+            .expect("empty slice should succeed");
+        assert!(empty.is_empty());
 
-            if CURSEFORGE_API_KEY
-                .filter(|k| !k.trim().is_empty())
-                .is_none()
-            {
-                let err = fetch_projects_batch_with_cache(&client, &[1], temp.path(), false)
-                    .await
-                    .expect_err("non-empty batch without key should fail");
-                assert!(matches!(err, MinecraftError::CurseForgeApiKeyMissing));
-            }
+        if CURSEFORGE_API_KEY
+            .filter(|k| !k.trim().is_empty())
+            .is_none()
+        {
+            let err = fetch_projects_batch_with_cache(&client, &[1], temp.path(), false)
+                .await
+                .expect_err("non-empty batch without key should fail");
+            assert!(matches!(err, MinecraftError::CurseForgeApiKeyMissing));
         }
 
-        let _guard = EnvGuard::set("CURSEFORGE_API_KEY", "test-key");
+        env.set("CURSEFORGE_API_KEY", "test-key");
 
         // Build 205 unique IDs (plus duplicates and unsorted order) to verify sort, dedup, and 200-item chunking
         let mut input_ids: Vec<u64> = (1..=205).rev().collect();
@@ -1546,13 +1570,11 @@ pub(crate) mod tests {
         ] {
             let body = serde_json::json!({ "modIds": chunk });
             let cache_seed = format!("POST:{url}:{body}");
-            let cache_file = temp
-                .path()
-                .join(crate::cache::cache_key_for_url(&cache_seed));
+            let cache_file = temp.path().join(key_for_url(&cache_seed));
             let resp = DataResponse {
                 data: vec![sample_mod_info(sample_id, name)],
             };
-            crate::cache::Cached::new(resp, DEFAULT_SEARCH_TTL)
+            DiskCached::new(resp, DEFAULT_API_CACHE_TTL)
                 .expect("create mods batch cache")
                 .save_to_file(&cache_file)
                 .expect("save mods batch cache");
@@ -1567,31 +1589,29 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn test_fetch_files_batch_with_cache() {
-        let _lock = ENV_LOCK.lock().await;
+        let mut env = TempEnv::lock().await;
         let temp =
             TempDirGuard::create_in_temp("files_batch").expect("failed to create temp test dir");
-        let client = reqwest::Client::new();
+        let client = no_proxy_client();
 
         // Empty input returns empty Vec immediately even without an API key
-        {
-            let _guard = EnvGuard::remove("CURSEFORGE_API_KEY");
-            let empty = fetch_files_batch_with_cache(&client, &[], temp.path(), false)
-                .await
-                .expect("empty slice should succeed");
-            assert!(empty.is_empty());
+        env.remove("CURSEFORGE_API_KEY");
+        let empty = fetch_files_batch_with_cache(&client, &[], temp.path(), false)
+            .await
+            .expect("empty slice should succeed");
+        assert!(empty.is_empty());
 
-            if CURSEFORGE_API_KEY
-                .filter(|k| !k.trim().is_empty())
-                .is_none()
-            {
-                let err = fetch_files_batch_with_cache(&client, &[10], temp.path(), false)
-                    .await
-                    .expect_err("non-empty batch without key should fail");
-                assert!(matches!(err, MinecraftError::CurseForgeApiKeyMissing));
-            }
+        if CURSEFORGE_API_KEY
+            .filter(|k| !k.trim().is_empty())
+            .is_none()
+        {
+            let err = fetch_files_batch_with_cache(&client, &[10], temp.path(), false)
+                .await
+                .expect_err("non-empty batch without key should fail");
+            assert!(matches!(err, MinecraftError::CurseForgeApiKeyMissing));
         }
 
-        let _guard = EnvGuard::set("CURSEFORGE_API_KEY", "test-key");
+        env.set("CURSEFORGE_API_KEY", "test-key");
 
         let mut input_ids: Vec<u64> = (1001..=1203).rev().collect();
         input_ids.push(1001);
@@ -1604,13 +1624,11 @@ pub(crate) mod tests {
         for (chunk, sample_id) in [(&chunk1, 1001_u64), (&chunk2, 1203_u64)] {
             let body = serde_json::json!({ "fileIds": chunk });
             let cache_seed = format!("POST:{url}:{body}");
-            let cache_file = temp
-                .path()
-                .join(crate::cache::cache_key_for_url(&cache_seed));
+            let cache_file = temp.path().join(key_for_url(&cache_seed));
             let resp = DataResponse {
                 data: vec![sample_mod_file(sample_id, 238_222)],
             };
-            crate::cache::Cached::new(resp, DEFAULT_SEARCH_TTL)
+            DiskCached::new(resp, DEFAULT_API_CACHE_TTL)
                 .expect("create files batch cache")
                 .save_to_file(&cache_file)
                 .expect("save files batch cache");
@@ -1712,8 +1730,8 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn test_default_search_ttl() {
-        assert_eq!(DEFAULT_SEARCH_TTL, Duration::from_secs(900));
+    fn test_default_api_cache_ttl() {
+        assert_eq!(DEFAULT_API_CACHE_TTL, Duration::from_secs(900));
     }
 
     #[test]
@@ -1798,27 +1816,25 @@ pub(crate) mod tests {
         use tokio::io::AsyncWriteExt;
         use tokio::net::TcpListener;
 
-        let _lock = ENV_LOCK.lock().await;
+        let mut env = TempEnv::lock().await;
         let client = no_proxy_client();
 
         // Empty slice succeeds immediately without checking API key or network.
-        {
-            let _guard = EnvGuard::remove("CURSEFORGE_API_KEY");
-            let empty = fetch_fingerprints_with_base_url(&client, &[], "http://127.0.0.1:1")
-                .await
-                .expect("empty fingerprints should succeed");
-            assert!(empty.is_empty());
+        env.remove("CURSEFORGE_API_KEY");
+        let empty = fetch_fingerprints_with_base_url(&client, &[], "http://127.0.0.1:1")
+            .await
+            .expect("empty fingerprints should succeed");
+        assert!(empty.is_empty());
 
-            let compile_time_fallback = CURSEFORGE_API_KEY.filter(|k| !k.trim().is_empty());
-            if compile_time_fallback.is_none() {
-                let err = fetch_fingerprints_with_base_url(&client, &[42], "http://127.0.0.1:1")
-                    .await
-                    .expect_err("missing API key should fail for non-empty fingerprints");
-                assert!(matches!(err, MinecraftError::CurseForgeApiKeyMissing));
-            }
+        let compile_time_fallback = CURSEFORGE_API_KEY.filter(|k| !k.trim().is_empty());
+        if compile_time_fallback.is_none() {
+            let err = fetch_fingerprints_with_base_url(&client, &[42], "http://127.0.0.1:1")
+                .await
+                .expect_err("missing API key should fail for non-empty fingerprints");
+            assert!(matches!(err, MinecraftError::CurseForgeApiKeyMissing));
         }
 
-        let _guard = EnvGuard::set("CURSEFORGE_API_KEY", "fp-secret-key");
+        env.set("CURSEFORGE_API_KEY", "fp-secret-key");
 
         // 203 unique fingerprints (with duplicates and reverse order) should sort, dedup,
         // and split into chunks of 200 + 3.
@@ -1935,41 +1951,39 @@ pub(crate) mod tests {
         use tokio::io::AsyncWriteExt;
         use tokio::net::TcpListener;
 
-        let _lock = ENV_LOCK.lock().await;
+        let mut env = TempEnv::lock().await;
         let client = no_proxy_client();
 
         // Empty mod_ids succeeds immediately without API key or network.
+        env.remove("CURSEFORGE_API_KEY");
+        let empty = fetch_latest_versions_with_base_url(
+            &client,
+            &[],
+            &["fabric"],
+            &["1.21.1"],
+            "http://127.0.0.1:1",
+        )
+        .await
+        .expect("empty mod_ids should succeed");
+        assert!(empty.is_empty());
+
+        if CURSEFORGE_API_KEY
+            .filter(|k| !k.trim().is_empty())
+            .is_none()
         {
-            let _guard = EnvGuard::remove("CURSEFORGE_API_KEY");
-            let empty = fetch_latest_versions_with_base_url(
+            let err = fetch_latest_versions_with_base_url(
                 &client,
-                &[],
+                &[1],
                 &["fabric"],
                 &["1.21.1"],
                 "http://127.0.0.1:1",
             )
             .await
-            .expect("empty mod_ids should succeed");
-            assert!(empty.is_empty());
-
-            if CURSEFORGE_API_KEY
-                .filter(|k| !k.trim().is_empty())
-                .is_none()
-            {
-                let err = fetch_latest_versions_with_base_url(
-                    &client,
-                    &[1],
-                    &["fabric"],
-                    &["1.21.1"],
-                    "http://127.0.0.1:1",
-                )
-                .await
-                .expect_err("missing API key should fail");
-                assert!(matches!(err, MinecraftError::CurseForgeApiKeyMissing));
-            }
+            .expect_err("missing API key should fail");
+            assert!(matches!(err, MinecraftError::CurseForgeApiKeyMissing));
         }
 
-        let _guard = EnvGuard::set("CURSEFORGE_API_KEY", "cf-latest-key");
+        env.set("CURSEFORGE_API_KEY", "cf-latest-key");
 
         // Non-empty loaders that map to no CurseForge loader IDs short-circuit cleanly.
         let unknown_loaders = fetch_latest_versions_with_base_url(

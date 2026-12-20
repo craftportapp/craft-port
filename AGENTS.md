@@ -17,6 +17,7 @@ Even if forced to modify production code, modification is not allowed.
   - If you write tests related to `reqwest::Client`, you must configure `.no_proxy()`.
   - If you write tests involving `gtk::init`, they must run in a dedicated thread with concurrency disabled.
   - If you write tests involving temporary files, you must use the project's existing `TempDirGuard`.
+  - If you write tests involving temporary env, you must use the project's existing `TempEnv`.
   - If you write graphics-related tests, you must run them with `xvfb-run`; cutting corners or bypassing checks is strictly prohibited.
 - **Follow expected behavior:** Write tests based on the expected behavior of requirements, not the existing code (no reverse-fitting). If the behavior is unclear, ask me directly—do not guess or make assumptions.
 - **No cheating to pass:** When a test fails, first determine whether the test code is incorrect or the production code has a bug. 
@@ -33,7 +34,7 @@ When reviewing the code, follow these guidelines:
 - Ensure that log messages start with a capital letter.
 - Check for inappropriate or inconsistent naming.
 - Identify unnecessary or unused code.
-- Check whether important comments are missing.
+- Check whether important comments are missing.(Comments are meant for humans to read, not to confuse people with a bunch of jargon.)
 - Check whether unit tests adequately cover new features.
 - Verify that the formatting, linting, and tests pass across the entire Cargo workspace.
 - Ensure that all comments and log messages are written in English.

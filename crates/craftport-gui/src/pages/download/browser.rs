@@ -1,11 +1,13 @@
 // SPDX-FileCopyrightText: 2026 The Craft Port Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::{path::PathBuf, sync::Arc};
+use std::{num::NonZeroUsize, sync::Arc, time::Duration};
 
+use craftport_common::cache::memory::MemoryCache;
 use craftport_core::LauncherConfig;
 use craftport_minecraft::{
-    AssetFilterState, AssetItemData, ProjectHost, ProjectType, SearchIndex, curseforge, modrinth,
+    AssetFilterState, AssetItemData, DownloadSource, ProjectHost, ProjectType, SearchIndex,
+    curseforge, modrinth,
 };
 use gtk::{
     glib::{self, BoxedAnyObject},
@@ -28,6 +30,22 @@ use crate::{
 
 const PAGE_LIMIT: u32 = 20;
 const CURSEFORGE_MAX_RESULTS: u32 = 10_000;
+
+const SEARCH_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
+const SEARCH_CACHE_CAPACITY: usize = 64;
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SearchCacheKey {
+    download_source: DownloadSource,
+    filter: AssetFilterState,
+}
+
+#[derive(Debug, Clone)]
+struct SearchCacheEntry {
+    items: Vec<AssetItemData>,
+    total_hits: u32,
+}
+
 #[derive(Debug, Clone)]
 pub struct AssetRowItem {
     data: AssetItemData,
@@ -243,7 +261,6 @@ impl RelmListItem for AssetRowItem {
 pub struct BrowserPage {
     config: Arc<SharedState<LauncherConfig>>,
     client: reqwest::Client,
-    cache_dir: PathBuf,
     filter: AssetFilterState,
     total_hits: u32,
     list_view: TypedListView<AssetRowItem, gtk::SingleSelection>,
@@ -251,13 +268,13 @@ pub struct BrowserPage {
     request_id: u64,
     icon_cache: Arc<IconCache>,
     search_entry: gtk::SearchEntry,
+    search_cache: MemoryCache<SearchCacheKey, SearchCacheEntry>,
 }
 
 pub struct BrowserInit {
     pub project_type: ProjectType,
     pub config: Arc<SharedState<LauncherConfig>>,
     pub client: reqwest::Client,
-    pub cache_dir: PathBuf,
     pub icon_cache: Arc<IconCache>,
 }
 
@@ -287,6 +304,7 @@ pub enum BrowserCmdOutput {
     SearchLoaded {
         request_id: u64,
         result: Result<(Vec<AssetItemData>, u32), String>,
+        cache_key: SearchCacheKey,
     },
 }
 
@@ -323,58 +341,66 @@ impl BrowserPage {
         self.request_id = self.request_id.wrapping_add(1);
         let request_id = self.request_id;
 
-        self.state = LoadState::Loading;
         // Since the bottom navigation bar is hidden during loading and error states,
         // incorrect page numbers won't be displayed, so there's no need to wait until completion to update.
         self.filter.offset = offset;
-        let client = self.client.clone();
-        let cache_dir = self.cache_dir.clone();
+
         let download_source = self.config.read().download_source;
         let filter = self.filter.clone();
+
+        let cache_key = SearchCacheKey {
+            download_source: match filter.host {
+                ProjectHost::Modrinth => download_source,
+                ProjectHost::CurseForge => DownloadSource::Official,
+            },
+            filter: filter.clone(),
+        };
+
+        // First search directly from the cache
+        if !force_refresh && let Some(entry) = self.search_cache.get(&cache_key) {
+            self.apply_results(entry.items, entry.total_hits);
+            return;
+        }
+
+        self.state = LoadState::Loading;
+        let client = self.client.clone();
 
         sender.oneshot_command(async move {
             let result = match filter.host {
                 ProjectHost::Modrinth => {
                     let params = modrinth::SearchParams::from(&filter);
-                    modrinth::SearchResponse::fetch_with_cache(
-                        &client,
-                        &params,
-                        &cache_dir,
-                        download_source,
-                        force_refresh,
-                    )
-                    .await
-                    .map(|resp| {
-                        let items = resp.hits.into_iter().map(AssetItemData::from).collect();
-                        (
-                            items,
-                            Self::clamp_total_hits(ProjectHost::Modrinth, resp.total_hits),
-                        )
-                    })
-                    .map_err(|e| e.to_i18n())
+                    modrinth::SearchResponse::fetch(&client, &params, download_source)
+                        .await
+                        .map(|resp| {
+                            let items = resp.hits.into_iter().map(AssetItemData::from).collect();
+                            (
+                                items,
+                                Self::clamp_total_hits(ProjectHost::Modrinth, resp.total_hits),
+                            )
+                        })
+                        .map_err(|e| e.to_i18n())
                 }
                 ProjectHost::CurseForge => {
                     let params = curseforge::SearchParams::from(&filter);
-                    curseforge::SearchResponse::fetch_with_cache(
-                        &client,
-                        &params,
-                        &cache_dir,
-                        force_refresh,
-                    )
-                    .await
-                    .map(|resp| {
-                        let items = resp.data.into_iter().map(AssetItemData::from).collect();
-                        let total_hits = Self::clamp_total_hits(
-                            ProjectHost::CurseForge,
-                            resp.pagination.total_count,
-                        );
-                        (items, total_hits)
-                    })
-                    .map_err(|e| e.to_i18n())
+                    curseforge::SearchResponse::fetch(&client, &params)
+                        .await
+                        .map(|resp| {
+                            let items = resp.data.into_iter().map(AssetItemData::from).collect();
+                            let total_hits = Self::clamp_total_hits(
+                                ProjectHost::CurseForge,
+                                resp.pagination.total_count,
+                            );
+                            (items, total_hits)
+                        })
+                        .map_err(|e| e.to_i18n())
                 }
             };
 
-            BrowserCmdOutput::SearchLoaded { request_id, result }
+            BrowserCmdOutput::SearchLoaded {
+                request_id,
+                result,
+                cache_key,
+            }
         });
     }
 
@@ -393,6 +419,29 @@ impl BrowserPage {
 
     fn can_go_next(&self) -> bool {
         !self.is_loading() && self.filter.offset.saturating_add(self.filter.limit) < self.total_hits
+    }
+
+    fn apply_results(&mut self, items: Vec<AssetItemData>, total_hits: u32) {
+        self.state = LoadState::Ready;
+        self.total_hits = total_hits;
+        self.list_view.clear();
+        self.list_view
+            .extend_from_iter(items.into_iter().map(|data| AssetRowItem {
+                data,
+                icon_cache: Arc::clone(&self.icon_cache),
+            }));
+        // Scroll the list back to the top
+        if !self.list_view.is_empty() {
+            let view = self.list_view.view.clone();
+            gtk::glib::idle_add_local_once(move || {
+                if view.model().is_some_and(|m| m.n_items() > 0) {
+                    view.scroll_to(0, gtk::ListScrollFlags::NONE, None);
+                }
+                if let Some(adj) = view.vadjustment() {
+                    adj.set_value(0.0);
+                }
+            });
+        }
     }
 }
 
@@ -607,52 +656,56 @@ impl Component for BrowserPage {
                     },
                 },
 
-                add_named[Some("list")] = &gtk::ScrolledWindow {
-                    set_vexpand: true,
-                    set_hscrollbar_policy: gtk::PolicyType::Never,
-                    set_margin_top: 12,
-                    set_margin_bottom: 12,
+                add_named[Some("list")] = &gtk::Box {
+                    set_orientation: gtk::Orientation::Vertical,
 
-                    #[name = "list_clamp"]
-                    adw::ClampScrollable {
-                        set_maximum_size: 720,
-                        set_margin_start: 12,
-                        set_margin_end: 12,
+                    gtk::ScrolledWindow {
+                        set_vexpand: true,
+                        set_hscrollbar_policy: gtk::PolicyType::Never,
+                        set_margin_top: 12,
+                        set_margin_bottom: 12,
+
+                        #[name = "list_clamp"]
+                        adw::ClampScrollable {
+                            set_maximum_size: 720,
+                            set_margin_start: 12,
+                            set_margin_end: 12,
+                        },
                     },
-                },
 
+                    // Bottom: Pagination bar
+                    gtk::Box {
+                        set_orientation: gtk::Orientation::Horizontal,
+                        set_halign: gtk::Align::Center,
+                        set_spacing: 12,
+                        set_margin_bottom: 16,
+
+                        gtk::Button {
+                            set_icon_name: "go-previous-symbolic",
+                            #[watch]
+                            set_sensitive: model.can_go_prev(),
+                            connect_clicked => BrowserInput::PrevPage,
+                        },
+
+                        gtk::Label {
+                            add_css_class: "numeric",
+                            #[watch]
+                            set_label: &model.current_page_display(),
+                        },
+
+                        gtk::Button {
+                            set_icon_name: "go-next-symbolic",
+                            #[watch]
+                            set_sensitive: model.can_go_next(),
+                            connect_clicked => BrowserInput::NextPage,
+                        },
+                    },
+
+                },
                 #[watch]
                 set_visible_child_name: model.content_page(),
             },
-            // Bottom: Pagination bar
-            gtk::Box {
-                set_orientation: gtk::Orientation::Horizontal,
-                set_halign: gtk::Align::Center,
-                set_spacing: 12,
-                set_margin_bottom: 16,
-                #[watch]
-                set_visible: model.content_page() == "list",
 
-                gtk::Button {
-                    set_icon_name: "go-previous-symbolic",
-                    #[watch]
-                    set_sensitive: model.can_go_prev(),
-                    connect_clicked => BrowserInput::PrevPage,
-                },
-
-                gtk::Label {
-                    add_css_class: "numeric",
-                    #[watch]
-                    set_label: &model.current_page_display(),
-                },
-
-                gtk::Button {
-                    set_icon_name: "go-next-symbolic",
-                    #[watch]
-                    set_sensitive: model.can_go_next(),
-                    connect_clicked => BrowserInput::NextPage,
-                },
-            },
         }
     }
 
@@ -704,7 +757,6 @@ impl Component for BrowserPage {
         let model = Self {
             config: init.config,
             client: init.client,
-            cache_dir: init.cache_dir,
             filter,
             total_hits: 0,
             list_view,
@@ -712,6 +764,9 @@ impl Component for BrowserPage {
             request_id: 0,
             icon_cache: init.icon_cache,
             search_entry: gtk::SearchEntry::new(),
+            search_cache: MemoryCache::new(
+                NonZeroUsize::new(SEARCH_CACHE_CAPACITY).unwrap_or(NonZeroUsize::MIN),
+            ),
         };
 
         let search_entry = &model.search_entry;
@@ -793,7 +848,11 @@ impl Component for BrowserPage {
         _root: &Self::Root,
     ) {
         match msg {
-            BrowserCmdOutput::SearchLoaded { request_id, result } => {
+            BrowserCmdOutput::SearchLoaded {
+                request_id,
+                result,
+                cache_key,
+            } => {
                 // Ignore the expired old request results, keep state as loading and wait for the latest request to return
                 if request_id != self.request_id {
                     return;
@@ -801,26 +860,15 @@ impl Component for BrowserPage {
 
                 match result {
                     Ok((items, total_hits)) => {
-                        self.state = LoadState::Ready;
-                        self.total_hits = total_hits;
-                        self.list_view.clear();
-                        self.list_view
-                            .extend_from_iter(items.into_iter().map(|data| AssetRowItem {
-                                data,
-                                icon_cache: Arc::clone(&self.icon_cache),
-                            }));
-                        // Scroll the list back to the top
-                        if !self.list_view.is_empty() {
-                            let view = self.list_view.view.clone();
-                            gtk::glib::idle_add_local_once(move || {
-                                if view.model().is_some_and(|m| m.n_items() > 0) {
-                                    view.scroll_to(0, gtk::ListScrollFlags::NONE, None);
-                                }
-                                if let Some(adj) = view.vadjustment() {
-                                    adj.set_value(0.0);
-                                }
-                            });
-                        }
+                        self.search_cache.insert(
+                            cache_key,
+                            SearchCacheEntry {
+                                items: items.clone(),
+                                total_hits,
+                            },
+                            SEARCH_CACHE_TTL,
+                        );
+                        self.apply_results(items, total_hits);
                     }
                     Err(err) => {
                         error!("Failed to search projects: {err}");

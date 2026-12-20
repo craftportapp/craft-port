@@ -23,16 +23,6 @@ pub enum MinecraftError {
     #[error("Minecraft version '{version_id}' not found in manifest")]
     VersionNotFound { version_id: String },
 
-    #[error("System clock error: {0}")]
-    SystemTime(#[from] std::time::SystemTimeError),
-
-    #[error("SHA-1 mismatch for '{target}': expected {expected}, actual {actual}")]
-    HashMismatch {
-        target: String,
-        expected: String,
-        actual: String,
-    },
-
     #[error("Zip archive error at path '{path}': {source}")]
     Zip {
         path: PathBuf,
@@ -105,6 +95,9 @@ pub enum MinecraftError {
 
     #[error("Invalid native patch table: {reason}")]
     NativePatchInvalid { reason: String },
+
+    #[error("Cache error: {0}")]
+    Cache(#[from] craftport_common::CacheError),
 }
 
 pub type Result<T> = std::result::Result<T, MinecraftError>;
@@ -130,16 +123,6 @@ mod tests {
         assert_eq!(
             io_err.to_string(),
             "I/O error at path '/test/path': file missing"
-        );
-
-        let hash_err = MinecraftError::HashMismatch {
-            target: "1.21.json".to_string(),
-            expected: "abcdef".to_string(),
-            actual: "123456".to_string(),
-        };
-        assert_eq!(
-            hash_err.to_string(),
-            "SHA-1 mismatch for '1.21.json': expected abcdef, actual 123456"
         );
 
         let zip_err = MinecraftError::Zip {

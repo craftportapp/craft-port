@@ -15,7 +15,7 @@ use crate::{
 };
 
 pub const MODRINTH_API_BASE_URL: &str = "https://api.modrinth.com/v2";
-pub const DEFAULT_SEARCH_TTL: Duration = Duration::from_secs(900);
+pub const DEFAULT_API_CACHE_TTL: Duration = Duration::from_secs(900);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchParams {
@@ -139,23 +139,23 @@ pub struct SearchResponse {
 }
 
 impl SearchResponse {
-    pub async fn fetch_with_cache(
+    pub async fn fetch(
         client: &reqwest::Client,
         params: &SearchParams,
-        cache_dir: &Path,
         download_source: DownloadSource,
-        force_refresh: bool,
     ) -> Result<Self> {
-        let upstream_url = params.build_url(MODRINTH_API_BASE_URL);
-        fetch_cached_json(
-            client,
-            &upstream_url,
-            cache_dir,
-            DEFAULT_SEARCH_TTL,
-            download_source,
-            force_refresh,
-        )
-        .await
+        let base_url = download_source.rewrite_url(MODRINTH_API_BASE_URL);
+        Self::fetch_with_base_url(client, params, &base_url).await
+    }
+
+    async fn fetch_with_base_url(
+        client: &reqwest::Client,
+        params: &SearchParams,
+        base_url: &str,
+    ) -> Result<Self> {
+        let url = params.build_url(base_url);
+        let resp = client.get(&url).send().await?.error_for_status()?;
+        Ok(resp.json().await?)
     }
 }
 
@@ -280,7 +280,7 @@ impl ProjectVersion {
             client,
             &upstream_url,
             cache_dir,
-            DEFAULT_SEARCH_TTL,
+            DEFAULT_API_CACHE_TTL,
             download_source,
             force_refresh,
         )
@@ -461,7 +461,7 @@ impl ProjectDetail {
                 client,
                 &upstream_url,
                 cache_dir,
-                DEFAULT_SEARCH_TTL,
+                DEFAULT_API_CACHE_TTL,
                 download_source,
                 force_refresh,
             )
@@ -601,7 +601,10 @@ impl From<ProjectDetail> for AssetItemData {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use craftport_common::fs::TempDirGuard;
+    use craftport_common::{
+        cache::disk::{DiskCached, key_for_url},
+        fs::TempDirGuard,
+    };
 
     #[test]
     fn test_project_type_and_search_index_properties_and_serde() {
@@ -767,7 +770,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_search_response_deserialization_and_fetch_with_cache() {
+    async fn test_search_response_deserialization_and_fetch() {
         let sample_json = r#"{
             "hits": [
                 {
@@ -841,8 +844,9 @@ mod tests {
         assert!(minimal.gallery.is_empty());
         assert_eq!(minimal.color, None);
 
-        let temp =
-            TempDirGuard::create_in_temp("search_cache").expect("failed to create temp test dir");
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
         let params = SearchParams {
             query: "sodium".to_string(),
             project_type: ProjectType::Mod,
@@ -853,25 +857,65 @@ mod tests {
             offset: 0,
             limit: 20,
         };
-        let upstream_url = params.build_url(MODRINTH_API_BASE_URL);
-        let cache_file = temp
-            .path()
-            .join(crate::cache::cache_key_for_url(&upstream_url));
-        let cached =
-            crate::cache::Cached::new(response.clone(), DEFAULT_SEARCH_TTL).expect("create cache");
-        cached.save_to_file(&cache_file).expect("save search cache");
 
-        let client = reqwest::Client::new();
-        let loaded = SearchResponse::fetch_with_cache(
-            &client,
-            &params,
-            temp.path(),
-            DownloadSource::Official,
-            false,
-        )
-        .await
-        .expect("should load SearchResponse from local cache");
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock modrinth server");
+        let addr = listener.local_addr().expect("get local addr");
+        let payload = serde_json::to_vec(&response).expect("serialize mock search response");
+
+        let server = tokio::spawn(async move {
+            // 1. First request returns 200 OK with SearchResponse JSON.
+            let (mut stream, _) = listener.accept().await.expect("accept first request");
+            let mut buf = [0u8; 2048];
+            let n = stream.read(&mut buf).await.expect("read request");
+            let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+            let header = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                payload.len()
+            );
+            stream
+                .write_all(header.as_bytes())
+                .await
+                .expect("write response header");
+            stream
+                .write_all(&payload)
+                .await
+                .expect("write response body");
+            stream.flush().await.expect("flush response");
+
+            // 2. Second request returns HTTP 500.
+            let (mut err_stream, _) = listener.accept().await.expect("accept second request");
+            let _ = err_stream.read(&mut buf).await;
+            err_stream
+                .write_all(
+                    b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await
+                .expect("write 500 response");
+            err_stream.flush().await.expect("flush 500 response");
+
+            req
+        });
+
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("create test client");
+        let base_url = format!("http://{addr}/v2");
+        let loaded = SearchResponse::fetch_with_base_url(&client, &params, &base_url)
+            .await
+            .expect("should fetch SearchResponse from mock server");
         assert_eq!(loaded, response);
+
+        let err = SearchResponse::fetch_with_base_url(&client, &params, &base_url)
+            .await
+            .expect_err("500 response should return Http error");
+        assert!(matches!(err, crate::MinecraftError::Http(_)));
+
+        let captured_req = server.await.expect("join mock server");
+        assert!(captured_req.starts_with("GET /v2/search?"));
+        assert!(captured_req.contains("query=sodium"));
     }
 
     #[test]
@@ -1059,16 +1103,17 @@ mod tests {
             .expect("failed to create temp test dir");
         let upstream_url =
             ProjectVersion::list_url(MODRINTH_API_BASE_URL, "AANobbMI", &["fabric"], &["1.20.1"]);
-        let cache_file = temp
-            .path()
-            .join(crate::cache::cache_key_for_url(&upstream_url));
+        let cache_file = temp.path().join(key_for_url(&upstream_url));
         let cached =
-            crate::cache::Cached::new(versions.clone(), DEFAULT_SEARCH_TTL).expect("create cache");
+            DiskCached::new(versions.clone(), DEFAULT_API_CACHE_TTL).expect("create cache");
         cached
             .save_to_file(&cache_file)
             .expect("save version list cache");
 
-        let client = reqwest::Client::new();
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("create test client");
         let loaded = ProjectVersion::fetch_list_with_cache(
             &client,
             "AANobbMI",
@@ -1314,11 +1359,8 @@ mod tests {
         assert!(empty.is_empty());
 
         let upstream_url = ProjectDetail::batch_url(MODRINTH_API_BASE_URL, &ids);
-        let cache_file = temp
-            .path()
-            .join(crate::cache::cache_key_for_url(&upstream_url));
-        let cached =
-            crate::cache::Cached::new(details.clone(), DEFAULT_SEARCH_TTL).expect("create cache");
+        let cache_file = temp.path().join(key_for_url(&upstream_url));
+        let cached = DiskCached::new(details.clone(), DEFAULT_API_CACHE_TTL).expect("create cache");
         cached
             .save_to_file(&cache_file)
             .expect("save project detail cache");
@@ -1358,8 +1400,8 @@ mod tests {
     }
 
     #[test]
-    fn test_default_search_ttl() {
-        assert_eq!(DEFAULT_SEARCH_TTL, Duration::from_secs(900));
+    fn test_default_api_cache_ttl() {
+        assert_eq!(DEFAULT_API_CACHE_TTL, Duration::from_secs(900));
     }
 
     #[test]
@@ -1431,10 +1473,8 @@ mod tests {
 
         for (chunk, sample_id) in [(chunk1, "id001"), (chunk2, "id103")] {
             let upstream_url = ProjectDetail::batch_url(MODRINTH_API_BASE_URL, chunk);
-            let cache_file = temp
-                .path()
-                .join(crate::cache::cache_key_for_url(&upstream_url));
-            crate::cache::Cached::new(vec![make_detail(sample_id)], DEFAULT_SEARCH_TTL)
+            let cache_file = temp.path().join(key_for_url(&upstream_url));
+            DiskCached::new(vec![make_detail(sample_id)], DEFAULT_API_CACHE_TTL)
                 .expect("create chunk cache")
                 .save_to_file(&cache_file)
                 .expect("save chunk cache");

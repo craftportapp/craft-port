@@ -125,6 +125,18 @@ auth-error-token-request-failed = Microsoft OAuth 令牌请求失败（{ $status
 auth-error-url-parse = 解析 URL 失败：{ $arg0 }
 # Source: Uuid error: { $arg0 }
 auth-error-uuid = UUID 错误：{ $arg0 }
+# Source: SHA-1 mismatch for '{ $target }': expected { $expected }, actual { $actual }
+cache-error-hash-mismatch = '{ $target }' 的 SHA-1 不匹配：期望 { $expected }，实际 { $actual }
+# Source: HTTP request failed: { $arg0 }
+cache-error-http = HTTP 请求失败：{ $arg0 }
+# Source: I/O error at path '{ $path }': { $source }
+cache-error-io = 路径 '{ $path }' 处发生 I/O 错误：{ $source }
+# Source: Failed to parse JSON: { $arg0 }
+cache-error-json = 解析 JSON 失败：{ $arg0 }
+# Source: System clock error: { $arg0 }
+cache-error-system-time = 系统时钟错误：{ $arg0 }
+# Source: Cache error: { $arg0 }
+core-error-cache = 缓存错误：{ $arg0 }
 # Source: Failed to parse configuration file: { $arg0 }
 core-error-config-parse = 解析配置文件失败：{ $arg0 }
 # Source: Failed to serialize configuration: { $arg0 }
@@ -903,6 +915,8 @@ list-tooltip-settings = 实例设置
 loader-stability-beta = 测试版
 # Source: Stable
 loader-stability-stable = 稳定版
+# Source: Cache error: { $arg0 }
+minecraft-error-cache = 缓存错误：{ $arg0 }
 # Source: Failed to construct classpath: { $arg0 }
 minecraft-error-classpath = 构建 classpath 失败：{ $arg0 }
 # Source: Missing CurseForge API key
@@ -911,8 +925,6 @@ minecraft-error-curse-forge-api-key-missing = 缺少 CurseForge API 密钥
 minecraft-error-curse-forge-invalid-id = 无效的 CurseForge 项目 ID：{ $id }
 # Source: Modern Forge install profile is missing version.json
 minecraft-error-forge-missing-version-json = 现代 Forge 安装配置文件缺少 version.json
-# Source: SHA-1 mismatch for '{ $target }': expected { $expected }, actual { $actual }
-minecraft-error-hash-mismatch = '{ $target }' 的 SHA-1 不匹配：期望 { $expected }，实际 { $actual }
 # Source: HTTP request failed: { $arg0 }
 minecraft-error-http = HTTP 请求失败：{ $arg0 }
 # Source: Invalid Maven coordinate: '{ $coordinate }'
@@ -953,8 +965,6 @@ minecraft-error-native-patch-invalid = 无效的原生补丁表：{ $reason }
 minecraft-error-native-patch-unsupported-schema = 不支持的原生补丁格式版本：{ $version }
 # Source: Forge processor '{ $jar }' failed with exit code { $exit_code }
 minecraft-error-processor-failed = Forge 处理器 '{ $jar }' 执行失败，退出码：{ $exit_code }
-# Source: System clock error: { $arg0 }
-minecraft-error-system-time = 系统时钟错误：{ $arg0 }
 # Source: Failed to parse TOML: { $arg0 }
 minecraft-error-toml = 解析 TOML 失败：{ $arg0 }
 # Source: Minecraft version '{ $version_id }' not found in manifest

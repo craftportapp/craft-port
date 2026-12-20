@@ -3,10 +3,8 @@
 
 use std::path::Path;
 
-use crate::{
-    DEFAULT_MANIFEST_TTL, DownloadSource, Result, VersionPatch,
-    cache::{fetch_cached_json, fetch_verified_json},
-};
+use crate::{DEFAULT_MANIFEST_TTL, DownloadSource, Result, VersionPatch, cache::fetch_cached_json};
+use craftport_common::cache::disk::fetch_verified_json;
 use serde::{Deserialize, Serialize};
 
 pub const FABRIC_META_BASE_URL: &str = "https://meta.fabricmc.net/v2";
@@ -121,7 +119,7 @@ impl MetaLoaderEntry {
         download_source: DownloadSource,
     ) -> Result<VersionPatch> {
         let upstream_url = Self::profile_url(meta_loader.base_url(), game_version, loader_version);
-        fetch_verified_json(
+        Ok(fetch_verified_json(
             client,
             &download_source.rewrite_url(&upstream_url),
             "", // Fabric or Quilt profile has no sha1; pass an empty string to skip validation directly.
@@ -131,14 +129,16 @@ impl MetaLoaderEntry {
             ),
             loader_json_path,
         )
-        .await
+        .await?)
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use craftport_common::fs::TempDirGuard;
+    use craftport_common::{
+        cache::disk::{DiskCached, key_for_url},
+        fs::TempDirGuard,
+    };
     use std::fs;
 
     #[test]
@@ -414,7 +414,7 @@ mod tests {
         );
 
         let upstream_url = MetaLoaderEntry::list_url(QUILT_META_BASE_URL, "1.21.1");
-        let cache_key = crate::cache::cache_key_for_url(&upstream_url);
+        let cache_key = key_for_url(&upstream_url);
         let cache_file = temp.path().join(cache_key);
 
         let sample_entry = MetaLoaderEntry {
@@ -432,7 +432,7 @@ mod tests {
             }),
         };
 
-        let cached = crate::cache::Cached::new(
+        let cached = DiskCached::new(
             vec![sample_entry.clone()],
             std::time::Duration::from_secs(3600),
         )
@@ -460,7 +460,7 @@ mod tests {
         let temp = TempDirGuard::create_in_temp("fabric_list_cached")
             .expect("failed to create temp test dir");
         let upstream_url = MetaLoaderEntry::list_url(FABRIC_META_BASE_URL, "1.20.1");
-        let cache_key = crate::cache::cache_key_for_url(&upstream_url);
+        let cache_key = key_for_url(&upstream_url);
         let cache_file = temp.path().join(cache_key);
 
         let sample_entry = MetaLoaderEntry {
@@ -478,7 +478,7 @@ mod tests {
             }),
         };
 
-        let cached = crate::cache::Cached::new(
+        let cached = DiskCached::new(
             vec![sample_entry.clone()],
             std::time::Duration::from_secs(3600),
         )
@@ -487,7 +487,10 @@ mod tests {
             .save_to_file(&cache_file)
             .expect("failed to save cache");
 
-        let client = reqwest::Client::new();
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("create test client");
         let loaded = MetaLoaderEntry::fetch_list_with_cache(
             MetaLoader::Fabric,
             &client,

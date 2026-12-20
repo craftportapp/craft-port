@@ -321,47 +321,13 @@ pub async fn resolve_files(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use craftport_common::fs::TempDirGuard;
+    use craftport_common::{
+        cache::disk::{DiskCached, key_for_url},
+        fs::TempDirGuard,
+        test_util::TempEnv,
+    };
 
-    use crate::cache::{Cached, cache_key_for_url};
-    use crate::curseforge::{CURSEFORGE_API_BASE_URL, DEFAULT_SEARCH_TTL, FileHash};
-
-    struct EnvGuard {
-        key: &'static str,
-        original: Option<String>,
-    }
-
-    impl EnvGuard {
-        fn set(key: &'static str, val: &str) -> Self {
-            let original = std::env::var(key).ok();
-            // SAFETY: Tests serialize access via curseforge::tests::ENV_LOCK to avoid concurrent env modification.
-            unsafe {
-                std::env::set_var(key, val);
-            }
-            Self { key, original }
-        }
-
-        fn remove(key: &'static str) -> Self {
-            let original = std::env::var(key).ok();
-            // SAFETY: Tests serialize access via curseforge::tests::ENV_LOCK to avoid concurrent env modification.
-            unsafe {
-                std::env::remove_var(key);
-            }
-            Self { key, original }
-        }
-    }
-
-    impl Drop for EnvGuard {
-        fn drop(&mut self) {
-            // SAFETY: Tests serialize access via curseforge::tests::ENV_LOCK to avoid concurrent env modification.
-            unsafe {
-                match &self.original {
-                    Some(val) => std::env::set_var(self.key, val),
-                    None => std::env::remove_var(self.key),
-                }
-            }
-        }
-    }
+    use crate::curseforge::{CURSEFORGE_API_BASE_URL, DEFAULT_API_CACHE_TTL, FileHash};
 
     #[derive(Serialize, Deserialize)]
     struct TestDataResponse<T> {
@@ -447,9 +413,9 @@ mod tests {
     ) {
         let url = format!("{CURSEFORGE_API_BASE_URL}/{endpoint}");
         let cache_seed = format!("POST:{url}:{body}");
-        let cache_file = cache_dir.join(cache_key_for_url(&cache_seed));
+        let cache_file = cache_dir.join(key_for_url(&cache_seed));
         let resp = TestDataResponse { data };
-        Cached::new(resp, DEFAULT_SEARCH_TTL)
+        DiskCached::new(resp, DEFAULT_API_CACHE_TTL)
             .expect("create batch cache entry")
             .save_to_file(&cache_file)
             .expect("save batch cache entry");
@@ -730,21 +696,22 @@ mod tests {
 
     #[tokio::test]
     async fn test_cfpack_resolve_files_from_cache() {
-        let _lock = crate::curseforge::tests::ENV_LOCK.lock().await;
+        let mut env = TempEnv::lock().await;
         let temp =
             TempDirGuard::create_in_temp("resolve_files").expect("failed to create temp test dir");
-        let client = reqwest::Client::new();
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("create test client");
 
         // Empty input returns empty resolution immediately even without an API key
-        {
-            let _guard = EnvGuard::remove("CURSEFORGE_API_KEY");
-            let empty = resolve_files(&[], &client, temp.path())
-                .await
-                .expect("empty entries should succeed without API key");
-            assert_eq!(empty, ModpackResolution::default());
-        }
+        env.remove("CURSEFORGE_API_KEY");
+        let empty = resolve_files(&[], &client, temp.path())
+            .await
+            .expect("empty entries should succeed without API key");
+        assert_eq!(empty, ModpackResolution::default());
 
-        let _guard = EnvGuard::set("CURSEFORGE_API_KEY", "test-cfpack-key");
+        env.set("CURSEFORGE_API_KEY", "test-cfpack-key");
 
         let entries = vec![
             // Mod (classId = 6) -> mods/
