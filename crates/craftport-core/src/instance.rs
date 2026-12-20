@@ -1345,6 +1345,34 @@ game_version = "1.20.1"
     }
 
     #[test]
+    fn test_instance_config_is_modpack_toml_serde() {
+        let default_config = InstanceConfig::new("modpack-default", "Default Instance", "1.21.4")
+            .expect("should create config");
+        assert!(!default_config.is_modpack);
+
+        for is_modpack in [false, true] {
+            let mut config = InstanceConfig::new("modpack-inst", "Modpack Instance", "1.21.4")
+                .expect("should create config");
+            config.is_modpack = is_modpack;
+
+            let serialized = toml::to_string_pretty(&config).expect("should serialize config");
+            let deserialized: InstanceConfig =
+                toml::from_str(&serialized).expect("should deserialize config");
+            assert_eq!(deserialized.is_modpack, is_modpack);
+        }
+
+        // Legacy configs without `is_modpack` should default to `false`.
+        let legacy_toml = r#"
+id = "legacy-inst"
+name = "Legacy Instance"
+game_version = "1.20.1"
+"#;
+        let legacy: InstanceConfig =
+            toml::from_str(legacy_toml).expect("legacy config without is_modpack should parse");
+        assert!(!legacy.is_modpack);
+    }
+
+    #[test]
     fn test_instance_config_save_and_load() {
         let temp = TempDirGuard::create_in_temp("save_load_config")
             .expect("failed to create temp test dir");
