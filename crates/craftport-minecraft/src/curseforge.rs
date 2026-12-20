@@ -1309,10 +1309,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_search_response_fetch_with_cache() {
+    async fn test_search_response_fetch() {
+        use tokio::io::AsyncWriteExt;
+        use tokio::net::TcpListener;
+
         let mut env = TempEnv::lock().await;
-        let temp =
-            TempDirGuard::create_in_temp("search_fetch").expect("failed to create temp test dir");
         let client = no_proxy_client();
 
         let params = SearchParams {
@@ -1331,13 +1332,13 @@ mod tests {
             .is_none()
         {
             env.remove("CURSEFORGE_API_KEY");
-            let err = SearchResponse::fetch(&client, &params)
+            let err = SearchResponse::fetch_with_base_url(&client, &params, "http://127.0.0.1:1")
                 .await
                 .expect_err("should fail without api key");
             assert!(matches!(err, MinecraftError::CurseForgeApiKeyMissing));
         }
 
-        env.set("CURSEFORGE_API_KEY", "test-key");
+        env.set("CURSEFORGE_API_KEY", "test-search-key");
         let expected = SearchResponse {
             data: vec![sample_mod_info(394_468, "Sodium")],
             pagination: Pagination {
@@ -1348,16 +1349,72 @@ mod tests {
             },
         };
 
-        let cache_file = temp.path().join(key_for_url(&params.url()));
-        DiskCached::new(expected.clone(), DEFAULT_SEARCH_TTL)
-            .expect("create search cache")
-            .save_to_file(&cache_file)
-            .expect("save search cache");
-
-        let loaded = SearchResponse::fetch(&client, &params)
+        let listener = TcpListener::bind("127.0.0.1:0")
             .await
-            .expect("should load SearchResponse from local cache");
+            .expect("bind mock cf search server");
+        let addr = listener.local_addr().expect("get local addr");
+        let payload = serde_json::to_vec(&expected).expect("serialize mock cf search response");
+
+        let server = tokio::spawn(async move {
+            // 1. First request returns 200 OK with SearchResponse JSON.
+            let (mut stream, _) = listener.accept().await.expect("accept first request");
+            let (req_line, headers, _body) = read_http_request(&mut stream).await;
+            let header = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                payload.len()
+            );
+            stream
+                .write_all(header.as_bytes())
+                .await
+                .expect("write response header");
+            stream
+                .write_all(&payload)
+                .await
+                .expect("write response body");
+            stream.flush().await.expect("flush response");
+
+            // 2. Second request returns HTTP 500.
+            let (mut err_stream, _) = listener.accept().await.expect("accept second request");
+            let _ = read_http_request(&mut err_stream).await;
+            err_stream
+                .write_all(
+                    b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await
+                .expect("write 500 response");
+            err_stream.flush().await.expect("flush 500 response");
+
+            (req_line, headers)
+        });
+
+        let base_url = format!("http://{addr}/v1");
+        let loaded = SearchResponse::fetch_with_base_url(&client, &params, &base_url)
+            .await
+            .expect("should fetch SearchResponse from mock server");
         assert_eq!(loaded, expected);
+
+        let err = SearchResponse::fetch_with_base_url(&client, &params, &base_url)
+            .await
+            .expect_err("500 response should return Http error");
+        assert!(matches!(err, MinecraftError::Http(_)));
+
+        let (req_line, headers) = server.await.expect("join mock server");
+        assert!(req_line.starts_with("GET /v1/mods/search?"));
+        assert!(req_line.contains("searchFilter=sodium"));
+        assert_eq!(
+            headers
+                .iter()
+                .find(|(k, _)| k == "x-api-key")
+                .map(|(_, v)| v.as_str()),
+            Some("test-search-key")
+        );
+        assert_eq!(
+            headers
+                .iter()
+                .find(|(k, _)| k == "accept")
+                .map(|(_, v)| v.as_str()),
+            Some("application/json")
+        );
     }
 
     #[tokio::test]

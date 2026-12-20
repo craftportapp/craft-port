@@ -844,8 +844,9 @@ mod tests {
         assert!(minimal.gallery.is_empty());
         assert_eq!(minimal.color, None);
 
-        let temp =
-            TempDirGuard::create_in_temp("search_cache").expect("failed to create temp test dir");
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
         let params = SearchParams {
             query: "sodium".to_string(),
             project_type: ProjectType::Mod,
@@ -856,19 +857,65 @@ mod tests {
             offset: 0,
             limit: 20,
         };
-        let upstream_url = params.build_url(MODRINTH_API_BASE_URL);
-        let cache_file = temp.path().join(key_for_url(&upstream_url));
-        let cached = DiskCached::new(response.clone(), DEFAULT_SEARCH_TTL).expect("create cache");
-        cached.save_to_file(&cache_file).expect("save search cache");
+
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock modrinth server");
+        let addr = listener.local_addr().expect("get local addr");
+        let payload = serde_json::to_vec(&response).expect("serialize mock search response");
+
+        let server = tokio::spawn(async move {
+            // 1. First request returns 200 OK with SearchResponse JSON.
+            let (mut stream, _) = listener.accept().await.expect("accept first request");
+            let mut buf = [0u8; 2048];
+            let n = stream.read(&mut buf).await.expect("read request");
+            let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+            let header = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                payload.len()
+            );
+            stream
+                .write_all(header.as_bytes())
+                .await
+                .expect("write response header");
+            stream
+                .write_all(&payload)
+                .await
+                .expect("write response body");
+            stream.flush().await.expect("flush response");
+
+            // 2. Second request returns HTTP 500.
+            let (mut err_stream, _) = listener.accept().await.expect("accept second request");
+            let _ = err_stream.read(&mut buf).await;
+            err_stream
+                .write_all(
+                    b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await
+                .expect("write 500 response");
+            err_stream.flush().await.expect("flush 500 response");
+
+            req
+        });
 
         let client = reqwest::Client::builder()
             .no_proxy()
             .build()
             .expect("create test client");
-        let loaded = SearchResponse::fetch(&client, &params, DownloadSource::Official)
+        let base_url = format!("http://{addr}/v2");
+        let loaded = SearchResponse::fetch_with_base_url(&client, &params, &base_url)
             .await
-            .expect("should load SearchResponse from local cache");
+            .expect("should fetch SearchResponse from mock server");
         assert_eq!(loaded, response);
+
+        let err = SearchResponse::fetch_with_base_url(&client, &params, &base_url)
+            .await
+            .expect_err("500 response should return Http error");
+        assert!(matches!(err, crate::MinecraftError::Http(_)));
+
+        let captured_req = server.await.expect("join mock server");
+        assert!(captured_req.starts_with("GET /v2/search?"));
+        assert!(captured_req.contains("query=sodium"));
     }
 
     #[test]
