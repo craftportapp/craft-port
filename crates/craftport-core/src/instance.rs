@@ -137,6 +137,9 @@ pub struct InstanceConfig {
     pub custom_lwjgl_library_path: Option<String>,
     #[serde(default)]
     pub wrapper_command: Option<Vec<String>>,
+    /// Whether this instance was installed from a modpack
+    #[serde(default)]
+    pub is_modpack: bool,
 }
 
 impl InstanceConfig {
