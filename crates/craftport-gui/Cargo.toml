@@ -24,7 +24,6 @@ craftport-common = { workspace = true }
 gtk = { workspace = true }
 libadwaita = { workspace = true }
 relm4 = { workspace = true }
-relm4-components = { workspace = true }
 
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
