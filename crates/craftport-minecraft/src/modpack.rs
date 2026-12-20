@@ -921,7 +921,7 @@ mod tests {
             let cache_seed = format!("POST:{url}:{body}");
             let cache_file = temp.path().join(key_for_url(&cache_seed));
             let resp = TestDataResponse { data };
-            DiskCached::new(resp, crate::curseforge::DEFAULT_SEARCH_TTL)
+            DiskCached::new(resp, crate::curseforge::DEFAULT_API_CACHE_TTL)
                 .expect("create cache entry")
                 .save_to_file(&cache_file)
                 .expect("save cache entry");

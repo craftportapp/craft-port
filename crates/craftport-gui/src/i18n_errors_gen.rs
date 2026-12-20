@@ -273,22 +273,6 @@ impl LocalizeError for craftport_minecraft::MinecraftError {
                 "Minecraft version '{version_id}' not found in manifest",
                 version_id = version_id
             ),
-            Self::SystemTime(arg0) => crate::t!(
-                "minecraft-error-system-time",
-                "System clock error: {arg0}",
-                arg0 = arg0
-            ),
-            Self::HashMismatch {
-                target,
-                expected,
-                actual,
-            } => crate::t!(
-                "minecraft-error-hash-mismatch",
-                "SHA-1 mismatch for '{target}': expected {expected}, actual {actual}",
-                target = target,
-                expected = expected,
-                actual = actual
-            ),
             Self::Zip { path, source } => crate::t!(
                 "minecraft-error-zip",
                 "Zip archive error at path '{path}': {source}",

@@ -13,7 +13,7 @@ use crate::{
 
 pub const CURSEFORGE_API_BASE_URL: &str = "https://api.curseforge.com/v1";
 pub const MINECRAFT_GAME_ID: u32 = 432;
-pub const DEFAULT_SEARCH_TTL: Duration = Duration::from_secs(900);
+pub const DEFAULT_API_CACHE_TTL: Duration = Duration::from_secs(900);
 pub const CURSEFORGE_API_KEY: Option<&'static str> = option_env!("CURSEFORGE_API_KEY");
 
 pub static CF_API_KEY: CachedSecret = CachedSecret::new(
@@ -457,7 +457,7 @@ impl ModFile {
                 req,
                 &url,
                 cache_dir,
-                DEFAULT_SEARCH_TTL,
+                DEFAULT_API_CACHE_TTL,
                 force_refresh,
             )
             .await?;
@@ -621,7 +621,7 @@ pub async fn fetch_projects_batch_with_cache(
             req,
             &cache_seed,
             cache_dir,
-            DEFAULT_SEARCH_TTL,
+            DEFAULT_API_CACHE_TTL,
             force_refresh,
         )
         .await?;
@@ -663,7 +663,7 @@ pub async fn fetch_files_batch_with_cache(
             req,
             &cache_seed,
             cache_dir,
-            DEFAULT_SEARCH_TTL,
+            DEFAULT_API_CACHE_TTL,
             force_refresh,
         )
         .await?;
@@ -1478,7 +1478,7 @@ mod tests {
                 ModFile::FILES_PAGE_SIZE,
             );
             let cache_file = temp.path().join(key_for_url(&url));
-            DiskCached::new(resp.clone(), DEFAULT_SEARCH_TTL)
+            DiskCached::new(resp.clone(), DEFAULT_API_CACHE_TTL)
                 .expect("create page cache")
                 .save_to_file(&cache_file)
                 .expect("save page cache");
@@ -1517,7 +1517,7 @@ mod tests {
                 total_count: 0,
             },
         };
-        DiskCached::new(empty_resp, DEFAULT_SEARCH_TTL)
+        DiskCached::new(empty_resp, DEFAULT_API_CACHE_TTL)
             .expect("create empty page cache")
             .save_to_file(&temp.path().join(key_for_url(&empty_url)))
             .expect("save empty page cache");
@@ -1574,7 +1574,7 @@ mod tests {
             let resp = DataResponse {
                 data: vec![sample_mod_info(sample_id, name)],
             };
-            DiskCached::new(resp, DEFAULT_SEARCH_TTL)
+            DiskCached::new(resp, DEFAULT_API_CACHE_TTL)
                 .expect("create mods batch cache")
                 .save_to_file(&cache_file)
                 .expect("save mods batch cache");
@@ -1628,7 +1628,7 @@ mod tests {
             let resp = DataResponse {
                 data: vec![sample_mod_file(sample_id, 238_222)],
             };
-            DiskCached::new(resp, DEFAULT_SEARCH_TTL)
+            DiskCached::new(resp, DEFAULT_API_CACHE_TTL)
                 .expect("create files batch cache")
                 .save_to_file(&cache_file)
                 .expect("save files batch cache");
@@ -1730,8 +1730,8 @@ mod tests {
     }
 
     #[test]
-    fn test_default_search_ttl() {
-        assert_eq!(DEFAULT_SEARCH_TTL, Duration::from_secs(900));
+    fn test_default_api_cache_ttl() {
+        assert_eq!(DEFAULT_API_CACHE_TTL, Duration::from_secs(900));
     }
 
     #[test]

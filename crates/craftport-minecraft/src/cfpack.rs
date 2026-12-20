@@ -327,7 +327,7 @@ mod tests {
         test_util::TempEnv,
     };
 
-    use crate::curseforge::{CURSEFORGE_API_BASE_URL, DEFAULT_SEARCH_TTL, FileHash};
+    use crate::curseforge::{CURSEFORGE_API_BASE_URL, DEFAULT_API_CACHE_TTL, FileHash};
 
     #[derive(Serialize, Deserialize)]
     struct TestDataResponse<T> {
@@ -415,7 +415,7 @@ mod tests {
         let cache_seed = format!("POST:{url}:{body}");
         let cache_file = cache_dir.join(key_for_url(&cache_seed));
         let resp = TestDataResponse { data };
-        DiskCached::new(resp, DEFAULT_SEARCH_TTL)
+        DiskCached::new(resp, DEFAULT_API_CACHE_TTL)
             .expect("create batch cache entry")
             .save_to_file(&cache_file)
             .expect("save batch cache entry");

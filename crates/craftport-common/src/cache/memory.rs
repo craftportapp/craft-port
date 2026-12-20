@@ -9,6 +9,8 @@ struct MemoryEntry<V> {
     value: V,
 }
 
+/// Thread-safe in-memory LRU cache where each entry expires after its TTL.
+/// Expired entries are removed when accessed via `get` or `remove`.
 pub struct MemoryCache<K, V> {
     inner: parking_lot::Mutex<lru::LruCache<K, MemoryEntry<V>>>,
 }
@@ -36,6 +38,7 @@ impl<K: Hash + Eq, V> MemoryCache<K, V> {
         None
     }
 
+    /// If `ttl` is zero, any existing entry for `key` is removed and nothing is cached.
     pub fn insert(&self, key: K, value: V, ttl: Duration) {
         let mut cache = self.inner.lock();
         if ttl.is_zero() {
@@ -69,10 +72,12 @@ impl<K: Hash + Eq, V> MemoryCache<K, V> {
         self.inner.lock().clear();
     }
 
+    /// Returns `true` if no entries are stored (expired entries still count until accessed).
     pub fn is_empty(&self) -> bool {
         self.inner.lock().is_empty()
     }
 
+    /// Returns the number of stored entries (expired entries still count until accessed).
     pub fn len(&self) -> usize {
         self.inner.lock().len()
     }
@@ -136,9 +141,9 @@ mod tests {
     #[test]
     fn test_memory_cache_expired_entry_get_and_remove() {
         let cache: MemoryCache<String, String> = MemoryCache::new(cap(4));
-        let ttl = Duration::from_secs(5);
-        let expired_at = Instant::now()
-            .checked_sub(Duration::from_secs(10))
+        let ttl = Duration::from_millis(5);
+        let inserted_at = Instant::now()
+            .checked_sub(Duration::from_millis(20))
             .unwrap_or_else(Instant::now);
 
         {
@@ -146,7 +151,7 @@ mod tests {
             inner.put(
                 "expired_get".to_string(),
                 MemoryEntry {
-                    inserted_at: expired_at,
+                    inserted_at,
                     ttl,
                     value: "old1".to_string(),
                 },
@@ -154,25 +159,29 @@ mod tests {
             inner.put(
                 "expired_remove".to_string(),
                 MemoryEntry {
-                    inserted_at: expired_at,
+                    inserted_at,
                     ttl,
                     value: "old2".to_string(),
                 },
             );
         }
 
-        // Only run assertions when system uptime allowed shifting `Instant` back by 10s.
-        if expired_at.elapsed() >= ttl {
-            assert_eq!(cache.len(), 2);
-
-            // `get` returns None and lazily removes the expired entry.
-            assert_eq!(cache.get("expired_get"), None);
-            assert_eq!(cache.len(), 1);
-
-            // `remove` returns None for an expired entry and removes it.
-            assert_eq!(cache.remove("expired_remove"), None);
-            assert!(cache.is_empty());
+        // Wait until the entries are guaranteed to be expired even if `checked_sub` fell back.
+        while inserted_at.elapsed() < ttl {
+            std::thread::sleep(Duration::from_millis(1));
         }
+
+        // Expired entries still count toward len/is_empty until accessed.
+        assert!(!cache.is_empty());
+        assert_eq!(cache.len(), 2);
+
+        // `get` returns None and removes the expired entry.
+        assert_eq!(cache.get("expired_get"), None);
+        assert_eq!(cache.len(), 1);
+
+        // `remove` returns None for an expired entry and removes it.
+        assert_eq!(cache.remove("expired_remove"), None);
+        assert!(cache.is_empty());
     }
 
     #[test]

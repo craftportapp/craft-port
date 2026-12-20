@@ -34,7 +34,7 @@ When reviewing the code, follow these guidelines:
 - Ensure that log messages start with a capital letter.
 - Check for inappropriate or inconsistent naming.
 - Identify unnecessary or unused code.
-- Check whether important comments are missing.
+- Check whether important comments are missing.(Comments are meant for humans to read, not to confuse people with a bunch of jargon.)
 - Check whether unit tests adequately cover new features.
 - Verify that the formatting, linting, and tests pass across the entire Cargo workspace.
 - Ensure that all comments and log messages are written in English.

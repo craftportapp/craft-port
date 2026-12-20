@@ -15,7 +15,7 @@ use crate::{
 };
 
 pub const MODRINTH_API_BASE_URL: &str = "https://api.modrinth.com/v2";
-pub const DEFAULT_SEARCH_TTL: Duration = Duration::from_secs(900);
+pub const DEFAULT_API_CACHE_TTL: Duration = Duration::from_secs(900);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchParams {
@@ -280,7 +280,7 @@ impl ProjectVersion {
             client,
             &upstream_url,
             cache_dir,
-            DEFAULT_SEARCH_TTL,
+            DEFAULT_API_CACHE_TTL,
             download_source,
             force_refresh,
         )
@@ -461,7 +461,7 @@ impl ProjectDetail {
                 client,
                 &upstream_url,
                 cache_dir,
-                DEFAULT_SEARCH_TTL,
+                DEFAULT_API_CACHE_TTL,
                 download_source,
                 force_refresh,
             )
@@ -770,7 +770,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_search_response_deserialization_and_fetch_with_cache() {
+    async fn test_search_response_deserialization_and_fetch() {
         let sample_json = r#"{
             "hits": [
                 {
@@ -1104,7 +1104,8 @@ mod tests {
         let upstream_url =
             ProjectVersion::list_url(MODRINTH_API_BASE_URL, "AANobbMI", &["fabric"], &["1.20.1"]);
         let cache_file = temp.path().join(key_for_url(&upstream_url));
-        let cached = DiskCached::new(versions.clone(), DEFAULT_SEARCH_TTL).expect("create cache");
+        let cached =
+            DiskCached::new(versions.clone(), DEFAULT_API_CACHE_TTL).expect("create cache");
         cached
             .save_to_file(&cache_file)
             .expect("save version list cache");
@@ -1359,7 +1360,7 @@ mod tests {
 
         let upstream_url = ProjectDetail::batch_url(MODRINTH_API_BASE_URL, &ids);
         let cache_file = temp.path().join(key_for_url(&upstream_url));
-        let cached = DiskCached::new(details.clone(), DEFAULT_SEARCH_TTL).expect("create cache");
+        let cached = DiskCached::new(details.clone(), DEFAULT_API_CACHE_TTL).expect("create cache");
         cached
             .save_to_file(&cache_file)
             .expect("save project detail cache");
@@ -1399,8 +1400,8 @@ mod tests {
     }
 
     #[test]
-    fn test_default_search_ttl() {
-        assert_eq!(DEFAULT_SEARCH_TTL, Duration::from_secs(900));
+    fn test_default_api_cache_ttl() {
+        assert_eq!(DEFAULT_API_CACHE_TTL, Duration::from_secs(900));
     }
 
     #[test]
@@ -1473,7 +1474,7 @@ mod tests {
         for (chunk, sample_id) in [(chunk1, "id001"), (chunk2, "id103")] {
             let upstream_url = ProjectDetail::batch_url(MODRINTH_API_BASE_URL, chunk);
             let cache_file = temp.path().join(key_for_url(&upstream_url));
-            DiskCached::new(vec![make_detail(sample_id)], DEFAULT_SEARCH_TTL)
+            DiskCached::new(vec![make_detail(sample_id)], DEFAULT_API_CACHE_TTL)
                 .expect("create chunk cache")
                 .save_to_file(&cache_file)
                 .expect("save chunk cache");
