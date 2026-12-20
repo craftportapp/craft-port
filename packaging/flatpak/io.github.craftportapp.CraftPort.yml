@@ -21,6 +21,16 @@ build-options:
     CARGO_HOME: /run/build/craft-port/cargo
 
 modules:
+  - name: xrandr
+    buildsystem: autotools
+    cleanup:
+      - /bin/xkeystone
+      - /share/man
+    sources:
+      - type: archive
+        url: https://xorg.freedesktop.org/archive/individual/app/xrandr-1.5.4.tar.xz
+        sha256: 2cafccb2aaf2491a4068676117a0d4f90ab307724b96fffc54cd1da953779400
+
   - name: craft-port
     buildsystem: simple
     build-commands:
