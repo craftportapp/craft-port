@@ -8,8 +8,9 @@ pub mod manual;
 pub mod modpack_config;
 pub mod version_select;
 
-use std::{collections::HashMap, path::PathBuf, sync::Arc};
+use std::{collections::HashMap, num::NonZeroUsize, path::PathBuf, sync::Arc, time::Duration};
 
+use craftport_common::cache::memory::MemoryCache;
 use craftport_core::{
     CoreError, Instance, InstanceConfig, LauncherConfig, ModLoader, manager::InstanceManager,
 };
@@ -44,6 +45,104 @@ use crate::{
     },
     t,
 };
+
+const ASSET_VERSIONS_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
+const ASSET_DETAILS_CACHE_TTL: Duration = Duration::from_secs(10 * 60);
+const ASSET_VERSIONS_CACHE_CAPACITY: usize = 32;
+const ASSET_DETAILS_CACHE_CAPACITY: usize = 64;
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct AssetCacheKey {
+    download_source: DownloadSource,
+    host: ProjectHost,
+    project_id: String,
+}
+
+impl AssetCacheKey {
+    fn new(
+        download_source: DownloadSource,
+        host: ProjectHost,
+        project_id: impl Into<String>,
+    ) -> Self {
+        let download_source = match host {
+            ProjectHost::Modrinth => download_source,
+            ProjectHost::CurseForge => DownloadSource::Official,
+        };
+        Self {
+            download_source,
+            host,
+            project_id: project_id.into(),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct AssetCache {
+    versions: MemoryCache<AssetCacheKey, Vec<AssetVersion>>,
+    details: MemoryCache<AssetCacheKey, AssetItemData>,
+}
+
+impl AssetCache {
+    pub fn new() -> Self {
+        Self {
+            versions: MemoryCache::new(
+                NonZeroUsize::new(ASSET_VERSIONS_CACHE_CAPACITY).unwrap_or(NonZeroUsize::MIN),
+            ),
+            details: MemoryCache::new(
+                NonZeroUsize::new(ASSET_DETAILS_CACHE_CAPACITY).unwrap_or(NonZeroUsize::MIN),
+            ),
+        }
+    }
+
+    pub fn get_versions(
+        &self,
+        download_source: DownloadSource,
+        host: ProjectHost,
+        project_id: &str,
+    ) -> Option<Vec<AssetVersion>> {
+        let key = AssetCacheKey::new(download_source, host, project_id);
+        self.versions.get(&key)
+    }
+
+    pub fn get_detail(
+        &self,
+        download_source: DownloadSource,
+        host: ProjectHost,
+        project_id: &str,
+    ) -> Option<AssetItemData> {
+        let key = AssetCacheKey::new(download_source, host, project_id);
+        self.details.get(&key)
+    }
+
+    pub fn insert_versions(
+        &self,
+        download_source: DownloadSource,
+        host: ProjectHost,
+        project_id: impl Into<String>,
+        versions: Vec<AssetVersion>,
+    ) {
+        let key = AssetCacheKey::new(download_source, host, project_id);
+        self.versions
+            .insert(key, versions, ASSET_VERSIONS_CACHE_TTL);
+    }
+
+    pub fn insert_detail(
+        &self,
+        download_source: DownloadSource,
+        host: ProjectHost,
+        project_id: impl Into<String>,
+        detail: AssetItemData,
+    ) {
+        let key = AssetCacheKey::new(download_source, host, project_id);
+        self.details.insert(key, detail, ASSET_DETAILS_CACHE_TTL);
+    }
+}
+
+impl Default for AssetCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 async fn fetch_asset_versions(
     client: &reqwest::Client,
@@ -368,11 +467,14 @@ impl Component for InstallerPage {
                 LoaderSelectOutput::ShowToast(message) => InstallerInput::ShowToast(message),
             });
 
+        let asset_cache = Arc::new(AssetCache::new());
+
         let asset_config = AssetConfigPage::builder()
             .launch(AssetConfigInit {
                 mgr: Arc::clone(&init.mgr),
                 config: Arc::clone(&init.config),
                 client: init.client.clone(),
+                asset_cache: Arc::clone(&asset_cache),
             })
             .forward(sender.input_sender(), |msg| match msg {
                 AssetConfigOutput::Back => InstallerInput::CancelClicked,
@@ -404,6 +506,7 @@ impl Component for InstallerPage {
                 config: Arc::clone(&init.config),
                 client: init.client.clone(),
                 mgr: Arc::clone(&init.mgr),
+                asset_cache: Arc::clone(&asset_cache),
             })
             .forward(sender.input_sender(), |msg| match msg {
                 ModpackOutput::Back => InstallerInput::CancelClicked,

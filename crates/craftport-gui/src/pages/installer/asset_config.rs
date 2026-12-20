@@ -14,6 +14,7 @@ use relm4::ComponentParts;
 use relm4::{SharedState, prelude::*};
 use tracing::error;
 
+use crate::pages::installer::AssetCache;
 use crate::t;
 /// Install target mode
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -42,6 +43,7 @@ pub struct AssetConfigInit {
     pub mgr: Arc<SharedState<InstanceManager>>,
     pub config: Arc<SharedState<LauncherConfig>>,
     pub client: reqwest::Client,
+    pub asset_cache: Arc<AssetCache>,
 }
 
 #[derive(Debug)]
@@ -100,6 +102,7 @@ pub struct AssetConfigPage {
     mgr: Arc<SharedState<InstanceManager>>,
     config: Arc<SharedState<LauncherConfig>>,
     client: reqwest::Client,
+    asset_cache: Arc<AssetCache>,
 
     item: Option<AssetItemData>,
     all_versions: Vec<AssetVersion>,
@@ -274,17 +277,34 @@ impl AssetConfigPage {
         // Increment request_id to avoid old data affecting new ones
         self.request_id = self.request_id.wrapping_add(1);
         let request_id = self.request_id;
-        self.is_loading = true;
-
-        let client = self.client.clone();
-
         let download_source = self.config.read().download_source;
+
+        if let Some(versions) =
+            self.asset_cache
+                .get_versions(download_source, item.host, &item.project_id)
+        {
+            self.is_loading = false;
+            self.all_versions = versions;
+            self.recompute_auto_version(sender);
+            return;
+        }
+
+        self.is_loading = true;
+        let client = self.client.clone();
+        let cache = Arc::clone(&self.asset_cache);
 
         sender.oneshot_command(async move {
             let result =
                 super::fetch_asset_versions(&client, item.host, &item.project_id, download_source)
                     .await;
-
+            if let Ok(versions) = &result {
+                cache.insert_versions(
+                    download_source,
+                    item.host,
+                    &item.project_id,
+                    versions.clone(),
+                );
+            }
             AssetConfigCmdOutput::VersionsLoaded { request_id, result }
         });
     }
@@ -377,6 +397,8 @@ impl AssetConfigPage {
     }
 
     fn rebuild_dependencies(&mut self, sender: &ComponentSender<Self>) {
+        let download_source = self.config.read().download_source;
+
         let deps: Vec<ResolvedDep> = self
             .selected_version
             .as_ref()
@@ -392,7 +414,9 @@ impl AssetConfigPage {
                     .map(|d| ResolvedDep {
                         project_id: d.project_id.clone(),
                         dependency_type: d.dependency_type,
-                        item: None, // There are currently no resolved dependencies
+                        item: self
+                            .asset_cache
+                            .get_detail(download_source, ver.host, &d.project_id),
                     })
                     .collect()
             })
@@ -403,7 +427,13 @@ impl AssetConfigPage {
         self.dep_request_id = self.dep_request_id.wrapping_add(1);
         let request_id = self.dep_request_id;
 
-        if deps.is_empty() {
+        let missing_ids: Vec<String> = deps
+            .iter()
+            .filter(|d| d.item.is_none())
+            .map(|d| d.project_id.clone())
+            .collect();
+
+        if missing_ids.is_empty() {
             return;
         }
 
@@ -411,28 +441,34 @@ impl AssetConfigPage {
             return;
         };
 
-        let ids: Vec<String> = deps.iter().map(|d| d.project_id.clone()).collect();
-
         let client = self.client.clone();
-
-        let download_source = self.config.read().download_source;
+        let cache = Arc::clone(&self.asset_cache);
 
         sender.oneshot_command(async move {
-            let map = match super::fetch_project_details(&client, host, &ids, download_source).await
-            {
-                Ok(m) => m,
-                Err(e) => {
-                    return AssetConfigCmdOutput::DepsLoaded {
-                        request_id,
-                        deps: Err(e),
-                    };
-                }
-            };
+            let map =
+                match super::fetch_project_details(&client, host, &missing_ids, download_source)
+                    .await
+                {
+                    Ok(m) => m,
+                    Err(e) => {
+                        return AssetConfigCmdOutput::DepsLoaded {
+                            request_id,
+                            deps: Err(e),
+                        };
+                    }
+                };
+
+            for (id, item) in &map {
+                cache.insert_detail(download_source, host, id, item.clone());
+            }
 
             let resolved = deps
                 .into_iter()
                 .map(|mut d| {
-                    d.item = map.get(&d.project_id).cloned();
+                    // Keep cached dependencies from resetting to none
+                    if d.item.is_none() {
+                        d.item = map.get(&d.project_id).cloned();
+                    }
                     d
                 })
                 .collect();
@@ -640,7 +676,7 @@ impl Component for AssetConfigPage {
             mgr: init.mgr,
             config: init.config,
             client: init.client,
-
+            asset_cache: init.asset_cache,
             item: None,
             all_versions: Vec::new(),
             is_auto_matched: false,
@@ -667,6 +703,13 @@ impl Component for AssetConfigPage {
     fn update(&mut self, msg: Self::Input, sender: ComponentSender<Self>, root: &Self::Root) {
         match msg {
             AssetConfigInput::Open(item) => {
+                // Warm up the cache to reduce network requests
+                self.asset_cache.insert_detail(
+                    self.config.read().download_source,
+                    item.host,
+                    &item.project_id,
+                    (*item).clone(),
+                );
                 self.item = Some(*item);
                 self.all_versions.clear();
                 self.selected_version = None;

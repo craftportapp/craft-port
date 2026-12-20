@@ -4,6 +4,7 @@
 use std::{path::PathBuf, sync::Arc};
 
 use crate::install::ModpackInstallSource;
+use crate::pages::installer::AssetCache;
 use crate::t;
 use craftport_core::manager::InstanceManager;
 use craftport_core::{InstanceConfig, LauncherConfig};
@@ -31,6 +32,7 @@ pub struct ModpackInit {
     pub config: Arc<SharedState<LauncherConfig>>,
     pub client: reqwest::Client,
     pub mgr: Arc<SharedState<InstanceManager>>,
+    pub asset_cache: Arc<AssetCache>,
 }
 
 #[derive(Debug)]
@@ -74,7 +76,7 @@ pub struct ModpackPage {
     config: Arc<SharedState<LauncherConfig>>,
     mgr: Arc<SharedState<InstanceManager>>,
     client: reqwest::Client,
-
+    asset_cache: Arc<AssetCache>,
     source: Option<ModpackSource>,
     default_name: String,
     instance_name: String,
@@ -238,20 +240,33 @@ impl ModpackPage {
             return;
         };
 
-        let project_id = item.project_id.clone();
-        let host = item.host;
         self.request_id = self.request_id.wrapping_add(1);
         let request_id = self.request_id;
-        self.is_loading = true;
-
-        let client = self.client.clone();
+        let project_id = item.project_id.clone();
+        let host = item.host;
 
         let download_source = self.config.read().download_source;
+
+        if let Some(versions) = self
+            .asset_cache
+            .get_versions(download_source, host, &project_id)
+        {
+            self.is_loading = false;
+            self.selected_version = match_best_version(&versions, ProjectType::Modpack, None, None);
+            self.all_versions = versions;
+            return;
+        }
+
+        self.is_loading = true;
+        let client = self.client.clone();
+        let cache = Arc::clone(&self.asset_cache);
 
         sender.oneshot_command(async move {
             let result =
                 super::fetch_asset_versions(&client, host, &project_id, download_source).await;
-
+            if let Ok(versions) = &result {
+                cache.insert_versions(download_source, host, &project_id, versions.clone());
+            }
             ModpackCmdOutput::VersionsLoaded { request_id, result }
         });
     }
@@ -450,7 +465,7 @@ impl Component for ModpackPage {
             config: init.config,
             mgr: init.mgr,
             client: init.client,
-
+            asset_cache: init.asset_cache,
             source: None,
             default_name: String::new(),
             instance_name: String::new(),
@@ -734,7 +749,7 @@ mod tests {
                 .no_proxy()
                 .build()
                 .expect("create test client"),
-
+            asset_cache: Arc::new(AssetCache::new()),
             source: None,
             default_name: "DefaultPack".to_string(),
             instance_name: String::new(),
