@@ -105,6 +105,9 @@ pub enum MinecraftError {
 
     #[error("Invalid native patch table: {reason}")]
     NativePatchInvalid { reason: String },
+
+    #[error("Cache error: {0}")]
+    Cache(#[from] craftport_common::CacheError),
 }
 
 pub type Result<T> = std::result::Result<T, MinecraftError>;

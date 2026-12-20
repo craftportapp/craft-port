@@ -1,13 +1,14 @@
 // SPDX-FileCopyrightText: 2026 The Craft Port Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use craftport_common::cache::disk::verify_sha1;
 use tokio::{
     sync::{Semaphore, mpsc::UnboundedSender},
     task::JoinSet,
 };
 use tracing::{debug, error, warn};
 
-use crate::{MinecraftError, Result, cache::verify_sha1, mirror::DownloadSource};
+use crate::{MinecraftError, Result, mirror::DownloadSource};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 /// Files at or above this size (or with unknown size 0) use the HTTP/1.1 bulk client.

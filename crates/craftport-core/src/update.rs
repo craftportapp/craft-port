@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use craftport_minecraft::Cached;
+use craftport_common::cache::disk::DiskCached;
 use reqwest::StatusCode;
 use reqwest::header;
 use serde::Deserialize;
@@ -150,7 +150,7 @@ pub async fn check_for_updates_with(
 ) -> Result<Option<ReleaseInfo>> {
     let current = parse_version(current_version)?;
 
-    let cached = Cached::<UpdateCacheState>::load_from_file(cache_path).ok();
+    let cached = DiskCached::<UpdateCacheState>::load_from_file(cache_path).ok();
     if let Some(ref entry) = cached
         && entry.is_fresh().unwrap_or(false)
     {
@@ -188,7 +188,7 @@ pub async fn check_for_updates_with(
             state.etag = Some(etag);
         }
         let info = state.newer_release(&current);
-        Cached::new(state, CHECK_TTL)?.save_to_file(cache_path)?;
+        DiskCached::new(state, CHECK_TTL)?.save_to_file(cache_path)?;
         return Ok(info);
     }
 
@@ -226,7 +226,7 @@ pub async fn check_for_updates_with(
     }
 
     let info = state.newer_release(&current);
-    Cached::new(state, CHECK_TTL)?.save_to_file(cache_path)?;
+    DiskCached::new(state, CHECK_TTL)?.save_to_file(cache_path)?;
 
     Ok(info)
 }
@@ -507,7 +507,7 @@ mod tests {
                 "https://github.com/craftportapp/craft-port/releases/tag/v0.5.0".to_string(),
             ),
         };
-        Cached::new(state, CHECK_TTL)
+        DiskCached::new(state, CHECK_TTL)
             .expect("create cache")
             .save_to_file(&cache_path)
             .expect("save cache");
@@ -539,7 +539,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .expect("system time")
             .as_secs();
-        let expired = Cached {
+        let expired = DiskCached {
             cached_at: now.saturating_sub(CHECK_TTL.as_secs() + 60),
             ttl_secs: CHECK_TTL.as_secs(),
             data: UpdateCacheState {
@@ -575,8 +575,8 @@ mod tests {
             })
         );
 
-        let reloaded =
-            Cached::<UpdateCacheState>::load_from_file(&cache_path).expect("load refreshed cache");
+        let reloaded = DiskCached::<UpdateCacheState>::load_from_file(&cache_path)
+            .expect("load refreshed cache");
         assert!(reloaded.is_fresh().expect("check freshness"));
         assert_eq!(reloaded.data.etag.as_deref(), Some("\"etag-new\""));
     }
@@ -633,7 +633,7 @@ mod tests {
 
         // Expire cache manually and verify prerelease clears cached version
         let mut cached =
-            Cached::<UpdateCacheState>::load_from_file(&cache_path).expect("load saved cache");
+            DiskCached::<UpdateCacheState>::load_from_file(&cache_path).expect("load saved cache");
         cached.cached_at = 0;
         cached.save_to_file(&cache_path).expect("expire cache");
 
@@ -643,7 +643,7 @@ mod tests {
         assert_eq!(second, None);
 
         let reloaded =
-            Cached::<UpdateCacheState>::load_from_file(&cache_path).expect("reload cache");
+            DiskCached::<UpdateCacheState>::load_from_file(&cache_path).expect("reload cache");
         assert_eq!(reloaded.data.etag.as_deref(), Some("\"etag-rc\""));
         assert_eq!(reloaded.data.latest_version, None);
         assert_eq!(reloaded.data.release_url, None);

@@ -17,6 +17,7 @@ Even if forced to modify production code, modification is not allowed.
   - If you write tests related to `reqwest::Client`, you must configure `.no_proxy()`.
   - If you write tests involving `gtk::init`, they must run in a dedicated thread with concurrency disabled.
   - If you write tests involving temporary files, you must use the project's existing `TempDirGuard`.
+  - If you write tests involving temporary env, you must use the project's existing `TempEnv`.
   - If you write graphics-related tests, you must run them with `xvfb-run`; cutting corners or bypassing checks is strictly prohibited.
 - **Follow expected behavior:** Write tests based on the expected behavior of requirements, not the existing code (no reverse-fitting). If the behavior is unclear, ask me directly—do not guess or make assumptions.
 - **No cheating to pass:** When a test fails, first determine whether the test code is incorrect or the production code has a bug. 

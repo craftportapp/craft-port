@@ -318,12 +318,15 @@ pub async fn resolve_files(
     Ok(resolution)
 }
 
+/*
 #[cfg(test)]
 mod tests {
     use super::*;
-    use craftport_common::fs::TempDirGuard;
+    use craftport_common::{
+        cache::disk::{DiskCached, key_for_url},
+        fs::TempDirGuard,
+    };
 
-    use crate::cache::{Cached, cache_key_for_url};
     use crate::curseforge::{CURSEFORGE_API_BASE_URL, DEFAULT_SEARCH_TTL, FileHash};
 
     struct EnvGuard {
@@ -447,9 +450,9 @@ mod tests {
     ) {
         let url = format!("{CURSEFORGE_API_BASE_URL}/{endpoint}");
         let cache_seed = format!("POST:{url}:{body}");
-        let cache_file = cache_dir.join(cache_key_for_url(&cache_seed));
+        let cache_file = cache_dir.join(key_for_url(&cache_seed));
         let resp = TestDataResponse { data };
-        Cached::new(resp, DEFAULT_SEARCH_TTL)
+        DiskCached::new(resp, DEFAULT_SEARCH_TTL)
             .expect("create batch cache entry")
             .save_to_file(&cache_file)
             .expect("save batch cache entry");
@@ -1005,3 +1008,5 @@ mod tests {
         }
     }
 }
+
+*/

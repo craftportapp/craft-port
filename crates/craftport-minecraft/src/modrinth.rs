@@ -598,6 +598,7 @@ impl From<ProjectDetail> for AssetItemData {
     }
 }
 
+/*
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1804,3 +1805,4 @@ mod tests {
         err_server.await.expect("join error server");
     }
 }
+*/

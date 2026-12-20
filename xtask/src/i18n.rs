@@ -333,6 +333,7 @@ pub fn generate_all_errors(entries: &mut BTreeMap<String, String>) -> anyhow::Re
             "crates/craftport-common/src/download.rs",
             "craftport_common",
         ),
+        ("crates/craftport-common/src/cache.rs", "craftport_common"),
     ];
 
     let mut code = String::from(

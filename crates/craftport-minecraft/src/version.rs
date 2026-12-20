@@ -7,6 +7,7 @@ use std::{
 };
 
 use craftport_common::{
+    cache::disk::fetch_verified_json,
     lwjgl::{detect_lwjgl3_version, is_lwjgl_coord},
     maven::{MavenCoordinate, coordinate_to_path},
     version::is_newer_version,
@@ -236,14 +237,14 @@ impl VersionMetadata {
             .join(instance_id)
             .join(format!("{instance_id}.json"));
 
-        crate::cache::fetch_verified_json(
+        Ok(fetch_verified_json(
             client,
             &download_source.rewrite_url(&entry.url),
             &entry.sha1,
             &entry.id,
             &path,
         )
-        .await
+        .await?)
     }
 
     /// Return all libraries that are enabled on Linux.

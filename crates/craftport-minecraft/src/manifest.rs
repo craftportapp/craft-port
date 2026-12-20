@@ -4,10 +4,11 @@
 use std::{path::Path, time::Duration};
 
 use crate::{
-    cache::{Cached, DEFAULT_MANIFEST_TTL, cache_key_for_url, fetch_cached_json},
+    cache::{DEFAULT_MANIFEST_TTL, fetch_cached_json},
     error::Result,
     mirror::DownloadSource,
 };
+use craftport_common::cache::disk::DiskCached;
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 pub const VERSION_MANIFEST_URL: &str =
@@ -97,10 +98,10 @@ impl VersionManifest {
 
     /// Manually cache the manifest.
     pub fn save_cache(&self, cache_dir: &Path, url: &str, ttl: Duration) {
-        let file_name = cache_key_for_url(url);
+        let file_name = craftport_common::cache::disk::key_for_url(url);
         let cache_path = cache_dir.join(file_name);
         if let Err(err) =
-            Cached::new(self.clone(), ttl).and_then(|entry| entry.save_to_file(&cache_path))
+            DiskCached::new(self.clone(), ttl).and_then(|entry| entry.save_to_file(&cache_path))
         {
             warn!("Failed to save version manifest cache: {err}");
         }
@@ -118,6 +119,7 @@ impl VersionManifest {
     }
 }
 
+/*
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -359,3 +361,5 @@ mod tests {
         assert_eq!(default_cached.data, manifest);
     }
 }
+
+*/

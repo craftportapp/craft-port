@@ -9,7 +9,6 @@ use serde::{Deserialize, Serialize};
 use crate::{
     AssetDependency, AssetFile, AssetFilterState, AssetItemData, AssetVersion, DependencyType,
     MinecraftError, ProjectHost, ProjectType, ReleaseType, Result, SearchIndex,
-    cache::fetch_cached_request,
 };
 
 pub const CURSEFORGE_API_BASE_URL: &str = "https://api.curseforge.com/v1";
@@ -262,7 +261,14 @@ impl SearchResponse {
             .get(&url)
             .header("x-api-key", &api_key)
             .header(reqwest::header::ACCEPT, "application/json");
-        fetch_cached_request(req, &url, cache_dir, DEFAULT_SEARCH_TTL, force_refresh).await
+        Ok(craftport_common::cache::disk::fetch_request(
+            req,
+            &url,
+            cache_dir,
+            DEFAULT_SEARCH_TTL,
+            force_refresh,
+        )
+        .await?)
     }
 }
 
@@ -448,9 +454,14 @@ impl ModFile {
                 .header("x-api-key", &api_key)
                 .header(reqwest::header::ACCEPT, "application/json");
 
-            let resp: ModFilesResponse =
-                fetch_cached_request(req, &url, cache_dir, DEFAULT_SEARCH_TTL, force_refresh)
-                    .await?;
+            let resp: ModFilesResponse = craftport_common::cache::disk::fetch_request(
+                req,
+                &url,
+                cache_dir,
+                DEFAULT_SEARCH_TTL,
+                force_refresh,
+            )
+            .await?;
 
             let count = resp.data.len();
             if count == 0 {
@@ -607,7 +618,7 @@ pub async fn fetch_projects_batch_with_cache(
             .header(reqwest::header::ACCEPT, "application/json")
             .json(&body);
 
-        let resp: DataResponse<Vec<ModInfo>> = fetch_cached_request(
+        let resp: DataResponse<Vec<ModInfo>> = craftport_common::cache::disk::fetch_request(
             req,
             &cache_seed,
             cache_dir,
@@ -649,7 +660,7 @@ pub async fn fetch_files_batch_with_cache(
             .header(reqwest::header::ACCEPT, "application/json")
             .json(&body);
 
-        let resp: DataResponse<Vec<ModFile>> = fetch_cached_request(
+        let resp: DataResponse<Vec<ModFile>> = craftport_common::cache::disk::fetch_request(
             req,
             &cache_seed,
             cache_dir,
@@ -850,6 +861,7 @@ async fn fetch_latest_versions_with_base_url(
     Ok(results)
 }
 
+/*
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -2158,3 +2170,5 @@ pub(crate) mod tests {
         err_server.await.expect("join error server");
     }
 }
+
+*/

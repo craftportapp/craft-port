@@ -125,6 +125,30 @@ auth-error-token-request-failed = Microsoft OAuth 令牌请求失败（{ $status
 auth-error-url-parse = 解析 URL 失败：{ $arg0 }
 # Source: Uuid error: { $arg0 }
 auth-error-uuid = UUID 错误：{ $arg0 }
+
+# Source: SHA-1 mismatch for '{ $target }': expected { $expected }, actual { $actual }
+# cache-error-hash-mismatch = SHA-1 mismatch for '{ $target }': expected { $expected }, actual { $actual }
+
+
+# Source: HTTP request failed: { $arg0 }
+# cache-error-http = HTTP request failed: { $arg0 }
+
+
+# Source: I/O error at path '{ $path }': { $source }
+# cache-error-io = I/O error at path '{ $path }': { $source }
+
+
+# Source: Failed to parse JSON: { $arg0 }
+# cache-error-json = Failed to parse JSON: { $arg0 }
+
+
+# Source: System clock error: { $arg0 }
+# cache-error-system-time = System clock error: { $arg0 }
+
+
+# Source: Cache error: { $arg0 }
+# core-error-cache = Cache error: { $arg0 }
+
 # Source: Failed to parse configuration file: { $arg0 }
 core-error-config-parse = 解析配置文件失败：{ $arg0 }
 # Source: Failed to serialize configuration: { $arg0 }
@@ -903,6 +927,10 @@ list-tooltip-settings = 实例设置
 loader-stability-beta = 测试版
 # Source: Stable
 loader-stability-stable = 稳定版
+
+# Source: Cache error: { $arg0 }
+# minecraft-error-cache = Cache error: { $arg0 }
+
 # Source: Failed to construct classpath: { $arg0 }
 minecraft-error-classpath = 构建 classpath 失败：{ $arg0 }
 # Source: Missing CurseForge API key

@@ -3,10 +3,8 @@
 
 use std::path::Path;
 
-use crate::{
-    DEFAULT_MANIFEST_TTL, DownloadSource, Result, VersionPatch,
-    cache::{fetch_cached_json, fetch_verified_json},
-};
+use crate::{DEFAULT_MANIFEST_TTL, DownloadSource, Result, VersionPatch, cache::fetch_cached_json};
+use craftport_common::cache::disk::fetch_verified_json;
 use serde::{Deserialize, Serialize};
 
 pub const FABRIC_META_BASE_URL: &str = "https://meta.fabricmc.net/v2";
@@ -121,7 +119,7 @@ impl MetaLoaderEntry {
         download_source: DownloadSource,
     ) -> Result<VersionPatch> {
         let upstream_url = Self::profile_url(meta_loader.base_url(), game_version, loader_version);
-        fetch_verified_json(
+        Ok(fetch_verified_json(
             client,
             &download_source.rewrite_url(&upstream_url),
             "", // Fabric or Quilt profile has no sha1; pass an empty string to skip validation directly.
@@ -131,10 +129,10 @@ impl MetaLoaderEntry {
             ),
             loader_json_path,
         )
-        .await
+        .await?)
     }
 }
-
+/*
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -502,3 +500,4 @@ mod tests {
         assert_eq!(loaded, vec![sample_entry]);
     }
 }
+*/

@@ -7,8 +7,9 @@ use std::{
     time::Duration,
 };
 
+use craftport_common::cache::disk::DiskCached;
 use craftport_minecraft::{
-    Cached, DownloadSource, ProjectHost, ReleaseType,
+    DownloadSource, ProjectHost, ReleaseType,
     curseforge::{self, CF_API_KEY},
     modrinth,
 };
@@ -42,14 +43,14 @@ fn cache_path(cache_dir: &Path, sha1: &str) -> PathBuf {
         .join(format!("{sha1}.json"))
 }
 
-fn load_cached(cache_dir: &Path, sha1: &str) -> Option<Cached<Option<ModRemoteInfo>>> {
+fn load_cached(cache_dir: &Path, sha1: &str) -> Option<DiskCached<Option<ModRemoteInfo>>> {
     let path = cache_path(cache_dir, sha1);
-    Cached::load_from_file(&path).ok()
+    DiskCached::load_from_file(&path).ok()
 }
 
 fn save_cached(cache_dir: &Path, sha1: &str, data: Option<ModRemoteInfo>, ttl: Duration) {
     let path = cache_path(cache_dir, sha1);
-    match Cached::new(data, ttl).and_then(|entry| entry.save_to_file(&path)) {
+    match DiskCached::new(data, ttl).and_then(|entry| entry.save_to_file(&path)) {
         Ok(()) => {}
         Err(err) => warn!(
             "Failed to save mod metadata cache {}: {err}",
@@ -449,7 +450,7 @@ mod tests {
     }
 
     fn write_expired_cache(cache_dir: &Path, sha1: &str, data: Option<ModRemoteInfo>) {
-        let entry = Cached {
+        let entry = DiskCached {
             cached_at: 1,
             ttl_secs: 60,
             data,

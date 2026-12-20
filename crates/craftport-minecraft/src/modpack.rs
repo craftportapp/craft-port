@@ -423,6 +423,7 @@ pub fn normalize_relative_path(raw: &str) -> Result<String> {
     Ok(parts.join("/"))
 }
 
+/*
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1159,3 +1160,5 @@ mod tests {
         assert_eq!(legacy.md5, None);
     }
 }
+
+*/

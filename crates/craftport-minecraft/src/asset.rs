@@ -12,6 +12,7 @@ use crate::{
     AssetIndexInfo, MinecraftError, Result, download::DownloadTask, mirror::DownloadSource,
 };
 
+use craftport_common::cache::disk;
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
@@ -72,14 +73,14 @@ impl AssetIndex {
         download_source: DownloadSource,
     ) -> Result<Self> {
         let path = assets_dir.join("indexes").join(format!("{}.json", info.id));
-        crate::cache::fetch_verified_json(
+        Ok(disk::fetch_verified_json(
             client,
             &download_source.rewrite_url(&info.url),
             &info.sha1,
             &info.id,
             &path,
         )
-        .await
+        .await?)
     }
 
     /// Load from local only, without network access or SHA1 verification.
