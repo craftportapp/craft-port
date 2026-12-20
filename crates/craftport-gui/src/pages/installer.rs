@@ -8,12 +8,9 @@ pub mod manual;
 pub mod modpack_config;
 pub mod version_select;
 
-use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{collections::HashMap, num::NonZeroUsize, path::PathBuf, sync::Arc, time::Duration};
 
+use craftport_common::cache::memory::MemoryCache;
 use craftport_core::{
     CoreError, Instance, InstanceConfig, LauncherConfig, ModLoader, manager::InstanceManager,
 };
@@ -49,41 +46,126 @@ use crate::{
     t,
 };
 
+const ASSET_VERSIONS_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
+const ASSET_DETAILS_CACHE_TTL: Duration = Duration::from_secs(10 * 60);
+const ASSET_VERSIONS_CACHE_CAPACITY: usize = 32;
+const ASSET_DETAILS_CACHE_CAPACITY: usize = 64;
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct AssetCacheKey {
+    download_source: DownloadSource,
+    host: ProjectHost,
+    project_id: String,
+}
+
+impl AssetCacheKey {
+    fn new(
+        download_source: DownloadSource,
+        host: ProjectHost,
+        project_id: impl Into<String>,
+    ) -> Self {
+        let download_source = match host {
+            ProjectHost::Modrinth => download_source,
+            // CurseForge is unaffected by mirror download sources, preventing duplicate caching of the same data across different mirrors.
+            ProjectHost::CurseForge => DownloadSource::Official,
+        };
+        Self {
+            download_source,
+            host,
+            project_id: project_id.into(),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct AssetCache {
+    versions: MemoryCache<AssetCacheKey, Vec<AssetVersion>>,
+    details: MemoryCache<AssetCacheKey, AssetItemData>,
+}
+
+impl AssetCache {
+    pub fn new() -> Self {
+        Self {
+            versions: MemoryCache::new(
+                NonZeroUsize::new(ASSET_VERSIONS_CACHE_CAPACITY).unwrap_or(NonZeroUsize::MIN),
+            ),
+            details: MemoryCache::new(
+                NonZeroUsize::new(ASSET_DETAILS_CACHE_CAPACITY).unwrap_or(NonZeroUsize::MIN),
+            ),
+        }
+    }
+
+    pub fn get_versions(
+        &self,
+        download_source: DownloadSource,
+        host: ProjectHost,
+        project_id: &str,
+    ) -> Option<Vec<AssetVersion>> {
+        let key = AssetCacheKey::new(download_source, host, project_id);
+        self.versions.get(&key)
+    }
+
+    pub fn get_detail(
+        &self,
+        download_source: DownloadSource,
+        host: ProjectHost,
+        project_id: &str,
+    ) -> Option<AssetItemData> {
+        let key = AssetCacheKey::new(download_source, host, project_id);
+        self.details.get(&key)
+    }
+
+    pub fn insert_versions(
+        &self,
+        download_source: DownloadSource,
+        host: ProjectHost,
+        project_id: impl Into<String>,
+        versions: Vec<AssetVersion>,
+    ) {
+        let key = AssetCacheKey::new(download_source, host, project_id);
+        self.versions
+            .insert(key, versions, ASSET_VERSIONS_CACHE_TTL);
+    }
+
+    pub fn insert_detail(
+        &self,
+        download_source: DownloadSource,
+        host: ProjectHost,
+        project_id: impl Into<String>,
+        detail: AssetItemData,
+    ) {
+        let key = AssetCacheKey::new(download_source, host, project_id);
+        self.details.insert(key, detail, ASSET_DETAILS_CACHE_TTL);
+    }
+}
+
+impl Default for AssetCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 async fn fetch_asset_versions(
     client: &reqwest::Client,
     host: ProjectHost,
     project_id: &str,
-    cache_dir: &Path,
+
     download_source: DownloadSource,
-    force_refresh: bool,
 ) -> Result<Vec<AssetVersion>, String> {
     match host {
-        ProjectHost::Modrinth => modrinth::ProjectVersion::fetch_list_with_cache(
-            client,
-            project_id,
-            &[],
-            &[],
-            cache_dir,
-            download_source,
-            force_refresh,
-        )
-        .await
-        .map(|list| list.into_iter().map(AssetVersion::from).collect())
-        .map_err(|e| e.to_i18n()),
+        ProjectHost::Modrinth => {
+            modrinth::ProjectVersion::fetch_list(client, project_id, &[], &[], download_source)
+                .await
+                .map(|list| list.into_iter().map(AssetVersion::from).collect())
+                .map_err(|e| e.to_i18n())
+        }
         ProjectHost::CurseForge => {
             let mod_id = curseforge::parse_project_id(project_id).map_err(|e| e.to_i18n())?;
 
-            curseforge::ModFile::fetch_list_with_cache(
-                client,
-                mod_id,
-                None,
-                None,
-                cache_dir,
-                force_refresh,
-            )
-            .await
-            .map(|list| list.into_iter().map(AssetVersion::from).collect())
-            .map_err(|e| e.to_i18n())
+            curseforge::ModFile::fetch_list(client, mod_id, None, None)
+                .await
+                .map(|list| list.into_iter().map(AssetVersion::from).collect())
+                .map_err(|e| e.to_i18n())
         }
     }
 }
@@ -92,28 +174,21 @@ async fn fetch_project_details(
     client: &reqwest::Client,
     host: ProjectHost,
     ids: &[String],
-    cache_dir: &Path,
+
     download_source: DownloadSource,
-    force_refresh: bool,
 ) -> Result<HashMap<String, AssetItemData>, String> {
     match host {
-        ProjectHost::Modrinth => modrinth::ProjectDetail::fetch_batch_with_cache(
-            client,
-            ids,
-            cache_dir,
-            download_source,
-            force_refresh,
-        )
-        .await
-        .map(|list| {
-            list.into_iter()
-                .map(|detail| {
-                    let id = detail.id.clone();
-                    (id, AssetItemData::from(detail))
-                })
-                .collect()
-        })
-        .map_err(|e| e.to_i18n()),
+        ProjectHost::Modrinth => modrinth::ProjectDetail::fetch_batch(client, ids, download_source)
+            .await
+            .map(|list| {
+                list.into_iter()
+                    .map(|detail| {
+                        let id = detail.id.clone();
+                        (id, AssetItemData::from(detail))
+                    })
+                    .collect()
+            })
+            .map_err(|e| e.to_i18n()),
         ProjectHost::CurseForge => {
             let mod_ids: Vec<u64> = ids
                 .iter()
@@ -121,7 +196,7 @@ async fn fetch_project_details(
                 .collect::<craftport_minecraft::Result<Vec<_>>>()
                 .map_err(|e| e.to_i18n())?;
 
-            curseforge::fetch_projects_batch_with_cache(client, &mod_ids, cache_dir, force_refresh)
+            curseforge::fetch_projects_batch(client, &mod_ids)
                 .await
                 .map(|list| {
                     list.into_iter()
@@ -393,12 +468,14 @@ impl Component for InstallerPage {
                 LoaderSelectOutput::ShowToast(message) => InstallerInput::ShowToast(message),
             });
 
+        let asset_cache = Arc::new(AssetCache::new());
+
         let asset_config = AssetConfigPage::builder()
             .launch(AssetConfigInit {
                 mgr: Arc::clone(&init.mgr),
                 config: Arc::clone(&init.config),
                 client: init.client.clone(),
-                cache_dir: init.cache_dir.clone(),
+                asset_cache: Arc::clone(&asset_cache),
             })
             .forward(sender.input_sender(), |msg| match msg {
                 AssetConfigOutput::Back => InstallerInput::CancelClicked,
@@ -429,8 +506,8 @@ impl Component for InstallerPage {
             .launch(ModpackInit {
                 config: Arc::clone(&init.config),
                 client: init.client.clone(),
-                cache_dir: init.cache_dir.clone(),
                 mgr: Arc::clone(&init.mgr),
+                asset_cache: Arc::clone(&asset_cache),
             })
             .forward(sender.input_sender(), |msg| match msg {
                 ModpackOutput::Back => InstallerInput::CancelClicked,
@@ -798,7 +875,6 @@ mod tests {
             .build()
             .expect("failed to build current-thread tokio runtime");
         let client = reqwest::Client::new();
-        let cache_dir = Path::new("/tmp/craftport-unused-cache");
 
         rt.block_on(async {
             // Invalid CurseForge project IDs fail during ID parsing before any I/O.
@@ -807,9 +883,7 @@ mod tests {
                     &client,
                     ProjectHost::CurseForge,
                     invalid_id,
-                    cache_dir,
                     DownloadSource::Official,
-                    false,
                 )
                 .await
                 .expect_err("invalid CurseForge project ID should fail");
@@ -818,16 +892,9 @@ mod tests {
 
             // Empty ID batches return an empty map without network or API key access.
             for host in [ProjectHost::Modrinth, ProjectHost::CurseForge] {
-                let details = fetch_project_details(
-                    &client,
-                    host,
-                    &[],
-                    cache_dir,
-                    DownloadSource::Official,
-                    false,
-                )
-                .await
-                .expect("empty project ID batch should succeed");
+                let details = fetch_project_details(&client, host, &[], DownloadSource::Official)
+                    .await
+                    .expect("empty project ID batch should succeed");
                 assert!(details.is_empty());
             }
 
@@ -837,13 +904,119 @@ mod tests {
                 &client,
                 ProjectHost::CurseForge,
                 &batch_ids,
-                cache_dir,
                 DownloadSource::Official,
-                false,
             )
             .await
             .expect_err("batch with invalid CurseForge ID should fail");
             assert!(!err.is_empty());
         });
+    }
+
+    #[test]
+    fn test_asset_cache_versions_details_and_key_normalization() {
+        let cache = AssetCache::default();
+
+        // Cache miss on empty cache
+        assert!(
+            cache
+                .get_versions(DownloadSource::Official, ProjectHost::Modrinth, "12345")
+                .is_none()
+        );
+        assert!(
+            cache
+                .get_detail(DownloadSource::Official, ProjectHost::Modrinth, "12345")
+                .is_none()
+        );
+
+        // Modrinth entries are isolated by DownloadSource
+        let mr_ver = sample_asset_version(ProjectHost::Modrinth, true);
+        let mut mr_item = sample_asset_item(ProjectHost::Modrinth, None);
+        mr_item.title = "Modrinth Official".to_string();
+
+        cache.insert_versions(
+            DownloadSource::Official,
+            ProjectHost::Modrinth,
+            "12345",
+            vec![mr_ver],
+        );
+        cache.insert_detail(
+            DownloadSource::Official,
+            ProjectHost::Modrinth,
+            "12345",
+            mr_item,
+        );
+
+        let loaded_mr_versions = cache
+            .get_versions(DownloadSource::Official, ProjectHost::Modrinth, "12345")
+            .expect("Modrinth Official versions should hit");
+        assert_eq!(loaded_mr_versions.len(), 1);
+        assert_eq!(loaded_mr_versions[0].host, ProjectHost::Modrinth);
+        assert_eq!(loaded_mr_versions[0].id, "54321");
+        assert!(
+            cache
+                .get_versions(DownloadSource::Bmclapi, ProjectHost::Modrinth, "12345")
+                .is_none(),
+            "Modrinth versions should be isolated per download source"
+        );
+
+        let loaded_mr_detail = cache
+            .get_detail(DownloadSource::Official, ProjectHost::Modrinth, "12345")
+            .expect("Modrinth Official detail should hit");
+        assert_eq!(loaded_mr_detail.title, "Modrinth Official");
+        assert!(
+            cache
+                .get_detail(DownloadSource::Bmclapi, ProjectHost::Modrinth, "12345")
+                .is_none(),
+            "Modrinth details should be isolated per download source"
+        );
+
+        // Same project_id on CurseForge does not collide with Modrinth
+        assert!(
+            cache
+                .get_versions(DownloadSource::Official, ProjectHost::CurseForge, "12345")
+                .is_none()
+        );
+        assert!(
+            cache
+                .get_detail(DownloadSource::Official, ProjectHost::CurseForge, "12345")
+                .is_none()
+        );
+
+        // CurseForge entries normalize DownloadSource so Official and Bmclapi share the same entry
+        let mut cf_ver = sample_asset_version(ProjectHost::CurseForge, true);
+        cf_ver.id = "cf-ver-1".to_string();
+        let mut cf_item = sample_asset_item(ProjectHost::CurseForge, None);
+        cf_item.title = "CurseForge Mod".to_string();
+
+        cache.insert_versions(
+            DownloadSource::Official,
+            ProjectHost::CurseForge,
+            "12345",
+            vec![cf_ver],
+        );
+        cache.insert_detail(
+            DownloadSource::Bmclapi,
+            ProjectHost::CurseForge,
+            "12345",
+            cf_item,
+        );
+
+        let loaded_cf_versions = cache
+            .get_versions(DownloadSource::Bmclapi, ProjectHost::CurseForge, "12345")
+            .expect("CurseForge versions inserted under Official should hit under Bmclapi");
+        assert_eq!(loaded_cf_versions.len(), 1);
+        assert_eq!(loaded_cf_versions[0].host, ProjectHost::CurseForge);
+        assert_eq!(loaded_cf_versions[0].id, "cf-ver-1");
+
+        let loaded_cf_detail = cache
+            .get_detail(DownloadSource::Official, ProjectHost::CurseForge, "12345")
+            .expect("CurseForge detail inserted under Bmclapi should hit under Official");
+        assert_eq!(loaded_cf_detail.title, "CurseForge Mod");
+
+        // Modrinth entry remains untouched under the same project_id
+        let still_mr = cache
+            .get_detail(DownloadSource::Official, ProjectHost::Modrinth, "12345")
+            .expect("Modrinth entry should not be overwritten by CurseForge");
+        assert_eq!(still_mr.title, "Modrinth Official");
     }
 }

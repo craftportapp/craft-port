@@ -979,7 +979,6 @@ impl ModsPage {
                 &known_remote,
                 &game_version,
                 mod_loader,
-                &cache_dir,
                 download_source,
             )
             .await
