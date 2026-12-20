@@ -910,4 +910,112 @@ mod tests {
             assert!(!err.is_empty());
         });
     }
+
+    #[test]
+    fn test_asset_cache_versions_details_and_key_normalization() {
+        let cache = AssetCache::default();
+
+        // Cache miss on empty cache
+        assert!(
+            cache
+                .get_versions(DownloadSource::Official, ProjectHost::Modrinth, "12345")
+                .is_none()
+        );
+        assert!(
+            cache
+                .get_detail(DownloadSource::Official, ProjectHost::Modrinth, "12345")
+                .is_none()
+        );
+
+        // Modrinth entries are isolated by DownloadSource
+        let mr_ver = sample_asset_version(ProjectHost::Modrinth, true);
+        let mut mr_item = sample_asset_item(ProjectHost::Modrinth, None);
+        mr_item.title = "Modrinth Official".to_string();
+
+        cache.insert_versions(
+            DownloadSource::Official,
+            ProjectHost::Modrinth,
+            "12345",
+            vec![mr_ver],
+        );
+        cache.insert_detail(
+            DownloadSource::Official,
+            ProjectHost::Modrinth,
+            "12345",
+            mr_item,
+        );
+
+        let loaded_mr_versions = cache
+            .get_versions(DownloadSource::Official, ProjectHost::Modrinth, "12345")
+            .expect("Modrinth Official versions should hit");
+        assert_eq!(loaded_mr_versions.len(), 1);
+        assert_eq!(loaded_mr_versions[0].host, ProjectHost::Modrinth);
+        assert_eq!(loaded_mr_versions[0].id, "54321");
+        assert!(
+            cache
+                .get_versions(DownloadSource::Bmclapi, ProjectHost::Modrinth, "12345")
+                .is_none(),
+            "Modrinth versions should be isolated per download source"
+        );
+
+        let loaded_mr_detail = cache
+            .get_detail(DownloadSource::Official, ProjectHost::Modrinth, "12345")
+            .expect("Modrinth Official detail should hit");
+        assert_eq!(loaded_mr_detail.title, "Modrinth Official");
+        assert!(
+            cache
+                .get_detail(DownloadSource::Bmclapi, ProjectHost::Modrinth, "12345")
+                .is_none(),
+            "Modrinth details should be isolated per download source"
+        );
+
+        // Same project_id on CurseForge does not collide with Modrinth
+        assert!(
+            cache
+                .get_versions(DownloadSource::Official, ProjectHost::CurseForge, "12345")
+                .is_none()
+        );
+        assert!(
+            cache
+                .get_detail(DownloadSource::Official, ProjectHost::CurseForge, "12345")
+                .is_none()
+        );
+
+        // CurseForge entries normalize DownloadSource so Official and Bmclapi share the same entry
+        let mut cf_ver = sample_asset_version(ProjectHost::CurseForge, true);
+        cf_ver.id = "cf-ver-1".to_string();
+        let mut cf_item = sample_asset_item(ProjectHost::CurseForge, None);
+        cf_item.title = "CurseForge Mod".to_string();
+
+        cache.insert_versions(
+            DownloadSource::Official,
+            ProjectHost::CurseForge,
+            "12345",
+            vec![cf_ver],
+        );
+        cache.insert_detail(
+            DownloadSource::Bmclapi,
+            ProjectHost::CurseForge,
+            "12345",
+            cf_item,
+        );
+
+        let loaded_cf_versions = cache
+            .get_versions(DownloadSource::Bmclapi, ProjectHost::CurseForge, "12345")
+            .expect("CurseForge versions inserted under Official should hit under Bmclapi");
+        assert_eq!(loaded_cf_versions.len(), 1);
+        assert_eq!(loaded_cf_versions[0].host, ProjectHost::CurseForge);
+        assert_eq!(loaded_cf_versions[0].id, "cf-ver-1");
+
+        let loaded_cf_detail = cache
+            .get_detail(DownloadSource::Official, ProjectHost::CurseForge, "12345")
+            .expect("CurseForge detail inserted under Bmclapi should hit under Official");
+        assert_eq!(loaded_cf_detail.title, "CurseForge Mod");
+
+        // Modrinth entry remains untouched under the same project_id
+        let still_mr = cache
+            .get_detail(DownloadSource::Official, ProjectHost::Modrinth, "12345")
+            .expect("Modrinth entry should not be overwritten by CurseForge");
+        assert_eq!(still_mr.title, "Modrinth Official");
+    }
 }
