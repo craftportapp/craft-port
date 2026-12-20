@@ -720,6 +720,8 @@ pub fn spawn_modpack_install(
                     Instance::new(&instance_id, &instance_name, "", &env.dirs.versions_dir())
                         .map_err(|e| e.to_i18n())?;
 
+                instance.config.is_modpack = true;
+
                 let guard = InstallGuard::acquire(&active_install, &instance)?;
 
                 let (modpack_path, manifest, _temp_guard) =
