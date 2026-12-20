@@ -8,11 +8,7 @@ pub mod manual;
 pub mod modpack_config;
 pub mod version_select;
 
-use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use craftport_core::{
     CoreError, Instance, InstanceConfig, LauncherConfig, ModLoader, manager::InstanceManager,
@@ -53,37 +49,23 @@ async fn fetch_asset_versions(
     client: &reqwest::Client,
     host: ProjectHost,
     project_id: &str,
-    cache_dir: &Path,
+
     download_source: DownloadSource,
-    force_refresh: bool,
 ) -> Result<Vec<AssetVersion>, String> {
     match host {
-        ProjectHost::Modrinth => modrinth::ProjectVersion::fetch_list_with_cache(
-            client,
-            project_id,
-            &[],
-            &[],
-            cache_dir,
-            download_source,
-            force_refresh,
-        )
-        .await
-        .map(|list| list.into_iter().map(AssetVersion::from).collect())
-        .map_err(|e| e.to_i18n()),
+        ProjectHost::Modrinth => {
+            modrinth::ProjectVersion::fetch_list(client, project_id, &[], &[], download_source)
+                .await
+                .map(|list| list.into_iter().map(AssetVersion::from).collect())
+                .map_err(|e| e.to_i18n())
+        }
         ProjectHost::CurseForge => {
             let mod_id = curseforge::parse_project_id(project_id).map_err(|e| e.to_i18n())?;
 
-            curseforge::ModFile::fetch_list_with_cache(
-                client,
-                mod_id,
-                None,
-                None,
-                cache_dir,
-                force_refresh,
-            )
-            .await
-            .map(|list| list.into_iter().map(AssetVersion::from).collect())
-            .map_err(|e| e.to_i18n())
+            curseforge::ModFile::fetch_list(client, mod_id, None, None)
+                .await
+                .map(|list| list.into_iter().map(AssetVersion::from).collect())
+                .map_err(|e| e.to_i18n())
         }
     }
 }
@@ -92,28 +74,21 @@ async fn fetch_project_details(
     client: &reqwest::Client,
     host: ProjectHost,
     ids: &[String],
-    cache_dir: &Path,
+
     download_source: DownloadSource,
-    force_refresh: bool,
 ) -> Result<HashMap<String, AssetItemData>, String> {
     match host {
-        ProjectHost::Modrinth => modrinth::ProjectDetail::fetch_batch_with_cache(
-            client,
-            ids,
-            cache_dir,
-            download_source,
-            force_refresh,
-        )
-        .await
-        .map(|list| {
-            list.into_iter()
-                .map(|detail| {
-                    let id = detail.id.clone();
-                    (id, AssetItemData::from(detail))
-                })
-                .collect()
-        })
-        .map_err(|e| e.to_i18n()),
+        ProjectHost::Modrinth => modrinth::ProjectDetail::fetch_batch(client, ids, download_source)
+            .await
+            .map(|list| {
+                list.into_iter()
+                    .map(|detail| {
+                        let id = detail.id.clone();
+                        (id, AssetItemData::from(detail))
+                    })
+                    .collect()
+            })
+            .map_err(|e| e.to_i18n()),
         ProjectHost::CurseForge => {
             let mod_ids: Vec<u64> = ids
                 .iter()
@@ -121,7 +96,7 @@ async fn fetch_project_details(
                 .collect::<craftport_minecraft::Result<Vec<_>>>()
                 .map_err(|e| e.to_i18n())?;
 
-            curseforge::fetch_projects_batch_with_cache(client, &mod_ids, cache_dir, force_refresh)
+            curseforge::fetch_projects_batch(client, &mod_ids)
                 .await
                 .map(|list| {
                     list.into_iter()
@@ -798,7 +773,6 @@ mod tests {
             .build()
             .expect("failed to build current-thread tokio runtime");
         let client = reqwest::Client::new();
-        let cache_dir = Path::new("/tmp/craftport-unused-cache");
 
         rt.block_on(async {
             // Invalid CurseForge project IDs fail during ID parsing before any I/O.
@@ -807,9 +781,7 @@ mod tests {
                     &client,
                     ProjectHost::CurseForge,
                     invalid_id,
-                    cache_dir,
                     DownloadSource::Official,
-                    false,
                 )
                 .await
                 .expect_err("invalid CurseForge project ID should fail");
@@ -818,16 +790,9 @@ mod tests {
 
             // Empty ID batches return an empty map without network or API key access.
             for host in [ProjectHost::Modrinth, ProjectHost::CurseForge] {
-                let details = fetch_project_details(
-                    &client,
-                    host,
-                    &[],
-                    cache_dir,
-                    DownloadSource::Official,
-                    false,
-                )
-                .await
-                .expect("empty project ID batch should succeed");
+                let details = fetch_project_details(&client, host, &[], DownloadSource::Official)
+                    .await
+                    .expect("empty project ID batch should succeed");
                 assert!(details.is_empty());
             }
 
@@ -837,9 +802,7 @@ mod tests {
                 &client,
                 ProjectHost::CurseForge,
                 &batch_ids,
-                cache_dir,
                 DownloadSource::Official,
-                false,
             )
             .await
             .expect_err("batch with invalid CurseForge ID should fail");

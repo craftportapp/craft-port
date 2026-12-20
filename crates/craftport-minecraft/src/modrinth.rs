@@ -1,13 +1,12 @@
 // SPDX-FileCopyrightText: 2026 The Craft Port Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::{collections::HashMap, path::Path, time::Duration};
+use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
 use crate::{
     DownloadSource, Result,
-    cache::fetch_cached_json,
     project::{
         AssetDependency, AssetFile, AssetFilterState, AssetItemData, AssetVersion, DependencyType,
         ProjectHost, ProjectType, ReleaseType, SearchIndex,
@@ -15,7 +14,6 @@ use crate::{
 };
 
 pub const MODRINTH_API_BASE_URL: &str = "https://api.modrinth.com/v2";
-pub const DEFAULT_API_CACHE_TTL: Duration = Duration::from_secs(900);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchParams {
@@ -260,31 +258,36 @@ impl ProjectVersion {
         }
     }
 
-    /// Pull the version list of the specified project (with cache)
-    pub async fn fetch_list_with_cache(
+    /// Pull the version list of the specified project (without cache)
+    pub async fn fetch_list(
         client: &reqwest::Client,
         project_id_or_slug: &str,
         loaders: &[&str],
         game_versions: &[&str],
-        cache_dir: &Path,
         download_source: DownloadSource,
-        force_refresh: bool,
     ) -> Result<Vec<Self>> {
-        let upstream_url = Self::list_url(
-            MODRINTH_API_BASE_URL,
+        let base_url = download_source.rewrite_url(MODRINTH_API_BASE_URL);
+
+        Self::fetch_list_with_base_url(
+            client,
             project_id_or_slug,
             loaders,
             game_versions,
-        );
-        fetch_cached_json(
-            client,
-            &upstream_url,
-            cache_dir,
-            DEFAULT_API_CACHE_TTL,
-            download_source,
-            force_refresh,
+            &base_url,
         )
         .await
+    }
+
+    async fn fetch_list_with_base_url(
+        client: &reqwest::Client,
+        project_id_or_slug: &str,
+        loaders: &[&str],
+        game_versions: &[&str],
+        base_url: &str,
+    ) -> Result<Vec<Self>> {
+        let url = Self::list_url(base_url, project_id_or_slug, loaders, game_versions);
+        let resp = client.get(&url).send().await?.error_for_status()?;
+        Ok(resp.json().await?)
     }
 }
 
@@ -435,12 +438,19 @@ impl ProjectDetail {
 
     const PROJECTS_BATCH_SIZE: usize = 100;
 
-    pub async fn fetch_batch_with_cache(
+    pub async fn fetch_batch(
         client: &reqwest::Client,
         ids: &[String],
-        cache_dir: &Path,
         download_source: DownloadSource,
-        force_refresh: bool,
+    ) -> Result<Vec<Self>> {
+        let base_url = download_source.rewrite_url(MODRINTH_API_BASE_URL);
+        Self::fetch_batch_with_base_url(client, ids, &base_url).await
+    }
+
+    async fn fetch_batch_with_base_url(
+        client: &reqwest::Client,
+        ids: &[String],
+        base_url: &str,
     ) -> Result<Vec<Self>> {
         if ids.is_empty() {
             return Ok(Vec::new());
@@ -456,16 +466,14 @@ impl ProjectDetail {
 
         let mut results = Vec::with_capacity(unique_ids.len());
         for chunk in unique_ids.chunks(Self::PROJECTS_BATCH_SIZE) {
-            let upstream_url = Self::batch_url(MODRINTH_API_BASE_URL, chunk);
-            let batch: Vec<Self> = fetch_cached_json(
-                client,
-                &upstream_url,
-                cache_dir,
-                DEFAULT_API_CACHE_TTL,
-                download_source,
-                force_refresh,
-            )
-            .await?;
+            let url = Self::batch_url(base_url, chunk);
+            let batch: Vec<Self> = client
+                .get(&url)
+                .send()
+                .await?
+                .error_for_status()?
+                .json()
+                .await?;
             results.extend(batch);
         }
 
@@ -601,10 +609,6 @@ impl From<ProjectDetail> for AssetItemData {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use craftport_common::{
-        cache::disk::{DiskCached, key_for_url},
-        fs::TempDirGuard,
-    };
 
     #[test]
     fn test_project_type_and_search_index_properties_and_serde() {
@@ -1020,9 +1024,11 @@ mod tests {
             Some(r#"["1.20.1","1.21.1"]"#)
         );
     }
-
     #[tokio::test]
-    async fn test_project_version_deserialization_and_fetch_list_with_cache() {
+    async fn test_project_version_deserialization_and_fetch_list() {
+        use tokio::io::AsyncWriteExt;
+        use tokio::net::TcpListener;
+
         let sample_json = r#"[
             {
                 "id": "b4h3K9xL",
@@ -1099,35 +1105,57 @@ mod tests {
         );
         assert_eq!(primary.hashes.sha512.as_deref(), Some("sha512hex"));
 
-        let temp = TempDirGuard::create_in_temp("version_list_cache")
-            .expect("failed to create temp test dir");
-        let upstream_url =
-            ProjectVersion::list_url(MODRINTH_API_BASE_URL, "AANobbMI", &["fabric"], &["1.20.1"]);
-        let cache_file = temp.path().join(key_for_url(&upstream_url));
-        let cached =
-            DiskCached::new(versions.clone(), DEFAULT_API_CACHE_TTL).expect("create cache");
-        cached
-            .save_to_file(&cache_file)
-            .expect("save version list cache");
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock modrinth server");
+        let addr = listener.local_addr().expect("get local addr");
+        let resp_body = sample_json.to_string();
 
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .build()
-            .expect("create test client");
-        let loaded = ProjectVersion::fetch_list_with_cache(
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.expect("accept conn");
+            let (req_line, _) = read_http_post(&mut stream).await;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                resp_body.len(),
+                resp_body
+            );
+            stream
+                .write_all(resp.as_bytes())
+                .await
+                .expect("write mock response");
+            req_line
+        });
+
+        let client = no_proxy_client();
+        let base_url = format!("http://{addr}/v2");
+        let loaded = ProjectVersion::fetch_list_with_base_url(
             &client,
             "AANobbMI",
             &["fabric"],
             &["1.20.1"],
-            temp.path(),
-            DownloadSource::Official,
-            false,
+            &base_url,
         )
         .await
-        .expect("should load ProjectVersion list from local cache");
+        .expect("should fetch ProjectVersion list from mock server");
+
+        let req_line = server.await.expect("join mock server");
+        let target = req_line
+            .split_whitespace()
+            .nth(1)
+            .expect("request target in request line");
+        let parsed = url::Url::parse(&format!("http://localhost{target}")).expect("parse url");
+        assert_eq!(parsed.path(), "/v2/project/AANobbMI/version");
+        let pairs: HashMap<String, String> = parsed.query_pairs().into_owned().collect();
+        assert_eq!(
+            pairs.get("loaders").map(String::as_str),
+            Some(r#"["fabric"]"#)
+        );
+        assert_eq!(
+            pairs.get("game_versions").map(String::as_str),
+            Some(r#"["1.20.1"]"#)
+        );
         assert_eq!(loaded, versions);
     }
-
     #[test]
     fn test_asset_item_data_from_search_hit() {
         let make_hit = |categories: Vec<&str>, display_categories: Vec<&str>| SearchHit {
@@ -1298,9 +1326,11 @@ mod tests {
             }]
         );
     }
-
     #[tokio::test]
-    async fn test_project_detail_batch_url_from_and_fetch_cache() {
+    async fn test_project_detail_batch_url_from_and_fetch_batch() {
+        use tokio::io::AsyncWriteExt;
+        use tokio::net::TcpListener;
+
         let ids = vec!["AANobbMI".to_string(), "P7dR8mSH".to_string()];
         let batch_url = ProjectDetail::batch_url("https://api.modrinth.com/v2/", &ids);
         assert!(batch_url.starts_with("https://api.modrinth.com/v2/projects?"));
@@ -1342,41 +1372,54 @@ mod tests {
             Some("https://modrinth.com/mod/fabric-api")
         );
 
-        let temp = TempDirGuard::create_in_temp("project_detail_cache")
-            .expect("failed to create temp test dir");
-        let client = reqwest::Client::new();
+        let client = no_proxy_client();
 
-        // Empty slice returns Ok(vec![]) immediately without hitting network or cache.
-        let empty = ProjectDetail::fetch_batch_with_cache(
-            &client,
-            &[],
-            temp.path(),
-            DownloadSource::Official,
-            false,
-        )
-        .await
-        .expect("empty ids should succeed");
+        // Empty slice returns Ok(vec![]) immediately without hitting network.
+        let empty = ProjectDetail::fetch_batch(&client, &[], DownloadSource::Official)
+            .await
+            .expect("empty ids should succeed");
         assert!(empty.is_empty());
 
-        let upstream_url = ProjectDetail::batch_url(MODRINTH_API_BASE_URL, &ids);
-        let cache_file = temp.path().join(key_for_url(&upstream_url));
-        let cached = DiskCached::new(details.clone(), DEFAULT_API_CACHE_TTL).expect("create cache");
-        cached
-            .save_to_file(&cache_file)
-            .expect("save project detail cache");
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock modrinth server");
+        let addr = listener.local_addr().expect("get local addr");
+        let resp_body = serde_json::to_string(&details).expect("serialize details");
 
-        let loaded = ProjectDetail::fetch_batch_with_cache(
-            &client,
-            &ids,
-            temp.path(),
-            DownloadSource::Official,
-            false,
-        )
-        .await
-        .expect("should load ProjectDetail list from local cache");
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.expect("accept conn");
+            let (req_line, _) = read_http_post(&mut stream).await;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                resp_body.len(),
+                resp_body
+            );
+            stream
+                .write_all(resp.as_bytes())
+                .await
+                .expect("write mock response");
+            req_line
+        });
+
+        let base_url = format!("http://{addr}/v2/");
+        let loaded = ProjectDetail::fetch_batch_with_base_url(&client, &ids, &base_url)
+            .await
+            .expect("should fetch ProjectDetail list from mock server");
+
+        let req_line = server.await.expect("join mock server");
+        let target = req_line
+            .split_whitespace()
+            .nth(1)
+            .expect("request target in request line");
+        let parsed = url::Url::parse(&format!("http://localhost{target}")).expect("parse url");
+        assert_eq!(parsed.path(), "/v2/projects");
+        let pairs: HashMap<String, String> = parsed.query_pairs().into_owned().collect();
+        assert_eq!(
+            pairs.get("ids").map(String::as_str),
+            Some(r#"["AANobbMI","P7dR8mSH"]"#)
+        );
         assert_eq!(loaded, details);
     }
-
     #[test]
     fn test_modrinth_website_url() {
         assert_eq!(
@@ -1397,11 +1440,6 @@ mod tests {
             Some("https://modrinth.com/shader/bsl-shaders")
         );
         assert_eq!(modrinth_website_url(ProjectType::Mod, "  ", ""), None);
-    }
-
-    #[test]
-    fn test_default_api_cache_ttl() {
-        assert_eq!(DEFAULT_API_CACHE_TTL, Duration::from_secs(900));
     }
 
     #[test]
@@ -1430,20 +1468,18 @@ mod tests {
         detail.id = "".to_string();
         assert_eq!(detail.website_url(), None);
     }
-
     #[tokio::test]
     async fn test_project_detail_fetch_batch_dedup_filter_and_chunking() {
-        let temp =
-            TempDirGuard::create_in_temp("project_detail_chunked").expect("create temp test dir");
-        let client = reqwest::Client::new();
+        use tokio::io::AsyncWriteExt;
+        use tokio::net::TcpListener;
+
+        let client = no_proxy_client();
 
         // Whitespace-only IDs return empty immediately without hitting network.
-        let blank = ProjectDetail::fetch_batch_with_cache(
+        let blank = ProjectDetail::fetch_batch(
             &client,
             &["  ".to_string(), "\t".to_string()],
-            temp.path(),
             DownloadSource::Official,
-            false,
         )
         .await
         .expect("blank ids should succeed");
@@ -1457,8 +1493,8 @@ mod tests {
         input_ids.push("   ".to_string());
         input_ids.push("id103".to_string());
 
-        let chunk1 = &sorted_ids[..100];
-        let chunk2 = &sorted_ids[100..];
+        let chunk1: Vec<String> = sorted_ids[..100].to_vec();
+        let chunk2: Vec<String> = sorted_ids[100..].to_vec();
 
         let make_detail = |id: &str| ProjectDetail {
             id: id.to_string(),
@@ -1471,28 +1507,58 @@ mod tests {
             downloads: 10,
         };
 
-        for (chunk, sample_id) in [(chunk1, "id001"), (chunk2, "id103")] {
-            let upstream_url = ProjectDetail::batch_url(MODRINTH_API_BASE_URL, chunk);
-            let cache_file = temp.path().join(key_for_url(&upstream_url));
-            DiskCached::new(vec![make_detail(sample_id)], DEFAULT_API_CACHE_TTL)
-                .expect("create chunk cache")
-                .save_to_file(&cache_file)
-                .expect("save chunk cache");
-        }
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock modrinth server");
+        let addr = listener.local_addr().expect("get local addr");
 
-        let loaded = ProjectDetail::fetch_batch_with_cache(
-            &client,
-            &input_ids,
-            temp.path(),
-            DownloadSource::Official,
-            false,
-        )
-        .await
-        .expect("should load chunked project details from cache");
+        let resp_bodies = [
+            serde_json::to_string(&vec![make_detail("id001")]).expect("serialize chunk1"),
+            serde_json::to_string(&vec![make_detail("id103")]).expect("serialize chunk2"),
+        ];
+
+        let server = tokio::spawn(async move {
+            let mut captured_ids = Vec::new();
+            for body in resp_bodies {
+                let (mut stream, _) = listener.accept().await.expect("accept conn");
+                let (req_line, _) = read_http_post(&mut stream).await;
+                let target = req_line
+                    .split_whitespace()
+                    .nth(1)
+                    .expect("request target in request line");
+                let parsed =
+                    url::Url::parse(&format!("http://localhost{target}")).expect("parse url");
+                assert_eq!(parsed.path(), "/v2/projects");
+                let pairs: HashMap<String, String> = parsed.query_pairs().into_owned().collect();
+                let ids_json = pairs.get("ids").expect("ids query param");
+                let req_ids: Vec<String> =
+                    serde_json::from_str(ids_json).expect("parse ids query json");
+                captured_ids.push(req_ids);
+
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                stream
+                    .write_all(resp.as_bytes())
+                    .await
+                    .expect("write mock chunk response");
+            }
+            captured_ids
+        });
+
+        let base_url = format!("http://{addr}/v2");
+        let loaded = ProjectDetail::fetch_batch_with_base_url(&client, &input_ids, &base_url)
+            .await
+            .expect("should fetch chunked project details from mock server");
+
+        let captured_ids = server.await.expect("join mock server");
+        assert_eq!(captured_ids, vec![chunk1, chunk2]);
+
         let loaded_ids: Vec<&str> = loaded.iter().map(|d| d.id.as_str()).collect();
         assert_eq!(loaded_ids, vec!["id001", "id103"]);
     }
-
     async fn read_http_post(stream: &mut tokio::net::TcpStream) -> (String, Vec<u8>) {
         use tokio::io::AsyncReadExt;
 

@@ -109,7 +109,6 @@ async fn check_modrinth_updates(
     items: &[(&ModEntry, &ModRemoteInfo)],
     loaders: &[&str],
     game_version: &str,
-    cache_dir: &Path,
     download_source: DownloadSource,
 ) -> Result<HashMap<String, ModUpdate>> {
     if items.is_empty() {
@@ -145,14 +144,12 @@ async fn check_modrinth_updates(
 
     // Handle mods that are not compatible with the channel.
     for (entry, info) in fallback {
-        let versions = match modrinth::ProjectVersion::fetch_list_with_cache(
+        let versions = match modrinth::ProjectVersion::fetch_list(
             client,
             &info.project_id,
             loaders,
             &[game_version],
-            cache_dir,
             download_source,
-            true,
         )
         .await
         {
@@ -304,7 +301,6 @@ pub async fn check_mod_updates(
     remote_info: &HashMap<String, ModRemoteInfo>,
     game_version: &str,
     mod_loader: ModLoader,
-    cache_dir: &Path,
     download_source: DownloadSource,
 ) -> Result<HashMap<String, ModUpdate>> {
     if update_loaders(mod_loader).is_empty() || entries.is_empty() || game_version.trim().is_empty()
@@ -337,7 +333,6 @@ pub async fn check_mod_updates(
             &modrinth_items,
             loaders,
             game_version,
-            cache_dir,
             download_source,
         ),
         check_curseforge_updates(client, &cf_items, loaders, game_version),
@@ -862,7 +857,6 @@ mod tests {
         );
 
         let client = reqwest::Client::new();
-        let cache_dir = temp.path().join("cache");
 
         // Vanilla loader returns empty immediately.
         let vanilla = check_mod_updates(
@@ -871,7 +865,6 @@ mod tests {
             &remote_info,
             "1.21.1",
             ModLoader::Vanilla,
-            &cache_dir,
             DownloadSource::Official,
         )
         .await
@@ -885,7 +878,6 @@ mod tests {
             &remote_info,
             "1.21.1",
             ModLoader::Fabric,
-            &cache_dir,
             DownloadSource::Official,
         )
         .await
@@ -899,7 +891,6 @@ mod tests {
             &remote_info,
             "   ",
             ModLoader::Fabric,
-            &cache_dir,
             DownloadSource::Official,
         )
         .await
@@ -913,7 +904,6 @@ mod tests {
             &HashMap::new(),
             "1.21.1",
             ModLoader::Fabric,
-            &cache_dir,
             DownloadSource::Official,
         )
         .await

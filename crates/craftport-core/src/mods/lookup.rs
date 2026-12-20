@@ -62,9 +62,8 @@ fn save_cached(cache_dir: &Path, sha1: &str, data: Option<ModRemoteInfo>, ttl: D
 async fn lookup_modrinth(
     client: &reqwest::Client,
     hashes: &[String],
-    cache_dir: &Path,
+
     download_source: DownloadSource,
-    force_refresh: bool,
 ) -> Option<HashMap<String, ModRemoteInfo>> {
     if hashes.is_empty() {
         return Some(HashMap::new());
@@ -83,21 +82,14 @@ async fn lookup_modrinth(
     }
 
     let project_ids: Vec<String> = versions.values().map(|v| v.project_id.clone()).collect();
-    let details = match modrinth::ProjectDetail::fetch_batch_with_cache(
-        client,
-        &project_ids,
-        cache_dir,
-        download_source,
-        force_refresh,
-    )
-    .await
-    {
-        Ok(details) => details,
-        Err(err) => {
-            warn!("Failed to fetch Modrinth project details: {err}");
-            return None;
-        }
-    };
+    let details =
+        match modrinth::ProjectDetail::fetch_batch(client, &project_ids, download_source).await {
+            Ok(details) => details,
+            Err(err) => {
+                warn!("Failed to fetch Modrinth project details: {err}");
+                return None;
+            }
+        };
 
     let details_by_id: HashMap<&str, &modrinth::ProjectDetail> =
         details.iter().map(|d| (d.id.as_str(), d)).collect();
@@ -146,8 +138,6 @@ struct CurseForgeLookup {
 async fn lookup_curseforge(
     client: &reqwest::Client,
     items: &[(String, PathBuf)],
-    cache_dir: &Path,
-    force_refresh: bool,
 ) -> CurseForgeLookup {
     if items.is_empty() {
         return CurseForgeLookup::default();
@@ -208,14 +198,7 @@ async fn lookup_curseforge(
     }
 
     let mod_ids: Vec<u64> = matches.values().map(|m| m.id).collect();
-    let projects = match curseforge::fetch_projects_batch_with_cache(
-        client,
-        &mod_ids,
-        cache_dir,
-        force_refresh,
-    )
-    .await
-    {
+    let projects = match curseforge::fetch_projects_batch(client, &mod_ids).await {
         Ok(projects) => projects,
         Err(err) => {
             warn!("Failed to fetch CurseForge project details: {err}");
@@ -360,14 +343,7 @@ pub async fn resolve_mods_metadata(
 
         let modrinth_hashes: Vec<String> =
             scan.pending.iter().map(|(sha1, _)| sha1.clone()).collect();
-        let modrinth_res = lookup_modrinth(
-            client,
-            &modrinth_hashes,
-            cache_dir,
-            download_source,
-            force_refresh,
-        )
-        .await;
+        let modrinth_res = lookup_modrinth(client, &modrinth_hashes, download_source).await;
 
         let modrinth_ok = modrinth_res.is_some();
         if let Some(found) = modrinth_res {
@@ -384,7 +360,7 @@ pub async fn resolve_mods_metadata(
             .cloned()
             .collect();
 
-        let cf_res = lookup_curseforge(client, &cf_pending, cache_dir, force_refresh).await;
+        let cf_res = lookup_curseforge(client, &cf_pending).await;
 
         for (sha1, info) in cf_res.matched {
             to_cache.push((sha1.clone(), Some(info.clone()), FOUND_CACHE_TTL));

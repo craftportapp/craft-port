@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 The Craft Port Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::{collections::HashMap, path::Path};
+use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 use tracing::warn;
@@ -9,7 +9,7 @@ use tracing::warn;
 use crate::{
     MinecraftError, ModpackFile, ModpackFileSource, ModpackLoader, ModpackManifest, ProjectHost,
     ProjectType, ResolvedModpackFile, Result,
-    curseforge::{self, ModFile, ModInfo},
+    curseforge::{self, CURSEFORGE_API_BASE_URL, ModFile, ModInfo},
     modpack::{
         ManualDownloadReason, ManualModpackFile, ModpackResolution, normalize_relative_path,
     },
@@ -227,7 +227,14 @@ impl TryFrom<CfpackManifest> for ModpackManifest {
 pub async fn resolve_files(
     entries: &[CfpackFile],
     client: &reqwest::Client,
-    cache_dir: &Path,
+) -> Result<ModpackResolution> {
+    resolve_files_with_base_url(entries, client, CURSEFORGE_API_BASE_URL).await
+}
+
+pub(crate) async fn resolve_files_with_base_url(
+    entries: &[CfpackFile],
+    client: &reqwest::Client,
+    base_url: &str,
 ) -> Result<ModpackResolution> {
     if entries.is_empty() {
         return Ok(ModpackResolution::default());
@@ -237,8 +244,8 @@ pub async fn resolve_files(
     let project_ids: Vec<u64> = entries.iter().map(|e| e.project_id).collect();
 
     let (files, mods) = tokio::try_join!(
-        curseforge::fetch_files_batch_with_cache(client, &file_ids, cache_dir, false),
-        curseforge::fetch_projects_batch_with_cache(client, &project_ids, cache_dir, false),
+        curseforge::fetch_files_batch_with_base_url(client, &file_ids, base_url),
+        curseforge::fetch_projects_batch_with_base_url(client, &project_ids, base_url),
     )?;
 
     let files_map: HashMap<u64, ModFile> = files.into_iter().map(|f| (f.id, f)).collect();
@@ -321,13 +328,9 @@ pub async fn resolve_files(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use craftport_common::{
-        cache::disk::{DiskCached, key_for_url},
-        fs::TempDirGuard,
-        test_util::TempEnv,
-    };
+    use craftport_common::test_util::TempEnv;
 
-    use crate::curseforge::{CURSEFORGE_API_BASE_URL, DEFAULT_API_CACHE_TTL, FileHash};
+    use crate::curseforge::FileHash;
 
     #[derive(Serialize, Deserialize)]
     struct TestDataResponse<T> {
@@ -405,20 +408,103 @@ mod tests {
         }
     }
 
-    fn write_batch_cache<T: Serialize + serde::de::DeserializeOwned>(
-        cache_dir: &Path,
-        endpoint: &str,
-        body: &serde_json::Value,
-        data: Vec<T>,
-    ) {
-        let url = format!("{CURSEFORGE_API_BASE_URL}/{endpoint}");
-        let cache_seed = format!("POST:{url}:{body}");
-        let cache_file = cache_dir.join(key_for_url(&cache_seed));
-        let resp = TestDataResponse { data };
-        DiskCached::new(resp, DEFAULT_API_CACHE_TTL)
-            .expect("create batch cache entry")
-            .save_to_file(&cache_file)
-            .expect("save batch cache entry");
+    async fn read_http_post(stream: &mut tokio::net::TcpStream) -> (String, Vec<u8>) {
+        use tokio::io::AsyncReadExt;
+
+        let mut buf = Vec::new();
+        let mut tmp = [0u8; 4096];
+        let header_end = loop {
+            let n = stream.read(&mut tmp).await.expect("read http headers");
+            assert!(n > 0, "unexpected EOF before header end");
+            buf.extend_from_slice(&tmp[..n]);
+            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                break pos + 4;
+            }
+        };
+
+        let header_str = String::from_utf8(buf[..header_end].to_vec()).expect("utf8 headers");
+        let mut lines = header_str.split("\r\n");
+        let request_line = lines.next().expect("request line").to_string();
+
+        let mut content_length = 0usize;
+        for line in lines {
+            if let Some((name, value)) = line.split_once(':')
+                && name.trim().eq_ignore_ascii_case("content-length")
+            {
+                content_length = value.trim().parse().expect("valid content-length");
+            }
+        }
+
+        let mut body = buf[header_end..].to_vec();
+        while body.len() < content_length {
+            let n = stream.read(&mut tmp).await.expect("read http body");
+            assert!(n > 0, "unexpected EOF before body end");
+            body.extend_from_slice(&tmp[..n]);
+        }
+        body.truncate(content_length);
+
+        (request_line, body)
+    }
+
+    async fn spawn_mock_cf_batch_server(
+        expected_file_ids: serde_json::Value,
+        files_data: Vec<ModFile>,
+        expected_mod_ids: serde_json::Value,
+        mods_data: Vec<ModInfo>,
+    ) -> (String, tokio::task::JoinHandle<()>) {
+        use tokio::io::AsyncWriteExt;
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock cfpack server");
+        let addr = listener.local_addr().expect("get local addr");
+
+        let files_payload =
+            serde_json::to_string(&TestDataResponse { data: files_data }).expect("serialize files");
+        let mods_payload =
+            serde_json::to_string(&TestDataResponse { data: mods_data }).expect("serialize mods");
+
+        let handle = tokio::spawn(async move {
+            let mut saw_files = false;
+            let mut saw_mods = false;
+
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().await.expect("accept conn");
+                let (req_line, body) = read_http_post(&mut stream).await;
+                let parsed: serde_json::Value =
+                    serde_json::from_slice(&body).expect("parse request json");
+
+                let payload = match req_line.as_str() {
+                    "POST /v1/mods/files HTTP/1.1" => {
+                        assert_eq!(parsed, expected_file_ids);
+                        saw_files = true;
+                        &files_payload
+                    }
+                    "POST /v1/mods HTTP/1.1" => {
+                        assert_eq!(parsed, expected_mod_ids);
+                        saw_mods = true;
+                        &mods_payload
+                    }
+                    other => panic!("unexpected request line: {other}"),
+                };
+
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    payload.len(),
+                    payload
+                );
+                stream
+                    .write_all(resp.as_bytes())
+                    .await
+                    .expect("write mock cfpack response");
+            }
+
+            assert!(saw_files, "expected POST /v1/mods/files");
+            assert!(saw_mods, "expected POST /v1/mods");
+        });
+
+        (format!("http://{addr}/v1"), handle)
     }
 
     #[test]
@@ -695,10 +781,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_cfpack_resolve_files_from_cache() {
+    async fn test_cfpack_resolve_files() {
         let mut env = TempEnv::lock().await;
-        let temp =
-            TempDirGuard::create_in_temp("resolve_files").expect("failed to create temp test dir");
         let client = reqwest::Client::builder()
             .no_proxy()
             .build()
@@ -706,7 +790,7 @@ mod tests {
 
         // Empty input returns empty resolution immediately even without an API key
         env.remove("CURSEFORGE_API_KEY");
-        let empty = resolve_files(&[], &client, temp.path())
+        let empty = resolve_files(&[], &client)
             .await
             .expect("empty entries should succeed without API key");
         assert_eq!(empty, ModpackResolution::default());
@@ -758,10 +842,8 @@ mod tests {
             },
         ];
 
-        write_batch_cache(
-            temp.path(),
-            "mods/files",
-            &serde_json::json!({ "fileIds": [100_u64, 200, 300, 400, 500, 600, 700] }),
+        let (base_url, server) = spawn_mock_cf_batch_server(
+            serde_json::json!({ "fileIds": [100_u64, 200, 300, 400, 500, 600, 700] }),
             vec![
                 sample_mod_file(
                     100,
@@ -794,12 +876,7 @@ mod tests {
                 sample_mod_file(500, 50, "restricted.jar", None, Some("sha1_res")),
                 sample_mod_file(600, 60, "blank_url.zip", Some("   "), None),
             ],
-        );
-
-        write_batch_cache(
-            temp.path(),
-            "mods",
-            &serde_json::json!({ "modIds": [10_u64, 20, 30, 40, 50, 60, 70] }),
+            serde_json::json!({ "modIds": [10_u64, 20, 30, 40, 50, 60, 70] }),
             vec![
                 sample_mod_info(10, Some(6), "JEI"),
                 sample_mod_info(20, Some(12), "Faithful"),
@@ -809,11 +886,13 @@ mod tests {
                 sample_mod_info(60, Some(12), "Blank URL Pack"),
                 sample_mod_info(70, Some(6552), "Deleted Shader"),
             ],
-        );
+        )
+        .await;
 
-        let resolution = resolve_files(&entries, &client, temp.path())
+        let resolution = resolve_files_with_base_url(&entries, &client, &base_url)
             .await
-            .expect("cached cfpack files should resolve");
+            .expect("mocked cfpack files should resolve");
+        server.await.expect("join mock server");
 
         assert_eq!(
             resolution.files,
@@ -901,8 +980,6 @@ mod tests {
 
         // Zero file_length from CurseForge metadata maps to file_length: None
         {
-            let zero_temp = TempDirGuard::create_in_temp("resolve_zero_len")
-                .expect("failed to create temp test dir");
             let zero_entries = vec![CfpackFile {
                 project_id: 88,
                 file_id: 888,
@@ -911,22 +988,18 @@ mod tests {
             let mut zero_file = sample_mod_file(888, 88, "zero.jar", None, Some("sha1_zero"));
             zero_file.file_length = 0;
 
-            write_batch_cache(
-                zero_temp.path(),
-                "mods/files",
-                &serde_json::json!({ "fileIds": [888_u64] }),
+            let (zero_base_url, zero_server) = spawn_mock_cf_batch_server(
+                serde_json::json!({ "fileIds": [888_u64] }),
                 vec![zero_file],
-            );
-            write_batch_cache(
-                zero_temp.path(),
-                "mods",
-                &serde_json::json!({ "modIds": [88_u64] }),
+                serde_json::json!({ "modIds": [88_u64] }),
                 vec![sample_mod_info(88, Some(6), "Zero Length Mod")],
-            );
+            )
+            .await;
 
-            let zero_res = resolve_files(&zero_entries, &client, zero_temp.path())
+            let zero_res = resolve_files_with_base_url(&zero_entries, &client, &zero_base_url)
                 .await
                 .expect("zero-length restricted file should resolve as manual");
+            zero_server.await.expect("join zero-length mock server");
             assert_eq!(zero_res.manual_files.len(), 1);
             assert_eq!(zero_res.manual_files[0].file_length, None);
             assert_eq!(zero_res.manual_files[0].sha1.as_deref(), Some("sha1_zero"));
@@ -935,18 +1008,14 @@ mod tests {
 
         // Unsafe file_name returned by API (containing path traversal or subdirectory) is rejected
         for unsafe_name in ["../evil.jar", "sub/nested.jar"] {
-            let unsafe_temp = TempDirGuard::create_in_temp("resolve_unsafe_name")
-                .expect("failed to create temp test dir");
             let unsafe_entries = vec![CfpackFile {
                 project_id: 99,
                 file_id: 999,
                 required: true,
             }];
 
-            write_batch_cache(
-                unsafe_temp.path(),
-                "mods/files",
-                &serde_json::json!({ "fileIds": [999_u64] }),
+            let (unsafe_base_url, unsafe_server) = spawn_mock_cf_batch_server(
+                serde_json::json!({ "fileIds": [999_u64] }),
                 vec![sample_mod_file(
                     999,
                     99,
@@ -954,17 +1023,15 @@ mod tests {
                     Some("https://edge.forgecdn.net/files/999/mod.jar"),
                     None,
                 )],
-            );
-            write_batch_cache(
-                unsafe_temp.path(),
-                "mods",
-                &serde_json::json!({ "modIds": [99_u64] }),
+                serde_json::json!({ "modIds": [99_u64] }),
                 vec![sample_mod_info(99, Some(6), "Bad File")],
-            );
+            )
+            .await;
 
-            let err = resolve_files(&unsafe_entries, &client, unsafe_temp.path())
+            let err = resolve_files_with_base_url(&unsafe_entries, &client, &unsafe_base_url)
                 .await
                 .expect_err("unsafe CurseForge file_name should be rejected");
+            unsafe_server.await.expect("join unsafe-name mock server");
             assert!(matches!(
                 err,
                 MinecraftError::ModpackUnsafePath { ref path } if path == unsafe_name

@@ -22,6 +22,7 @@ use crate::Result;
 use crate::cfpack::CFPACK_MANIFEST_FILE;
 use crate::cfpack::CfpackFile;
 use crate::cfpack::CfpackManifest;
+use crate::curseforge::CURSEFORGE_API_BASE_URL;
 use crate::download::DownloadTask;
 use crate::mrpack::MRPACK_INDEX_FILE;
 use crate::mrpack::MrpackIndex;
@@ -315,8 +316,17 @@ impl ModpackManifest {
     pub async fn resolve_files(
         &self,
         client: &reqwest::Client,
-        cache_dir: &Path,
         include_optional: bool,
+    ) -> Result<ModpackResolution> {
+        self.resolve_files_with_base_url(client, include_optional, CURSEFORGE_API_BASE_URL)
+            .await
+    }
+
+    async fn resolve_files_with_base_url(
+        &self,
+        client: &reqwest::Client,
+        include_optional: bool,
+        base_url: &str,
     ) -> Result<ModpackResolution> {
         let mut resolution = ModpackResolution::default();
         let mut cf_entries = Vec::new();
@@ -377,7 +387,7 @@ impl ModpackManifest {
 
         if !cf_entries.is_empty() {
             let cf_resolution =
-                crate::cfpack::resolve_files(&cf_entries, client, cache_dir).await?;
+                crate::cfpack::resolve_files_with_base_url(&cf_entries, client, base_url).await?;
             resolution.files.extend(cf_resolution.files);
             resolution.manual_files.extend(cf_resolution.manual_files);
         }
@@ -426,11 +436,7 @@ pub fn normalize_relative_path(raw: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use craftport_common::{
-        cache::disk::{DiskCached, key_for_url},
-        fs::TempDirGuard,
-        test_util::TempEnv,
-    };
+    use craftport_common::{fs::TempDirGuard, test_util::TempEnv};
     use zip::ZipWriter;
     use zip::write::SimpleFileOptions;
 
@@ -821,9 +827,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_modpack_manifest_resolve_files_mixed_and_optional() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
         let mut env = TempEnv::lock().await;
-        let temp =
-            TempDirGuard::create_in_temp("resolve_mixed").expect("failed to create temp test dir");
         let client = reqwest::Client::builder()
             .no_proxy()
             .build()
@@ -890,7 +897,7 @@ mod tests {
 
         env.remove("CURSEFORGE_API_KEY");
         let req_only = direct_manifest
-            .resolve_files(&client, temp.path(), false)
+            .resolve_files(&client, false)
             .await
             .expect("direct-only manifest should resolve without API key");
         assert!(!req_only.has_manual_files());
@@ -902,7 +909,7 @@ mod tests {
         );
 
         let with_opt = direct_manifest
-            .resolve_files(&client, temp.path(), true)
+            .resolve_files(&client, true)
             .await
             .expect("direct-only manifest with optional should resolve without API key");
         assert_eq!(with_opt.files.len(), 2);
@@ -910,22 +917,6 @@ mod tests {
 
         // 2. Mixed Direct + CurseForge manifest with include_optional toggling
         env.set("CURSEFORGE_API_KEY", "test-mixed-key");
-
-        #[derive(serde::Serialize, serde::Deserialize)]
-        struct TestDataResponse<T> {
-            data: T,
-        }
-
-        let write_cache = |endpoint: &str, body: &serde_json::Value, data: serde_json::Value| {
-            let url = format!("{}/{endpoint}", crate::curseforge::CURSEFORGE_API_BASE_URL);
-            let cache_seed = format!("POST:{url}:{body}");
-            let cache_file = temp.path().join(key_for_url(&cache_seed));
-            let resp = TestDataResponse { data };
-            DiskCached::new(resp, crate::curseforge::DEFAULT_API_CACHE_TTL)
-                .expect("create cache entry")
-                .save_to_file(&cache_file)
-                .expect("save cache entry");
-        };
 
         let req_mod_file = serde_json::json!({
             "id": 1001,
@@ -956,29 +947,84 @@ mod tests {
             "name": "Manual Resource Pack"
         });
 
-        // Cache for include_optional = false (only required CF entry 101/1001)
-        write_cache(
-            "mods/files",
-            &serde_json::json!({ "fileIds": [1001_u64] }),
-            serde_json::json!([req_mod_file]),
-        );
-        write_cache(
-            "mods",
-            &serde_json::json!({ "modIds": [101_u64] }),
-            serde_json::json!([req_mod_info]),
-        );
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock modpack server");
+        let addr = listener.local_addr().expect("get local addr");
 
-        // Cache for include_optional = true (both 101/1001 and 102/1002)
-        write_cache(
-            "mods/files",
-            &serde_json::json!({ "fileIds": [1001_u64, 1002] }),
-            serde_json::json!([req_mod_file, opt_manual_file]),
-        );
-        write_cache(
-            "mods",
-            &serde_json::json!({ "modIds": [101_u64, 102] }),
-            serde_json::json!([req_mod_info, opt_mod_info]),
-        );
+        let server = tokio::spawn(async move {
+            for _ in 0..4 {
+                let (mut stream, _) = listener.accept().await.expect("accept conn");
+                let mut buf = Vec::new();
+                let mut tmp = [0u8; 4096];
+                let header_end = loop {
+                    let n = stream.read(&mut tmp).await.expect("read headers");
+                    assert!(n > 0, "unexpected EOF before header end");
+                    buf.extend_from_slice(&tmp[..n]);
+                    if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break pos + 4;
+                    }
+                };
+                let header_str =
+                    String::from_utf8(buf[..header_end].to_vec()).expect("utf8 headers");
+                let mut lines = header_str.split("\r\n");
+                let req_line = lines.next().expect("request line").to_string();
+                let mut content_length = 0usize;
+                for line in lines {
+                    if let Some((name, value)) = line.split_once(':')
+                        && name.trim().eq_ignore_ascii_case("content-length")
+                    {
+                        content_length = value.trim().parse().expect("valid content-length");
+                    }
+                }
+                let mut body = buf[header_end..].to_vec();
+                while body.len() < content_length {
+                    let n = stream.read(&mut tmp).await.expect("read body");
+                    assert!(n > 0, "unexpected EOF before body end");
+                    body.extend_from_slice(&tmp[..n]);
+                }
+                body.truncate(content_length);
+                let parsed: serde_json::Value =
+                    serde_json::from_slice(&body).expect("parse request json");
+
+                let data = match req_line.as_str() {
+                    "POST /v1/mods/files HTTP/1.1"
+                        if parsed == serde_json::json!({ "fileIds": [1001_u64] }) =>
+                    {
+                        serde_json::json!({ "data": [req_mod_file] })
+                    }
+                    "POST /v1/mods HTTP/1.1"
+                        if parsed == serde_json::json!({ "modIds": [101_u64] }) =>
+                    {
+                        serde_json::json!({ "data": [req_mod_info] })
+                    }
+                    "POST /v1/mods/files HTTP/1.1"
+                        if parsed == serde_json::json!({ "fileIds": [1001_u64, 1002] }) =>
+                    {
+                        serde_json::json!({ "data": [req_mod_file, opt_manual_file] })
+                    }
+                    "POST /v1/mods HTTP/1.1"
+                        if parsed == serde_json::json!({ "modIds": [101_u64, 102] }) =>
+                    {
+                        serde_json::json!({ "data": [req_mod_info, opt_mod_info] })
+                    }
+                    other => panic!("unexpected request: {other} body={parsed}"),
+                };
+
+                let payload = data.to_string();
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    payload.len(),
+                    payload
+                );
+                stream
+                    .write_all(resp.as_bytes())
+                    .await
+                    .expect("write mock modpack response");
+            }
+        });
+
+        let base_url = format!("http://{addr}/v1");
 
         let mixed_manifest = ModpackManifest {
             host: ProjectHost::CurseForge,
@@ -1019,7 +1065,7 @@ mod tests {
         };
 
         let req_res = mixed_manifest
-            .resolve_files(&client, temp.path(), false)
+            .resolve_files_with_base_url(&client, false, &base_url)
             .await
             .expect("required mixed entries should resolve");
         assert!(!req_res.has_manual_files());
@@ -1045,9 +1091,10 @@ mod tests {
         );
 
         let all_res = mixed_manifest
-            .resolve_files(&client, temp.path(), true)
+            .resolve_files_with_base_url(&client, true, &base_url)
             .await
             .expect("all mixed entries should resolve");
+        server.await.expect("join mock modpack server");
         assert_eq!(all_res.files.len(), 2);
         assert!(all_res.has_manual_files());
         assert_eq!(

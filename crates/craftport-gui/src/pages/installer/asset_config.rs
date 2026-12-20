@@ -101,7 +101,6 @@ pub struct AssetConfigPage {
     mgr: Arc<SharedState<InstanceManager>>,
     config: Arc<SharedState<LauncherConfig>>,
     client: reqwest::Client,
-    cache_dir: PathBuf,
 
     item: Option<AssetItemData>,
     all_versions: Vec<AssetVersion>,
@@ -279,19 +278,13 @@ impl AssetConfigPage {
         self.is_loading = true;
 
         let client = self.client.clone();
-        let cache_dir = self.cache_dir.clone();
+
         let download_source = self.config.read().download_source;
 
         sender.oneshot_command(async move {
-            let result = super::fetch_asset_versions(
-                &client,
-                item.host,
-                &item.project_id,
-                &cache_dir,
-                download_source,
-                false,
-            )
-            .await;
+            let result =
+                super::fetch_asset_versions(&client, item.host, &item.project_id, download_source)
+                    .await;
 
             AssetConfigCmdOutput::VersionsLoaded { request_id, result }
         });
@@ -422,19 +415,11 @@ impl AssetConfigPage {
         let ids: Vec<String> = deps.iter().map(|d| d.project_id.clone()).collect();
 
         let client = self.client.clone();
-        let cache_dir = self.cache_dir.clone();
+
         let download_source = self.config.read().download_source;
 
         sender.oneshot_command(async move {
-            let map = match super::fetch_project_details(
-                &client,
-                host,
-                &ids,
-                &cache_dir,
-                download_source,
-                false,
-            )
-            .await
+            let map = match super::fetch_project_details(&client, host, &ids, download_source).await
             {
                 Ok(m) => m,
                 Err(e) => {
@@ -656,7 +641,7 @@ impl Component for AssetConfigPage {
             mgr: init.mgr,
             config: init.config,
             client: init.client,
-            cache_dir: init.cache_dir,
+
             item: None,
             all_versions: Vec::new(),
             is_auto_matched: false,

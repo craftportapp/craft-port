@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 The Craft Port Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::{collections::HashMap, path::Path, time::Duration};
+use std::collections::HashMap;
 
 use craftport_common::keyring::CachedSecret;
 use serde::{Deserialize, Serialize};
@@ -13,7 +13,6 @@ use crate::{
 
 pub const CURSEFORGE_API_BASE_URL: &str = "https://api.curseforge.com/v1";
 pub const MINECRAFT_GAME_ID: u32 = 432;
-pub const DEFAULT_API_CACHE_TTL: Duration = Duration::from_secs(900);
 pub const CURSEFORGE_API_KEY: Option<&'static str> = option_env!("CURSEFORGE_API_KEY");
 
 pub static CF_API_KEY: CachedSecret = CachedSecret::new(
@@ -425,13 +424,28 @@ impl ModFile {
     const FILES_PAGE_SIZE: u32 = 50;
     const MAX_FILE_PAGES: u32 = 20;
 
-    pub async fn fetch_list_with_cache(
+    pub async fn fetch_list(
         client: &reqwest::Client,
         mod_id: u64,
         game_version: Option<&str>,
         loader: Option<&str>,
-        cache_dir: &Path,
-        force_refresh: bool,
+    ) -> Result<Vec<Self>> {
+        Self::fetch_list_with_base_url(
+            client,
+            mod_id,
+            game_version,
+            loader,
+            CURSEFORGE_API_BASE_URL,
+        )
+        .await
+    }
+
+    async fn fetch_list_with_base_url(
+        client: &reqwest::Client,
+        mod_id: u64,
+        game_version: Option<&str>,
+        loader: Option<&str>,
+        base_url: &str,
     ) -> Result<Vec<Self>> {
         let api_key = require_api_key()?;
         let mut all_files = Vec::new();
@@ -441,7 +455,7 @@ impl ModFile {
             .take(Self::MAX_FILE_PAGES as usize)
         {
             let url = Self::list_url(
-                CURSEFORGE_API_BASE_URL,
+                base_url,
                 mod_id,
                 game_version,
                 loader,
@@ -451,16 +465,12 @@ impl ModFile {
             let req = client
                 .get(&url)
                 .header("x-api-key", &api_key)
-                .header(reqwest::header::ACCEPT, "application/json");
+                .header(reqwest::header::ACCEPT, "application/json")
+                .send()
+                .await?
+                .error_for_status()?;
 
-            let resp: ModFilesResponse = craftport_common::cache::disk::fetch_request(
-                req,
-                &url,
-                cache_dir,
-                DEFAULT_API_CACHE_TTL,
-                force_refresh,
-            )
-            .await?;
+            let resp: ModFilesResponse = req.json().await?;
 
             let count = resp.data.len();
             if count == 0 {
@@ -590,11 +600,17 @@ struct DataResponse<T> {
     data: T,
 }
 
-pub async fn fetch_projects_batch_with_cache(
+pub async fn fetch_projects_batch(
     client: &reqwest::Client,
     mod_ids: &[u64],
-    cache_dir: &Path,
-    force_refresh: bool,
+) -> Result<Vec<ModInfo>> {
+    fetch_projects_batch_with_base_url(client, mod_ids, CURSEFORGE_API_BASE_URL).await
+}
+
+pub(crate) async fn fetch_projects_batch_with_base_url(
+    client: &reqwest::Client,
+    mod_ids: &[u64],
+    base_url: &str,
 ) -> Result<Vec<ModInfo>> {
     if mod_ids.is_empty() {
         return Ok(Vec::new());
@@ -605,26 +621,21 @@ pub async fn fetch_projects_batch_with_cache(
     unique_ids.sort_unstable();
     unique_ids.dedup();
 
-    let url = format!("{CURSEFORGE_API_BASE_URL}/mods");
+    let url = format!("{base_url}/mods");
     let mut results = Vec::with_capacity(unique_ids.len());
 
     for chunk in unique_ids.chunks(BATCH_CHUNK_SIZE) {
         let body = serde_json::json!({"modIds": chunk});
-        let cache_seed = format!("POST:{url}:{body}");
         let req = client
             .post(&url)
             .header("x-api-key", &api_key)
             .header(reqwest::header::ACCEPT, "application/json")
-            .json(&body);
+            .json(&body)
+            .send()
+            .await?
+            .error_for_status()?;
 
-        let resp: DataResponse<Vec<ModInfo>> = craftport_common::cache::disk::fetch_request(
-            req,
-            &cache_seed,
-            cache_dir,
-            DEFAULT_API_CACHE_TTL,
-            force_refresh,
-        )
-        .await?;
+        let resp: DataResponse<Vec<ModInfo>> = req.json().await?;
 
         results.extend(resp.data);
     }
@@ -632,11 +643,14 @@ pub async fn fetch_projects_batch_with_cache(
     Ok(results)
 }
 
-pub async fn fetch_files_batch_with_cache(
+pub async fn fetch_files_batch(client: &reqwest::Client, file_ids: &[u64]) -> Result<Vec<ModFile>> {
+    fetch_files_batch_with_base_url(client, file_ids, CURSEFORGE_API_BASE_URL).await
+}
+
+pub(crate) async fn fetch_files_batch_with_base_url(
     client: &reqwest::Client,
     file_ids: &[u64],
-    cache_dir: &Path,
-    force_refresh: bool,
+    base_url: &str,
 ) -> Result<Vec<ModFile>> {
     if file_ids.is_empty() {
         return Ok(Vec::new());
@@ -647,26 +661,21 @@ pub async fn fetch_files_batch_with_cache(
     unique_ids.sort_unstable();
     unique_ids.dedup();
 
-    let url = format!("{CURSEFORGE_API_BASE_URL}/mods/files");
+    let url = format!("{base_url}/mods/files");
     let mut results = Vec::with_capacity(unique_ids.len());
 
     for chunk in unique_ids.chunks(BATCH_CHUNK_SIZE) {
         let body = serde_json::json!({ "fileIds": chunk });
-        let cache_seed = format!("POST:{url}:{body}");
         let req = client
             .post(&url)
             .header("x-api-key", &api_key)
             .header(reqwest::header::ACCEPT, "application/json")
-            .json(&body);
+            .json(&body)
+            .send()
+            .await?
+            .error_for_status()?;
 
-        let resp: DataResponse<Vec<ModFile>> = craftport_common::cache::disk::fetch_request(
-            req,
-            &cache_seed,
-            cache_dir,
-            DEFAULT_API_CACHE_TTL,
-            force_refresh,
-        )
-        .await?;
+        let resp: DataResponse<Vec<ModFile>> = req.json().await?;
         results.extend(resp.data);
     }
 
@@ -859,15 +868,10 @@ async fn fetch_latest_versions_with_base_url(
 
     Ok(results)
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use craftport_common::{
-        cache::disk::{DiskCached, key_for_url},
-        fs::TempDirGuard,
-        test_util::TempEnv,
-    };
+    use craftport_common::test_util::TempEnv;
     use std::collections::HashMap;
 
     fn sample_mod_info(id: u64, name: &str) -> ModInfo {
@@ -1418,10 +1422,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_mod_file_fetch_list_with_cache_pagination() {
+    async fn test_mod_file_fetch_list_pagination() {
+        use tokio::io::AsyncWriteExt;
+        use tokio::net::TcpListener;
+
         let mut env = TempEnv::lock().await;
-        let temp = TempDirGuard::create_in_temp("files_pagination")
-            .expect("failed to create temp test dir");
         let client = no_proxy_client();
         let mod_id = 238_222_u64;
 
@@ -1430,13 +1435,12 @@ mod tests {
             .is_none()
         {
             env.remove("CURSEFORGE_API_KEY");
-            let err = ModFile::fetch_list_with_cache(
+            let err = ModFile::fetch_list_with_base_url(
                 &client,
                 mod_id,
                 Some("1.21.1"),
                 Some("fabric"),
-                temp.path(),
-                false,
+                "http://127.0.0.1:1",
             )
             .await
             .expect_err("should fail without api key");
@@ -1445,12 +1449,10 @@ mod tests {
 
         env.set("CURSEFORGE_API_KEY", "test-key");
 
-        // Pre-seed two pages: page 0 with 50 files, page 1 with 15 files (total 65)
-        let page0_files: Vec<ModFile> = (1..=50).map(|id| sample_mod_file(id, mod_id)).collect();
-        let page1_files: Vec<ModFile> = (51..=65).map(|id| sample_mod_file(id, mod_id)).collect();
-
+        // Serve two pages: page 0 with 50 files, page 1 with 15 files (total 65),
+        // plus an empty first page for empty_mod_id.
         let page0 = ModFilesResponse {
-            data: page0_files.clone(),
+            data: (1..=50).map(|id| sample_mod_file(id, mod_id)).collect(),
             pagination: Pagination {
                 index: 0,
                 page_size: 50,
@@ -1459,7 +1461,7 @@ mod tests {
             },
         };
         let page1 = ModFilesResponse {
-            data: page1_files.clone(),
+            data: (51..=65).map(|id| sample_mod_file(id, mod_id)).collect(),
             pagination: Pagination {
                 index: 50,
                 page_size: 50,
@@ -1467,47 +1469,6 @@ mod tests {
                 total_count: 65,
             },
         };
-
-        for (index, resp) in [(0_u32, &page0), (50_u32, &page1)] {
-            let url = ModFile::list_url(
-                CURSEFORGE_API_BASE_URL,
-                mod_id,
-                Some("1.21.1"),
-                Some("fabric"),
-                index,
-                ModFile::FILES_PAGE_SIZE,
-            );
-            let cache_file = temp.path().join(key_for_url(&url));
-            DiskCached::new(resp.clone(), DEFAULT_API_CACHE_TTL)
-                .expect("create page cache")
-                .save_to_file(&cache_file)
-                .expect("save page cache");
-        }
-
-        let all = ModFile::fetch_list_with_cache(
-            &client,
-            mod_id,
-            Some("1.21.1"),
-            Some("fabric"),
-            temp.path(),
-            false,
-        )
-        .await
-        .expect("should load paginated files from cache");
-        assert_eq!(all.len(), 65);
-        assert_eq!(all.first().map(|f| f.id), Some(1));
-        assert_eq!(all.last().map(|f| f.id), Some(65));
-
-        // Empty first page stops immediately without fetching further pages
-        let empty_mod_id = 777_u64;
-        let empty_url = ModFile::list_url(
-            CURSEFORGE_API_BASE_URL,
-            empty_mod_id,
-            None,
-            None,
-            0,
-            ModFile::FILES_PAGE_SIZE,
-        );
         let empty_resp = ModFilesResponse {
             data: Vec::new(),
             pagination: Pagination {
@@ -1517,28 +1478,112 @@ mod tests {
                 total_count: 0,
             },
         };
-        DiskCached::new(empty_resp, DEFAULT_API_CACHE_TTL)
-            .expect("create empty page cache")
-            .save_to_file(&temp.path().join(key_for_url(&empty_url)))
-            .expect("save empty page cache");
 
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock curseforge server");
+        let addr = listener.local_addr().expect("get local addr");
+
+        let payloads = [
+            serde_json::to_string(&page0).expect("serialize page0"),
+            serde_json::to_string(&page1).expect("serialize page1"),
+            serde_json::to_string(&empty_resp).expect("serialize empty page"),
+        ];
+
+        let server = tokio::spawn(async move {
+            let mut captured = Vec::new();
+            for payload in payloads {
+                let (mut stream, _) = listener.accept().await.expect("accept conn");
+                let (req_line, headers, _) = read_http_request(&mut stream).await;
+                captured.push((req_line, headers));
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    payload.len(),
+                    payload
+                );
+                stream
+                    .write_all(resp.as_bytes())
+                    .await
+                    .expect("write mock page response");
+            }
+            captured
+        });
+
+        let base_url = format!("http://{addr}/v1");
+        let all = ModFile::fetch_list_with_base_url(
+            &client,
+            mod_id,
+            Some("1.21.1"),
+            Some("fabric"),
+            &base_url,
+        )
+        .await
+        .expect("should fetch paginated files from mock server");
+        assert_eq!(all.len(), 65);
+        assert_eq!(all.first().map(|f| f.id), Some(1));
+        assert_eq!(all.last().map(|f| f.id), Some(65));
+
+        let empty_mod_id = 777_u64;
         let empty_loaded =
-            ModFile::fetch_list_with_cache(&client, empty_mod_id, None, None, temp.path(), false)
+            ModFile::fetch_list_with_base_url(&client, empty_mod_id, None, None, &base_url)
                 .await
                 .expect("empty page should return empty Vec");
         assert!(empty_loaded.is_empty());
+
+        let captured = server.await.expect("join mock server");
+        assert_eq!(captured.len(), 3);
+
+        for (req_idx, (req_line, headers)) in captured.iter().enumerate() {
+            let api_key = headers
+                .iter()
+                .find(|(k, _)| k == "x-api-key")
+                .map(|(_, v)| v.as_str());
+            let accept = headers
+                .iter()
+                .find(|(k, _)| k == "accept")
+                .map(|(_, v)| v.as_str());
+            assert_eq!(api_key, Some("test-key"));
+            assert_eq!(accept, Some("application/json"));
+
+            let target = req_line.split_whitespace().nth(1).expect("request target");
+            let parsed = url::Url::parse(&format!("http://localhost{target}")).expect("parse url");
+            let pairs: HashMap<String, String> = parsed.query_pairs().into_owned().collect();
+
+            match req_idx {
+                0 => {
+                    assert_eq!(parsed.path(), "/v1/mods/238222/files");
+                    assert_eq!(pairs.get("gameVersion").map(String::as_str), Some("1.21.1"));
+                    assert_eq!(pairs.get("modLoaderType").map(String::as_str), Some("4"));
+                    assert_eq!(pairs.get("index").map(String::as_str), Some("0"));
+                    assert_eq!(pairs.get("pageSize").map(String::as_str), Some("50"));
+                }
+                1 => {
+                    assert_eq!(parsed.path(), "/v1/mods/238222/files");
+                    assert_eq!(pairs.get("index").map(String::as_str), Some("50"));
+                    assert_eq!(pairs.get("pageSize").map(String::as_str), Some("50"));
+                }
+                2 => {
+                    assert_eq!(parsed.path(), "/v1/mods/777/files");
+                    assert!(!pairs.contains_key("gameVersion"));
+                    assert!(!pairs.contains_key("modLoaderType"));
+                    assert_eq!(pairs.get("index").map(String::as_str), Some("0"));
+                }
+                _ => unreachable!(),
+            }
+        }
     }
 
     #[tokio::test]
-    async fn test_fetch_mods_batch_with_cache() {
+    async fn test_fetch_projects_batch() {
+        use tokio::io::AsyncWriteExt;
+        use tokio::net::TcpListener;
+
         let mut env = TempEnv::lock().await;
-        let temp =
-            TempDirGuard::create_in_temp("mods_batch").expect("failed to create temp test dir");
         let client = no_proxy_client();
 
         // Empty input returns empty Vec immediately even without an API key
         env.remove("CURSEFORGE_API_KEY");
-        let empty = fetch_projects_batch_with_cache(&client, &[], temp.path(), false)
+        let empty = fetch_projects_batch(&client, &[])
             .await
             .expect("empty slice should succeed");
         assert!(empty.is_empty());
@@ -1547,7 +1592,7 @@ mod tests {
             .filter(|k| !k.trim().is_empty())
             .is_none()
         {
-            let err = fetch_projects_batch_with_cache(&client, &[1], temp.path(), false)
+            let err = fetch_projects_batch_with_base_url(&client, &[1], "http://127.0.0.1:1")
                 .await
                 .expect_err("non-empty batch without key should fail");
             assert!(matches!(err, MinecraftError::CurseForgeApiKeyMissing));
@@ -1560,43 +1605,90 @@ mod tests {
         input_ids.push(1);
         input_ids.push(205);
 
-        let url = format!("{CURSEFORGE_API_BASE_URL}/mods");
         let chunk1: Vec<u64> = (1..=200).collect();
         let chunk2: Vec<u64> = (201..=205).collect();
 
-        for (chunk, sample_id, name) in [
-            (&chunk1, 1_u64, "ChunkOneMod"),
-            (&chunk2, 205_u64, "ChunkTwoMod"),
-        ] {
-            let body = serde_json::json!({ "modIds": chunk });
-            let cache_seed = format!("POST:{url}:{body}");
-            let cache_file = temp.path().join(key_for_url(&cache_seed));
-            let resp = DataResponse {
-                data: vec![sample_mod_info(sample_id, name)],
-            };
-            DiskCached::new(resp, DEFAULT_API_CACHE_TTL)
-                .expect("create mods batch cache")
-                .save_to_file(&cache_file)
-                .expect("save mods batch cache");
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock curseforge server");
+        let addr = listener.local_addr().expect("get local addr");
+
+        let payloads = [
+            serde_json::to_string(&DataResponse {
+                data: vec![sample_mod_info(1, "ChunkOneMod")],
+            })
+            .expect("serialize chunk1"),
+            serde_json::to_string(&DataResponse {
+                data: vec![sample_mod_info(205, "ChunkTwoMod")],
+            })
+            .expect("serialize chunk2"),
+        ];
+
+        let server = tokio::spawn(async move {
+            let mut captured = Vec::new();
+            for payload in payloads {
+                let (mut stream, _) = listener.accept().await.expect("accept conn");
+                let (req_line, headers, body) = read_http_request(&mut stream).await;
+                let parsed: serde_json::Value =
+                    serde_json::from_slice(&body).expect("parse request json");
+                captured.push((req_line, headers, parsed));
+
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    payload.len(),
+                    payload
+                );
+                stream
+                    .write_all(resp.as_bytes())
+                    .await
+                    .expect("write mock batch response");
+            }
+            captured
+        });
+
+        let base_url = format!("http://{addr}/v1");
+        let mods = fetch_projects_batch_with_base_url(&client, &input_ids, &base_url)
+            .await
+            .expect("should fetch chunked mods batch from mock server");
+
+        let captured = server.await.expect("join mock server");
+        assert_eq!(captured.len(), 2);
+        assert_eq!(captured[0].0, "POST /v1/mods HTTP/1.1");
+        assert_eq!(captured[0].2, serde_json::json!({ "modIds": chunk1 }));
+        assert_eq!(captured[1].0, "POST /v1/mods HTTP/1.1");
+        assert_eq!(captured[1].2, serde_json::json!({ "modIds": chunk2 }));
+        for (_, headers, _) in &captured {
+            assert_eq!(
+                headers
+                    .iter()
+                    .find(|(k, _)| k == "x-api-key")
+                    .map(|(_, v)| v.as_str()),
+                Some("test-key")
+            );
+            assert_eq!(
+                headers
+                    .iter()
+                    .find(|(k, _)| k == "accept")
+                    .map(|(_, v)| v.as_str()),
+                Some("application/json")
+            );
         }
 
-        let mods = fetch_projects_batch_with_cache(&client, &input_ids, temp.path(), false)
-            .await
-            .expect("should load chunked mods batch from cache");
         let ids: Vec<u64> = mods.iter().map(|m| m.id).collect();
         assert_eq!(ids, vec![1, 205]);
     }
 
     #[tokio::test]
-    async fn test_fetch_files_batch_with_cache() {
+    async fn test_fetch_files_batch() {
+        use tokio::io::AsyncWriteExt;
+        use tokio::net::TcpListener;
+
         let mut env = TempEnv::lock().await;
-        let temp =
-            TempDirGuard::create_in_temp("files_batch").expect("failed to create temp test dir");
         let client = no_proxy_client();
 
         // Empty input returns empty Vec immediately even without an API key
         env.remove("CURSEFORGE_API_KEY");
-        let empty = fetch_files_batch_with_cache(&client, &[], temp.path(), false)
+        let empty = fetch_files_batch(&client, &[])
             .await
             .expect("empty slice should succeed");
         assert!(empty.is_empty());
@@ -1605,7 +1697,7 @@ mod tests {
             .filter(|k| !k.trim().is_empty())
             .is_none()
         {
-            let err = fetch_files_batch_with_cache(&client, &[10], temp.path(), false)
+            let err = fetch_files_batch_with_base_url(&client, &[10], "http://127.0.0.1:1")
                 .await
                 .expect_err("non-empty batch without key should fail");
             assert!(matches!(err, MinecraftError::CurseForgeApiKeyMissing));
@@ -1617,26 +1709,75 @@ mod tests {
         input_ids.push(1001);
         input_ids.push(1203);
 
-        let url = format!("{CURSEFORGE_API_BASE_URL}/mods/files");
         let chunk1: Vec<u64> = (1001..=1200).collect();
         let chunk2: Vec<u64> = (1201..=1203).collect();
 
-        for (chunk, sample_id) in [(&chunk1, 1001_u64), (&chunk2, 1203_u64)] {
-            let body = serde_json::json!({ "fileIds": chunk });
-            let cache_seed = format!("POST:{url}:{body}");
-            let cache_file = temp.path().join(key_for_url(&cache_seed));
-            let resp = DataResponse {
-                data: vec![sample_mod_file(sample_id, 238_222)],
-            };
-            DiskCached::new(resp, DEFAULT_API_CACHE_TTL)
-                .expect("create files batch cache")
-                .save_to_file(&cache_file)
-                .expect("save files batch cache");
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock curseforge server");
+        let addr = listener.local_addr().expect("get local addr");
+
+        let payloads = [
+            serde_json::to_string(&DataResponse {
+                data: vec![sample_mod_file(1001, 238_222)],
+            })
+            .expect("serialize chunk1"),
+            serde_json::to_string(&DataResponse {
+                data: vec![sample_mod_file(1203, 238_222)],
+            })
+            .expect("serialize chunk2"),
+        ];
+
+        let server = tokio::spawn(async move {
+            let mut captured = Vec::new();
+            for payload in payloads {
+                let (mut stream, _) = listener.accept().await.expect("accept conn");
+                let (req_line, headers, body) = read_http_request(&mut stream).await;
+                let parsed: serde_json::Value =
+                    serde_json::from_slice(&body).expect("parse request json");
+                captured.push((req_line, headers, parsed));
+
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    payload.len(),
+                    payload
+                );
+                stream
+                    .write_all(resp.as_bytes())
+                    .await
+                    .expect("write mock files batch response");
+            }
+            captured
+        });
+
+        let base_url = format!("http://{addr}/v1");
+        let files = fetch_files_batch_with_base_url(&client, &input_ids, &base_url)
+            .await
+            .expect("should fetch chunked files batch from mock server");
+
+        let captured = server.await.expect("join mock server");
+        assert_eq!(captured.len(), 2);
+        assert_eq!(captured[0].0, "POST /v1/mods/files HTTP/1.1");
+        assert_eq!(captured[0].2, serde_json::json!({ "fileIds": chunk1 }));
+        assert_eq!(captured[1].0, "POST /v1/mods/files HTTP/1.1");
+        assert_eq!(captured[1].2, serde_json::json!({ "fileIds": chunk2 }));
+        for (_, headers, _) in &captured {
+            assert_eq!(
+                headers
+                    .iter()
+                    .find(|(k, _)| k == "x-api-key")
+                    .map(|(_, v)| v.as_str()),
+                Some("test-key")
+            );
+            assert_eq!(
+                headers
+                    .iter()
+                    .find(|(k, _)| k == "accept")
+                    .map(|(_, v)| v.as_str()),
+                Some("application/json")
+            );
         }
 
-        let files = fetch_files_batch_with_cache(&client, &input_ids, temp.path(), false)
-            .await
-            .expect("should load chunked files batch from cache");
         let ids: Vec<u64> = files.iter().map(|f| f.id).collect();
         assert_eq!(ids, vec![1001, 1203]);
     }
@@ -1727,11 +1868,6 @@ mod tests {
         )
         .expect("deserialize ModFile with empty hashes");
         assert_eq!(empty_hashes.md5(), None);
-    }
-
-    #[test]
-    fn test_default_api_cache_ttl() {
-        assert_eq!(DEFAULT_API_CACHE_TTL, Duration::from_secs(900));
     }
 
     #[test]

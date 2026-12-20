@@ -734,7 +734,7 @@ pub fn spawn_modpack_install(
                 env.task_mgr.start_stage(env.task_id, stage_resolve_modpack);
 
                 let resolution = manifest
-                    .resolve_files(&env.client, env.dirs.cache_dir(), true)
+                    .resolve_files(&env.client, true)
                     .await
                     .map_err(|e| e.to_i18n())?;
 

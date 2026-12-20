@@ -75,7 +75,6 @@ pub struct ModpackPage {
     config: Arc<SharedState<LauncherConfig>>,
     mgr: Arc<SharedState<InstanceManager>>,
     client: reqwest::Client,
-    cache_dir: PathBuf,
 
     source: Option<ModpackSource>,
     default_name: String,
@@ -247,19 +246,12 @@ impl ModpackPage {
         self.is_loading = true;
 
         let client = self.client.clone();
-        let cache_dir = self.cache_dir.clone();
+
         let download_source = self.config.read().download_source;
 
         sender.oneshot_command(async move {
-            let result = super::fetch_asset_versions(
-                &client,
-                host,
-                &project_id,
-                &cache_dir,
-                download_source,
-                false,
-            )
-            .await;
+            let result =
+                super::fetch_asset_versions(&client, host, &project_id, download_source).await;
 
             ModpackCmdOutput::VersionsLoaded { request_id, result }
         });
@@ -459,7 +451,7 @@ impl Component for ModpackPage {
             config: init.config,
             mgr: init.mgr,
             client: init.client,
-            cache_dir: init.cache_dir,
+
             source: None,
             default_name: String::new(),
             instance_name: String::new(),
@@ -743,7 +735,7 @@ mod tests {
                 .no_proxy()
                 .build()
                 .expect("create test client"),
-            cache_dir: PathBuf::from("/tmp/cache"),
+
             source: None,
             default_name: "DefaultPack".to_string(),
             instance_name: String::new(),
