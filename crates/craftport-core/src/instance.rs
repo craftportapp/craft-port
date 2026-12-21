@@ -30,6 +30,7 @@ const SUFFIX_RESERVE: usize = 10;
 const MAX_NAME_LEN: usize = 180;
 
 pub const INSTALL_MARK: &str = ".installing";
+pub const MODIFY_STAGING_DIR: &str = ".modify-staging";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -550,11 +551,20 @@ impl Instance {
             }
 
             // Clean up the directory where the download failed
-            if cleanup && path.join(INSTALL_MARK).exists() {
-                if let Err(err) = fs::remove_dir_all(&path) {
-                    error!("Failed to cleanup dir {}: {err}", path.display());
+            if cleanup {
+                if path.join(INSTALL_MARK).exists() {
+                    if let Err(err) = fs::remove_dir_all(&path) {
+                        error!("Failed to cleanup dir {}: {err}", path.display());
+                    }
+                    continue;
                 }
-                continue;
+
+                let staging = path.join(MODIFY_STAGING_DIR);
+                if staging.exists()
+                    && let Err(err) = fs::remove_dir_all(&staging)
+                {
+                    error!("Failed to cleanup staging dir {}: {err}", staging.display());
+                }
             }
 
             let config = path.join(CONFIG_NAME);
@@ -695,11 +705,17 @@ impl Instance {
     /// Load the cached version metadata from `<id>.json`.
     /// Automatically load loader.json and patch metadata
     pub fn load_metadata(&self) -> Result<VersionMetadata> {
-        let path = self.version_json();
-        let content = fs::read_to_string(&path).map_err(|source| CoreError::Io { path, source })?;
-        let mut metadata: VersionMetadata = serde_json::from_str(&content)?;
+        let mut metadata = self.load_vanilla_metadata()?;
 
         self.apply_loader_patch(&mut metadata)?;
+
+        Ok(metadata)
+    }
+
+    pub fn load_vanilla_metadata(&self) -> Result<VersionMetadata> {
+        let path = self.version_json();
+        let content = fs::read_to_string(&path).map_err(|source| CoreError::Io { path, source })?;
+        let metadata: VersionMetadata = serde_json::from_str(&content)?;
 
         Ok(metadata)
     }
@@ -869,6 +885,10 @@ impl Instance {
                 options_path.display()
             ),
         }
+    }
+
+    pub fn modify_staging_dir(&self) -> PathBuf {
+        self.dir.join(MODIFY_STAGING_DIR)
     }
 }
 
