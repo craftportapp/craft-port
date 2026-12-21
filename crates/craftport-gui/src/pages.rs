@@ -1,6 +1,10 @@
 // SPDX-FileCopyrightText: 2026 The Craft Port Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use craftport_core::ModLoader;
+
+use crate::t;
+
 pub mod accounts;
 pub mod download;
 pub mod export;
@@ -48,6 +52,31 @@ impl LoadState {
             LoadState::Error(e) => e,
             _ => "",
         }
+    }
+}
+
+pub(crate) fn is_loader_compatible(selected: ModLoader, candidate: ModLoader) -> bool {
+    selected == candidate || selected == ModLoader::Vanilla
+}
+
+pub(crate) fn loader_subtitle(
+    selected: ModLoader,
+    selected_version: Option<&str>,
+    candidate: ModLoader,
+) -> String {
+    if selected == candidate {
+        selected_version
+            .map(str::to_owned)
+            .unwrap_or_else(|| t!("instances-create-none", "None"))
+    } else if is_loader_compatible(selected, candidate) {
+        t!("instances-create-none", "None")
+    } else {
+        t!(
+            "instances-create-loader-incompatible",
+            "{candidate} is incompatible with {selected}",
+            candidate = candidate.label(),
+            selected = selected.label(),
+        )
     }
 }
 
