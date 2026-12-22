@@ -1301,4 +1301,194 @@ mod tests {
         assert!(!completed.has_install_mark());
         assert_eq!(*active_install.lock(), None);
     }
+
+    #[test]
+    fn test_modify_guard_acquire_concurrency_and_cleanup() {
+        let temp = TempDirGuard::create_in_temp("modify_guard_lifecycle")
+            .expect("failed to create temp test dir");
+        let active_install: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+
+        // Non-existent instance directory fails without acquiring active_install
+        let missing = Instance::new("missing_inst", "Missing", "1.21.1", temp.path())
+            .expect("should construct missing instance");
+        assert!(ModifyGuard::acquire(&active_install, &missing).is_err());
+        assert_eq!(*active_install.lock(), None);
+
+        // Existing instance with stale staging file succeeds and recreates a clean staging dir
+        let inst_a = Instance::new("inst_a", "Inst A", "1.21.1", temp.path())
+            .expect("should construct inst_a");
+        inst_a.save_config().expect("should save inst_a config");
+        let stale_file = inst_a.modify_staging_dir().join("stale.json");
+        std::fs::create_dir_all(inst_a.modify_staging_dir()).expect("create stale staging dir");
+        std::fs::write(&stale_file, b"{}").expect("write stale file");
+
+        let inst_b = Instance::new("inst_b", "Inst B", "1.21.1", temp.path())
+            .expect("should construct inst_b");
+        inst_b.save_config().expect("should save inst_b config");
+
+        let guard = ModifyGuard::acquire(&active_install, &inst_a)
+            .expect("modify guard should acquire for existing instance");
+        assert!(inst_a.modify_staging_dir().exists());
+        assert!(!stale_file.exists());
+        assert_eq!(active_install.lock().as_deref(), Some("inst_a"));
+
+        // Concurrent acquire on another instance fails without clearing inst_a's lock
+        assert!(ModifyGuard::acquire(&active_install, &inst_b).is_err());
+        assert!(!inst_b.modify_staging_dir().exists());
+        assert_eq!(active_install.lock().as_deref(), Some("inst_a"));
+
+        // Dropping releases active_install and removes staging while preserving instance files
+        drop(guard);
+        assert!(!inst_a.modify_staging_dir().exists());
+        assert!(inst_a.dir.exists());
+        assert!(inst_a.config_file().exists());
+        assert_eq!(*active_install.lock(), None);
+
+        // If active_install now belongs to a different instance, drop must not clear it
+        let guard_b = ModifyGuard::acquire(&active_install, &inst_b)
+            .expect("modify guard should acquire for inst_b");
+        *active_install.lock() = Some("other_inst".to_string());
+        drop(guard_b);
+        assert!(!inst_b.modify_staging_dir().exists());
+        assert_eq!(active_install.lock().as_deref(), Some("other_inst"));
+    }
+
+    #[test]
+    fn test_spawn_modify_instance_to_vanilla_and_concurrency() {
+        use craftport_core::task::{TaskEvent, TaskState};
+        use std::time::Duration;
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("failed to build tokio test runtime");
+
+        rt.block_on(async {
+            let temp = TempDirGuard::create_in_temp("spawn_modify_vanilla")
+                .expect("failed to create temp test dir");
+            let dirs = LauncherDirs::with_paths(
+                temp.path().join("config"),
+                temp.path().join("data"),
+                temp.path().join("cache"),
+            );
+
+            let mut inst =
+                Instance::new("fabric_inst", "Fabric Inst", "1.21.1", &dirs.versions_dir())
+                    .expect("should construct fabric_inst");
+            inst.config.mod_loader = ModLoader::Fabric;
+            inst.config.mod_loader_version = Some("0.16.10".to_string());
+            inst.save_config().expect("should save initial config");
+            std::fs::write(inst.loader_json(), b"{}").expect("should write loader.json");
+
+            let mgr = Arc::new(SharedState::<InstanceManager>::new());
+            {
+                let mut guard = mgr.write();
+                guard.versions_dir = dirs.versions_dir();
+                guard.config_dir = dirs.config_dir().to_path_buf();
+                guard.instances.push(inst.clone());
+            }
+
+            let config = Arc::new(SharedState::new());
+            let active_install = Arc::new(Mutex::new(None));
+            let client = reqwest::Client::builder()
+                .no_proxy()
+                .build()
+                .expect("failed to build test client");
+            let tasks = TaskManager::new();
+            let mut sub = tasks.subscribe();
+
+            let make_ctx = || InstallContext {
+                mgr: Arc::clone(&mgr),
+                client: client.clone(),
+                bulk_client: client.clone(),
+                dirs: dirs.clone(),
+                config: Arc::clone(&config),
+                active_install: Arc::clone(&active_install),
+            };
+
+            async fn wait_for_finish(
+                sub: &mut craftport_core::task::TaskSubscription,
+            ) -> craftport_core::task::TaskSnapshot {
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    loop {
+                        let ev = sub.next().await.expect("subscription closed unexpectedly");
+                        if let TaskEvent::Upsert(snap) = ev
+                            && snap.state.is_finished()
+                        {
+                            return snap;
+                        }
+                    }
+                })
+                .await
+                .expect("timed out waiting for modify task to finish")
+            }
+
+            // 1. Concurrent active_install rejects modification and leaves instance intact
+            *active_install.lock() = Some("other_task".to_string());
+            spawn_modify_instance(
+                &tasks,
+                ModifyInstanceRequest {
+                    instance_id: "fabric_inst".to_string(),
+                    mod_loader: ModLoader::Vanilla,
+                    mod_loader_version: None,
+                },
+                make_ctx(),
+            );
+            let rejected = wait_for_finish(&mut sub).await;
+            assert!(matches!(rejected.state, TaskState::Failed(_)));
+            assert!(!rejected.retryable);
+            assert!(inst.loader_json().exists());
+            assert_eq!(
+                mgr.read()
+                    .instance("fabric_inst")
+                    .expect("instance exists")
+                    .config
+                    .mod_loader,
+                ModLoader::Fabric
+            );
+            *active_install.lock() = None;
+
+            // 2. Switching Fabric -> Vanilla removes loader.json, cleans staging, updates memory & disk
+            spawn_modify_instance(
+                &tasks,
+                ModifyInstanceRequest {
+                    instance_id: "fabric_inst".to_string(),
+                    mod_loader: ModLoader::Vanilla,
+                    mod_loader_version: Some("should-be-cleared".to_string()),
+                },
+                make_ctx(),
+            );
+            let succeeded = wait_for_finish(&mut sub).await;
+            assert_eq!(succeeded.state, TaskState::Succeeded);
+            assert!(!succeeded.retryable);
+            assert!(!inst.loader_json().exists());
+            assert!(!inst.modify_staging_dir().exists());
+            assert_eq!(*active_install.lock(), None);
+
+            {
+                let mgr_read = mgr.read();
+                let mem_inst = mgr_read.instance("fabric_inst").expect("instance exists");
+                assert_eq!(mem_inst.config.mod_loader, ModLoader::Vanilla);
+                assert_eq!(mem_inst.config.mod_loader_version, None);
+            }
+            let disk_inst =
+                Instance::load_from_dir(&inst.dir).expect("should reload instance from disk");
+            assert_eq!(disk_inst.config.mod_loader, ModLoader::Vanilla);
+            assert_eq!(disk_inst.config.mod_loader_version, None);
+
+            // 3. Switching to Vanilla again when loader.json is already absent succeeds idempotently
+            spawn_modify_instance(
+                &tasks,
+                ModifyInstanceRequest {
+                    instance_id: "fabric_inst".to_string(),
+                    mod_loader: ModLoader::Vanilla,
+                    mod_loader_version: None,
+                },
+                make_ctx(),
+            );
+            let idempotent = wait_for_finish(&mut sub).await;
+            assert_eq!(idempotent.state, TaskState::Succeeded);
+            assert_eq!(*active_install.lock(), None);
+        });
+    }
 }

@@ -722,11 +722,14 @@ mod tests {
         assert_eq!(NavPage::default(), NavPage::Settings);
         assert_eq!(NavPage::Settings.as_str(), "settings");
         assert_eq!(NavPage::Mods.as_str(), "mods");
+        assert_eq!(NavPage::Modify.as_str(), "modify");
 
         assert_eq!("settings".parse::<NavPage>(), Ok(NavPage::Settings));
         assert_eq!("mods".parse::<NavPage>(), Ok(NavPage::Mods));
+        assert_eq!("modify".parse::<NavPage>(), Ok(NavPage::Modify));
         assert_eq!("unknown".parse::<NavPage>(), Err(()));
         assert_eq!("Mods".parse::<NavPage>(), Err(()));
+        assert_eq!("Modify".parse::<NavPage>(), Err(()));
         assert_eq!("".parse::<NavPage>(), Err(()));
     }
 }

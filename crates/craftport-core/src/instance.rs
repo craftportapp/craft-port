@@ -1649,6 +1649,45 @@ game_version = "1.20.1"
     }
 
     #[test]
+    fn test_instance_modify_staging_dir() {
+        let temp = TempDirGuard::create_in_temp("instance_modify_staging_dir")
+            .expect("failed to create temp test dir");
+        let inst = Instance::new("my_inst", "My Instance", "1.21.1", temp.path())
+            .expect("should construct instance");
+
+        assert_eq!(inst.modify_staging_dir(), inst.dir.join(MODIFY_STAGING_DIR));
+    }
+
+    #[test]
+    fn test_instance_discover_all_modify_staging_cleanup() {
+        let temp = TempDirGuard::create_in_temp("instance_discover_staging_cleanup")
+            .expect("failed to create temp test dir");
+        let version_dir = temp.path();
+
+        let inst = save_test_instance("staged_inst", "Staged Instance", "1.21.1", version_dir);
+        let staging_dir = inst.modify_staging_dir();
+        fs::create_dir_all(&staging_dir).expect("failed to create staging dir");
+        fs::write(staging_dir.join("loader.json"), b"{}")
+            .expect("failed to write staged loader json");
+
+        // cleanup = false leaves .modify-staging untouched and still loads the instance
+        let without_cleanup =
+            Instance::discover_all(version_dir, false).expect("discover_all should succeed");
+        assert_eq!(without_cleanup.len(), 1);
+        assert_eq!(without_cleanup[0].id(), inst.id());
+        assert!(staging_dir.exists());
+
+        // cleanup = true removes only .modify-staging while preserving the instance intact
+        let with_cleanup =
+            Instance::discover_all(version_dir, true).expect("discover_all should succeed");
+        assert_eq!(with_cleanup.len(), 1);
+        assert_eq!(with_cleanup[0].id(), inst.id());
+        assert!(!staging_dir.exists());
+        assert!(inst.dir.exists());
+        assert!(inst.config_file().exists());
+    }
+
+    #[test]
     fn test_instance_discover_all() {
         let temp = TempDirGuard::create_in_temp("instance_discover")
             .expect("failed to create temp test dir");
@@ -2528,6 +2567,77 @@ game_version = "1.20.4"
             loaded_patched.libraries[1].name,
             "net.fabricmc:fabric-loader:0.16.10"
         );
+    }
+
+    #[test]
+    fn test_instance_load_vanilla_metadata_ignores_loader_json() {
+        let temp = TempDirGuard::create_in_temp("instance_load_vanilla_meta")
+            .expect("failed to create temp test dir");
+        let dirs = LauncherDirs::with_paths(
+            temp.path().join("config"),
+            temp.path().join("data"),
+            temp.path().join("cache"),
+        );
+
+        let instance = save_test_instance(
+            "vanilla_meta_inst",
+            "Vanilla Meta Inst",
+            "1.21.1",
+            &dirs.versions_dir(),
+        );
+
+        // Missing <id>.json returns an IO error
+        assert!(matches!(
+            instance.load_vanilla_metadata(),
+            Err(CoreError::Io { .. })
+        ));
+
+        let base_meta = sample_version_metadata();
+        fs::write(
+            instance.version_json(),
+            serde_json::to_string(&base_meta).expect("serialize base_meta"),
+        )
+        .expect("write version json");
+
+        let patch = craftport_minecraft::VersionPatch {
+            id: "fabric-loader-test".to_string(),
+            inherits_from: Some("1.21.1".to_string()),
+            main_class: Some("net.fabricmc.loader.impl.launch.knot.KnotClient".to_string()),
+            minecraft_arguments: None,
+            arguments: None,
+            libraries: vec![craftport_minecraft::Library {
+                name: "net.fabricmc:fabric-loader:0.16.10".to_string(),
+                downloads: None,
+                natives: None,
+                rules: None,
+                extract: None,
+                url: Some("https://maven.fabricmc.net/".to_string()),
+                sha1: None,
+                size: None,
+            }],
+        };
+        fs::write(
+            instance.loader_json(),
+            serde_json::to_string(&patch).expect("serialize patch"),
+        )
+        .expect("write loader json");
+
+        // load_vanilla_metadata returns unpatched vanilla metadata even when loader.json exists
+        let vanilla = instance
+            .load_vanilla_metadata()
+            .expect("load_vanilla_metadata should succeed");
+        assert_eq!(vanilla.main_class, "net.minecraft.client.main.Main");
+        assert_eq!(vanilla.libraries.len(), 1);
+
+        // load_metadata continues to apply loader.json on top
+        let patched = instance
+            .load_metadata()
+            .expect("load_metadata should succeed");
+        assert_eq!(
+            patched.main_class,
+            "net.fabricmc.loader.impl.launch.knot.KnotClient"
+        );
+        assert_eq!(patched.libraries.len(), 2);
     }
 
     #[test]

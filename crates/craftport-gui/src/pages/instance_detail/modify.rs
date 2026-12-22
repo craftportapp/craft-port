@@ -354,3 +354,296 @@ impl SimpleComponent for ModifyPage {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use craftport_common::fs::TempDirGuard;
+    use parking_lot::Mutex;
+
+    fn make_page() -> ModifyPage {
+        ModifyPage {
+            instance_id: "inst-1".to_string(),
+            game_version: "1.21.1".to_string(),
+            original_loader: ModLoader::Fabric,
+            original_loader_version: Some("0.16.10".to_string()),
+            selected_loader: ModLoader::Fabric,
+            selected_loader_version: Some("0.16.10".to_string()),
+            is_modpack: false,
+            has_mods: false,
+            mods_dir: None,
+        }
+    }
+
+    #[test]
+    fn test_modify_page_state_helpers() {
+        let mut page = make_page();
+
+        // No change initially -> cannot apply, no incompat warning
+        assert!(!page.has_changes());
+        assert!(!page.can_apply());
+        assert!(!page.show_mods_incompat_warning());
+
+        // Same loader, different version -> can apply, no incompat warning even with mods
+        page.has_mods = true;
+        page.selected_loader_version = Some("0.16.11".to_string());
+        assert!(page.has_changes());
+        assert!(page.can_apply());
+        assert!(!page.show_mods_incompat_warning());
+
+        // Non-vanilla loader with missing version -> cannot apply
+        page.selected_loader_version = None;
+        assert!(page.has_changes());
+        assert!(!page.can_apply());
+
+        // Switching to Vanilla (clearing loader) -> can apply, shows mods incompat warning
+        page.selected_loader = ModLoader::Vanilla;
+        page.selected_loader_version = None;
+        assert!(page.has_changes());
+        assert!(page.can_apply());
+        assert!(page.show_mods_incompat_warning());
+
+        // Switching to another loader without mods -> can apply, no mods incompat warning
+        page.has_mods = false;
+        page.selected_loader = ModLoader::NeoForge;
+        page.selected_loader_version = Some("21.1.72".to_string());
+        assert!(page.has_changes());
+        assert!(page.can_apply());
+        assert!(!page.show_mods_incompat_warning());
+
+        // Empty instance_id -> cannot apply even with valid changes
+        page.instance_id.clear();
+        assert!(!page.can_apply());
+
+        // Loader compatibility & subtitle delegation
+        assert!(page.is_loader_compatible(ModLoader::NeoForge));
+        assert!(!page.is_loader_compatible(ModLoader::Fabric));
+        assert_eq!(page.loader_subtitle(ModLoader::NeoForge), "21.1.72");
+        assert!(page.loader_subtitle(ModLoader::Fabric).contains("Fabric"));
+        assert!(page.loader_subtitle(ModLoader::Fabric).contains("NeoForge"));
+    }
+
+    fn run_in_gtk_subprocess(test_name: &str, guard_env: &str) -> bool {
+        if std::env::var_os(guard_env).is_some() {
+            return false;
+        }
+
+        let exe = std::env::current_exe().expect("failed to resolve current test executable");
+        let output = std::process::Command::new(exe)
+            .env(guard_env, "1")
+            .args(["--exact", test_name, "--test-threads=1", "--nocapture"])
+            .output()
+            .expect("failed to spawn isolated GTK test subprocess");
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "isolated GTK test subprocess failed (status: {:?}):\nstdout:\n{stdout}\nstderr:\n{stderr}",
+            output.status,
+        );
+        assert!(
+            stdout.contains("1 passed;"),
+            "expected isolated subprocess to execute '{test_name}', got stdout:\n{stdout}",
+        );
+
+        true
+    }
+
+    fn pump_main_context() {
+        let ctx = gtk::glib::MainContext::default();
+        while ctx.pending() {
+            ctx.iteration(false);
+        }
+    }
+
+    #[test]
+    fn test_modify_page_update_lifecycle() {
+        if run_in_gtk_subprocess(
+            "pages::instance_detail::modify::tests::test_modify_page_update_lifecycle",
+            "CRAFTPORT_MODIFY_GTK_TEST_CHILD",
+        ) {
+            return;
+        }
+
+        gtk::init().expect("gtk::init failed in isolated test subprocess");
+        adw::init().expect("adw::init failed in isolated test subprocess");
+
+        let temp = TempDirGuard::create_in_temp("modify_page_update")
+            .expect("failed to create temp test dir");
+        let config = Arc::new(SharedState::new());
+        let outputs: Arc<Mutex<Vec<ModifyOutput>>> = Arc::new(Mutex::new(Vec::new()));
+        let outputs_cb = Arc::clone(&outputs);
+        let (sink_tx, _sink_rx) = relm4::channel::<()>();
+
+        let controller =
+            ModifyPage::builder()
+                .launch(ModifyInit { config })
+                .forward(&sink_tx, move |msg| {
+                    outputs_cb.lock().push(msg);
+                });
+
+        // 1. Open normalizes dirty Vanilla mod_loader_version and scans mods/
+        let mut inst = Instance::new("inst_alpha", "Alpha", "1.21.1", temp.path())
+            .expect("should construct instance");
+        inst.config.mod_loader = ModLoader::Vanilla;
+        inst.config.mod_loader_version = Some("stale-version".to_string());
+        inst.config.is_modpack = true;
+        std::fs::create_dir_all(inst.mods_dir()).expect("create mods dir");
+
+        controller.emit(ModifyInput::Open(Box::new(inst.clone())));
+        pump_main_context();
+
+        {
+            let model = controller.model();
+            assert_eq!(model.instance_id, "inst_alpha");
+            assert_eq!(model.original_loader, ModLoader::Vanilla);
+            assert_eq!(model.original_loader_version, None);
+            assert_eq!(model.selected_loader, ModLoader::Vanilla);
+            assert_eq!(model.selected_loader_version, None);
+            assert!(model.is_modpack);
+            assert!(!model.has_mods);
+        }
+        assert!(matches!(
+            outputs.lock().drain(..).collect::<Vec<_>>().as_slice(),
+            [ModifyOutput::CanApplyChanged(false)]
+        ));
+
+        // ApplyClicked while can_apply == false emits nothing
+        controller.emit(ModifyInput::ApplyClicked);
+        pump_main_context();
+        assert!(outputs.lock().is_empty());
+
+        // 2. SetLoader with whitespace-only version normalizes to Vanilla
+        controller.emit(ModifyInput::SetLoader(
+            ModLoader::Fabric,
+            Some("   ".to_string()),
+        ));
+        pump_main_context();
+        {
+            let model = controller.model();
+            assert_eq!(model.selected_loader, ModLoader::Vanilla);
+            assert_eq!(model.selected_loader_version, None);
+        }
+        assert!(matches!(
+            outputs.lock().drain(..).collect::<Vec<_>>().as_slice(),
+            [ModifyOutput::CanApplyChanged(false)]
+        ));
+
+        // 3. SetLoader with valid version enables Apply and ApplyClicked emits ModifyInstanceRequest
+        controller.emit(ModifyInput::SetLoader(
+            ModLoader::Fabric,
+            Some("0.16.10".to_string()),
+        ));
+        pump_main_context();
+        assert!(matches!(
+            outputs.lock().drain(..).collect::<Vec<_>>().as_slice(),
+            [ModifyOutput::CanApplyChanged(true)]
+        ));
+
+        controller.emit(ModifyInput::ApplyClicked);
+        pump_main_context();
+        let emitted = outputs.lock().drain(..).collect::<Vec<_>>();
+        assert_eq!(emitted.len(), 1);
+        match &emitted[0] {
+            ModifyOutput::Apply(req) => {
+                assert_eq!(req.instance_id, "inst_alpha");
+                assert_eq!(req.mod_loader, ModLoader::Fabric);
+                assert_eq!(req.mod_loader_version.as_deref(), Some("0.16.10"));
+            }
+            other => panic!("expected ModifyOutput::Apply, got {other:?}"),
+        }
+
+        // 4. ReloadMods updates has_mods without clobbering user draft
+        let mod_file = inst.mods_dir().join("example.jar");
+        std::fs::write(&mod_file, b"fake jar").expect("write mod jar");
+        controller.emit(ModifyInput::ReloadMods);
+        pump_main_context();
+        {
+            let model = controller.model();
+            assert!(model.has_mods);
+            assert_eq!(model.selected_loader, ModLoader::Fabric);
+            assert_eq!(model.selected_loader_version.as_deref(), Some("0.16.10"));
+        }
+
+        std::fs::remove_file(&mod_file).expect("remove mod jar");
+        controller.emit(ModifyInput::ReloadMods);
+        pump_main_context();
+        assert!(!controller.model().has_mods);
+
+        // 5. SyncInstance ignores unrelated instances
+        let mut other = Instance::new("inst_beta", "Beta", "1.20.4", temp.path())
+            .expect("should construct other instance");
+        other.config.mod_loader = ModLoader::Forge;
+        other.config.mod_loader_version = Some("1.20.4-49.0.0".to_string());
+        controller.emit(ModifyInput::SyncInstance(Box::new(other)));
+        pump_main_context();
+        assert_eq!(controller.model().original_loader, ModLoader::Vanilla);
+        assert!(outputs.lock().is_empty());
+
+        // 6. SyncInstance with unchanged loader preserves draft and emits nothing
+        inst.config.name = "Renamed Alpha".to_string();
+        controller.emit(ModifyInput::SyncInstance(Box::new(inst.clone())));
+        pump_main_context();
+        assert_eq!(controller.model().selected_loader, ModLoader::Fabric);
+        assert!(outputs.lock().is_empty());
+
+        // 7. SyncInstance when background modify matches user's draft updates original and disables Apply
+        inst.config.mod_loader = ModLoader::Fabric;
+        inst.config.mod_loader_version = Some("0.16.10".to_string());
+        controller.emit(ModifyInput::SyncInstance(Box::new(inst.clone())));
+        pump_main_context();
+        {
+            let model = controller.model();
+            assert_eq!(model.original_loader, ModLoader::Fabric);
+            assert_eq!(model.original_loader_version.as_deref(), Some("0.16.10"));
+            assert_eq!(model.selected_loader, ModLoader::Fabric);
+            assert_eq!(model.selected_loader_version.as_deref(), Some("0.16.10"));
+        }
+        assert!(matches!(
+            outputs.lock().drain(..).collect::<Vec<_>>().as_slice(),
+            [ModifyOutput::CanApplyChanged(false)]
+        ));
+
+        // 8. SyncInstance when user has NO draft advances both original and selected to new loader
+        inst.config.mod_loader = ModLoader::Quilt;
+        inst.config.mod_loader_version = Some("0.26.4".to_string());
+        controller.emit(ModifyInput::SyncInstance(Box::new(inst.clone())));
+        pump_main_context();
+        {
+            let model = controller.model();
+            assert_eq!(model.original_loader, ModLoader::Quilt);
+            assert_eq!(model.original_loader_version.as_deref(), Some("0.26.4"));
+            assert_eq!(model.selected_loader, ModLoader::Quilt);
+            assert_eq!(model.selected_loader_version.as_deref(), Some("0.26.4"));
+        }
+        assert!(matches!(
+            outputs.lock().drain(..).collect::<Vec<_>>().as_slice(),
+            [ModifyOutput::CanApplyChanged(false)]
+        ));
+
+        // 9. ClearLoader sets Vanilla + None and enables Apply; SyncInstance while draft exists keeps draft
+        controller.emit(ModifyInput::ClearLoader);
+        pump_main_context();
+        assert!(matches!(
+            outputs.lock().drain(..).collect::<Vec<_>>().as_slice(),
+            [ModifyOutput::CanApplyChanged(true)]
+        ));
+
+        inst.config.mod_loader = ModLoader::NeoForge;
+        inst.config.mod_loader_version = Some("21.1.72".to_string());
+        controller.emit(ModifyInput::SyncInstance(Box::new(inst)));
+        pump_main_context();
+        {
+            let model = controller.model();
+            assert_eq!(model.original_loader, ModLoader::NeoForge);
+            assert_eq!(model.original_loader_version.as_deref(), Some("21.1.72"));
+            assert_eq!(model.selected_loader, ModLoader::Vanilla);
+            assert_eq!(model.selected_loader_version, None);
+        }
+        assert!(matches!(
+            outputs.lock().drain(..).collect::<Vec<_>>().as_slice(),
+            [ModifyOutput::CanApplyChanged(true)]
+        ));
+    }
+}
