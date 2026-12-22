@@ -1,0 +1,649 @@
+// SPDX-FileCopyrightText: 2026 The Craft Port Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use craftport_core::{Instance, LauncherConfig, ModLoader};
+use gtk::prelude::*;
+use libadwaita::prelude::*;
+use relm4::ComponentParts;
+use relm4::{SharedState, prelude::*};
+
+use crate::install::ModifyInstanceRequest;
+use crate::pages::{is_loader_compatible, loader_subtitle};
+use crate::t;
+
+pub struct ModifyInit {
+    pub config: Arc<SharedState<LauncherConfig>>,
+}
+
+#[derive(Debug, Clone)]
+pub enum ModifyInput {
+    Open(Box<Instance>),
+    SyncInstance(Box<Instance>),
+    SetLoader(ModLoader, Option<String>),
+    ClearLoader,
+    ApplyClicked,
+    ReloadMods,
+    Refresh,
+}
+
+#[derive(Debug, Clone)]
+pub enum ModifyOutput {
+    OpenLoader(ModLoader),
+    Apply(ModifyInstanceRequest),
+    CanApplyChanged(bool),
+}
+
+pub struct ModifyPage {
+    instance_id: String,
+    game_version: String,
+    original_loader: ModLoader,
+    original_loader_version: Option<String>,
+    selected_loader: ModLoader,
+    selected_loader_version: Option<String>,
+    is_modpack: bool,
+    has_mods: bool,
+    mods_dir: Option<PathBuf>,
+}
+
+impl ModifyPage {
+    fn has_changes(&self) -> bool {
+        self.selected_loader != self.original_loader
+            || self.selected_loader_version != self.original_loader_version
+    }
+
+    fn can_apply(&self) -> bool {
+        !self.instance_id.is_empty()
+            && self.has_changes()
+            && (self.selected_loader == ModLoader::Vanilla
+                || self.selected_loader_version.is_some())
+    }
+
+    fn show_mods_incompat_warning(&self) -> bool {
+        self.has_mods && self.selected_loader != self.original_loader
+    }
+
+    fn is_loader_compatible(&self, loader: ModLoader) -> bool {
+        is_loader_compatible(self.selected_loader, loader)
+    }
+
+    fn loader_subtitle(&self, loader: ModLoader) -> String {
+        loader_subtitle(
+            self.selected_loader,
+            self.selected_loader_version.as_deref(),
+            loader,
+        )
+    }
+}
+
+#[relm4::component(pub)]
+impl SimpleComponent for ModifyPage {
+    type Init = ModifyInit;
+    type Input = ModifyInput;
+    type Output = ModifyOutput;
+
+    view! {
+        #[root]
+        adw::PreferencesPage {
+            adw::PreferencesGroup {
+                #[watch]
+                set_title: &t!("instances-create-settings-game-version", "Game Version"),
+
+                adw::ActionRow {
+                    add_css_class: "property",
+                    #[watch]
+                    set_title: &t!("instances-create-settings-game-version", "Game Version"),
+                    #[watch]
+                    set_subtitle: &model.game_version,
+                },
+
+            },
+
+            adw::PreferencesGroup {
+                #[watch]
+                set_title: &t!("instances-create-settings-loader-title", "Mod Loader"),
+
+                adw::ActionRow {
+                    set_title: "Fabric",
+                    #[watch]
+                    set_subtitle: &model.loader_subtitle(ModLoader::Fabric),
+                    #[watch]
+                    set_activatable: model.is_loader_compatible(ModLoader::Fabric),
+                    connect_activated[sender] => move |_| {
+                        let _ = sender.output(ModifyOutput::OpenLoader(ModLoader::Fabric));
+                    },
+                    add_suffix = &gtk::Button {
+                        add_css_class: "flat",
+                        set_valign: gtk::Align::Center,
+                        set_icon_name: "edit-clear-symbolic",
+                        #[watch]
+                        set_visible: model.selected_loader == ModLoader::Fabric,
+                        #[watch]
+                        set_tooltip_text: Some(&t!("instance-modify-clear-loader", "Remove Mod Loader")),
+                        connect_clicked => ModifyInput::ClearLoader,
+                    },
+                    add_suffix = &gtk::Image::from_icon_name("go-next-symbolic"),
+                },
+
+                 adw::ActionRow {
+                    set_title: "NeoForge",
+                    #[watch]
+                    set_subtitle: &model.loader_subtitle(ModLoader::NeoForge),
+                    #[watch]
+                    set_activatable: model.is_loader_compatible(ModLoader::NeoForge),
+                    connect_activated[sender] => move |_| {
+                        let _ = sender.output(ModifyOutput::OpenLoader(ModLoader::NeoForge));
+                    },
+                    add_suffix = &gtk::Button {
+                        add_css_class: "flat",
+                        set_valign: gtk::Align::Center,
+                        set_icon_name: "edit-clear-symbolic",
+                        #[watch]
+                        set_visible: model.selected_loader == ModLoader::NeoForge,
+                        #[watch]
+                        set_tooltip_text: Some(&t!("instance-modify-clear-loader", "Remove Mod Loader")),
+                        connect_clicked => ModifyInput::ClearLoader,
+                    },
+                    add_suffix = &gtk::Image::from_icon_name("go-next-symbolic"),
+                },
+
+                adw::ActionRow {
+                    set_title: "Forge",
+                    #[watch]
+                    set_subtitle: &model.loader_subtitle(ModLoader::Forge),
+                    #[watch]
+                    set_activatable: model.is_loader_compatible(ModLoader::Forge),
+                    connect_activated[sender] => move |_| {
+                        let _ = sender.output(ModifyOutput::OpenLoader(ModLoader::Forge));
+                    },
+                    add_suffix = &gtk::Button {
+                        add_css_class: "flat",
+                        set_valign: gtk::Align::Center,
+                        set_icon_name: "edit-clear-symbolic",
+                        #[watch]
+                        set_visible: model.selected_loader == ModLoader::Forge,
+                        #[watch]
+                        set_tooltip_text: Some(&t!("instance-modify-clear-loader", "Remove Mod Loader")),
+                        connect_clicked => ModifyInput::ClearLoader,
+                    },
+                    add_suffix = &gtk::Image::from_icon_name("go-next-symbolic"),
+                },
+
+                adw::ActionRow {
+                    set_title: "Quilt",
+                    #[watch]
+                    set_subtitle: &model.loader_subtitle(ModLoader::Quilt),
+                    #[watch]
+                    set_activatable: model.is_loader_compatible(ModLoader::Quilt),
+                    connect_activated[sender] => move |_| {
+                        let _ = sender.output(ModifyOutput::OpenLoader(ModLoader::Quilt));
+                    },
+                    add_suffix = &gtk::Button {
+                        add_css_class: "flat",
+                        set_valign: gtk::Align::Center,
+                        set_icon_name: "edit-clear-symbolic",
+                        #[watch]
+                        set_visible: model.selected_loader == ModLoader::Quilt,
+                        #[watch]
+                        set_tooltip_text: Some(&t!("instance-modify-clear-loader", "Remove Mod Loader")),
+                        connect_clicked => ModifyInput::ClearLoader,
+                    },
+                    add_suffix = &gtk::Image::from_icon_name("go-next-symbolic"),
+                },
+
+            },
+
+            adw::PreferencesGroup {
+                #[watch]
+                set_visible: model.is_modpack || model.show_mods_incompat_warning(),
+
+                adw::ActionRow {
+                    #[watch]
+                    set_visible: model.is_modpack,
+                    #[watch]
+                    set_title: &t!("instance-modify-warning-modpack-title", "Modpack Instance"),
+                    #[watch]
+                    set_subtitle: &t!(
+                        "instance-modify-warning-modpack-subtitle",
+                        "Modifying a modpack's game version or mod loader is not recommended and may break compatibility."
+                    ),
+                    add_prefix = &gtk::Image {
+                        set_icon_name: Some("dialog-warning-symbolic"),
+                        add_css_class: "warning",
+                    },
+                },
+
+                adw::ActionRow {
+                    #[watch]
+                    set_visible: model.show_mods_incompat_warning(),
+                    #[watch]
+                    set_title: &t!(
+                        "instance-modify-warning-mods-title",
+                        "Existing Mods May Be Incompatible"
+                    ),
+                    #[watch]
+                    set_subtitle: &t!(
+                        "instance-modify-warning-mods-subtitle",
+                        "Installed mods will not be deleted, but switching mod loaders may cause crashes or prevent them from loading."
+                    ),
+                    add_prefix = &gtk::Image {
+                        set_icon_name: Some("dialog-warning-symbolic"),
+                        add_css_class: "warning",
+                    },
+                },
+            }
+
+
+        },
+    }
+
+    fn init(
+        init: Self::Init,
+        root: Self::Root,
+        sender: ComponentSender<Self>,
+    ) -> ComponentParts<Self> {
+        init.config
+            .subscribe(sender.input_sender(), |_| ModifyInput::Refresh);
+
+        let model = Self {
+            instance_id: String::new(),
+            game_version: String::new(),
+            original_loader: ModLoader::Vanilla,
+            original_loader_version: None,
+            selected_loader: ModLoader::Vanilla,
+            selected_loader_version: None,
+            is_modpack: false,
+            has_mods: false,
+            mods_dir: None,
+        };
+
+        let widgets = view_output!();
+
+        ComponentParts { model, widgets }
+    }
+
+    fn update(&mut self, msg: Self::Input, sender: ComponentSender<Self>) {
+        match msg {
+            ModifyInput::Open(instance) => {
+                let loader = instance.config.mod_loader;
+                let loader_version = match loader {
+                    // Normalize on the fly to prevent dirty data pollution
+                    ModLoader::Vanilla => None,
+                    _ => instance.config.mod_loader_version.clone(),
+                };
+
+                self.instance_id = instance.id().to_string();
+                self.game_version = instance.config.game_version.clone();
+                self.original_loader = loader;
+                self.original_loader_version = loader_version.clone();
+                self.selected_loader = loader;
+                self.selected_loader_version = loader_version;
+                self.is_modpack = instance.config.is_modpack;
+                self.mods_dir = Some(instance.mods_dir());
+                self.has_mods = self.mods_dir.as_deref().is_some_and(|dir| {
+                    craftport_core::mods::list_mods(dir).is_ok_and(|m| !m.is_empty())
+                });
+
+                let _ = sender.output(ModifyOutput::CanApplyChanged(self.can_apply()));
+            }
+            ModifyInput::SetLoader(loader, version) => {
+                let version = version.filter(|v| !v.trim().is_empty());
+                if loader == ModLoader::Vanilla || version.is_none() {
+                    self.selected_loader = ModLoader::Vanilla;
+                    self.selected_loader_version = None;
+                } else {
+                    self.selected_loader = loader;
+                    self.selected_loader_version = version;
+                }
+
+                let _ = sender.output(ModifyOutput::CanApplyChanged(self.can_apply()));
+            }
+            ModifyInput::ClearLoader => {
+                self.selected_loader = ModLoader::Vanilla;
+                self.selected_loader_version = None;
+                let _ = sender.output(ModifyOutput::CanApplyChanged(self.can_apply()));
+            }
+            ModifyInput::ApplyClicked => {
+                if !self.can_apply() {
+                    return;
+                }
+
+                let _ = sender.output(ModifyOutput::Apply(ModifyInstanceRequest {
+                    instance_id: self.instance_id.clone(),
+                    mod_loader: self.selected_loader,
+                    mod_loader_version: self.selected_loader_version.clone(),
+                }));
+            }
+            ModifyInput::ReloadMods => {
+                self.has_mods = self.mods_dir.as_deref().is_some_and(|dir| {
+                    craftport_core::mods::list_mods(dir).is_ok_and(|m| !m.is_empty())
+                });
+            }
+            ModifyInput::SyncInstance(instance) => {
+                if instance.id() != self.instance_id {
+                    return;
+                }
+
+                let new_loader = instance.config.mod_loader;
+                let new_version = match new_loader {
+                    ModLoader::Vanilla => None,
+                    _ => instance.config.mod_loader_version.clone(),
+                };
+
+                self.game_version = instance.config.game_version.clone();
+                self.is_modpack = instance.config.is_modpack;
+
+                if new_loader != self.original_loader || new_version != self.original_loader_version
+                {
+                    let had_changes = self.has_changes();
+                    self.original_loader = new_loader;
+                    self.original_loader_version = new_version.clone();
+
+                    // Indicates the user hasn't made any modifications and is only viewing; update to the latest results.
+                    if !had_changes {
+                        self.selected_loader = new_loader;
+                        self.selected_loader_version = new_version;
+                    }
+
+                    let _ = sender.output(ModifyOutput::CanApplyChanged(self.can_apply()));
+                }
+            }
+            ModifyInput::Refresh => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use craftport_common::fs::TempDirGuard;
+    use parking_lot::Mutex;
+
+    fn make_page() -> ModifyPage {
+        ModifyPage {
+            instance_id: "inst-1".to_string(),
+            game_version: "1.21.1".to_string(),
+            original_loader: ModLoader::Fabric,
+            original_loader_version: Some("0.16.10".to_string()),
+            selected_loader: ModLoader::Fabric,
+            selected_loader_version: Some("0.16.10".to_string()),
+            is_modpack: false,
+            has_mods: false,
+            mods_dir: None,
+        }
+    }
+
+    #[test]
+    fn test_modify_page_state_helpers() {
+        let mut page = make_page();
+
+        // No change initially -> cannot apply, no incompat warning
+        assert!(!page.has_changes());
+        assert!(!page.can_apply());
+        assert!(!page.show_mods_incompat_warning());
+
+        // Same loader, different version -> can apply, no incompat warning even with mods
+        page.has_mods = true;
+        page.selected_loader_version = Some("0.16.11".to_string());
+        assert!(page.has_changes());
+        assert!(page.can_apply());
+        assert!(!page.show_mods_incompat_warning());
+
+        // Non-vanilla loader with missing version -> cannot apply
+        page.selected_loader_version = None;
+        assert!(page.has_changes());
+        assert!(!page.can_apply());
+
+        // Switching to Vanilla (clearing loader) -> can apply, shows mods incompat warning
+        page.selected_loader = ModLoader::Vanilla;
+        page.selected_loader_version = None;
+        assert!(page.has_changes());
+        assert!(page.can_apply());
+        assert!(page.show_mods_incompat_warning());
+
+        // Switching to another loader without mods -> can apply, no mods incompat warning
+        page.has_mods = false;
+        page.selected_loader = ModLoader::NeoForge;
+        page.selected_loader_version = Some("21.1.72".to_string());
+        assert!(page.has_changes());
+        assert!(page.can_apply());
+        assert!(!page.show_mods_incompat_warning());
+
+        // Empty instance_id -> cannot apply even with valid changes
+        page.instance_id.clear();
+        assert!(!page.can_apply());
+
+        // Loader compatibility & subtitle delegation
+        assert!(page.is_loader_compatible(ModLoader::NeoForge));
+        assert!(!page.is_loader_compatible(ModLoader::Fabric));
+        assert_eq!(page.loader_subtitle(ModLoader::NeoForge), "21.1.72");
+        assert!(page.loader_subtitle(ModLoader::Fabric).contains("Fabric"));
+        assert!(page.loader_subtitle(ModLoader::Fabric).contains("NeoForge"));
+    }
+
+    fn run_in_gtk_subprocess(test_name: &str, guard_env: &str) -> bool {
+        if std::env::var_os(guard_env).is_some() {
+            return false;
+        }
+
+        let exe = std::env::current_exe().expect("failed to resolve current test executable");
+        let output = std::process::Command::new(exe)
+            .env(guard_env, "1")
+            .args(["--exact", test_name, "--test-threads=1", "--nocapture"])
+            .output()
+            .expect("failed to spawn isolated GTK test subprocess");
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "isolated GTK test subprocess failed (status: {:?}):\nstdout:\n{stdout}\nstderr:\n{stderr}",
+            output.status,
+        );
+        assert!(
+            stdout.contains("1 passed;"),
+            "expected isolated subprocess to execute '{test_name}', got stdout:\n{stdout}",
+        );
+
+        true
+    }
+
+    fn pump_main_context() {
+        let ctx = gtk::glib::MainContext::default();
+        while ctx.pending() {
+            ctx.iteration(false);
+        }
+    }
+
+    #[test]
+    fn test_modify_page_update_lifecycle() {
+        if run_in_gtk_subprocess(
+            "pages::instance_detail::modify::tests::test_modify_page_update_lifecycle",
+            "CRAFTPORT_MODIFY_GTK_TEST_CHILD",
+        ) {
+            return;
+        }
+
+        gtk::init().expect("gtk::init failed in isolated test subprocess");
+        adw::init().expect("adw::init failed in isolated test subprocess");
+
+        let temp = TempDirGuard::create_in_temp("modify_page_update")
+            .expect("failed to create temp test dir");
+        let config = Arc::new(SharedState::new());
+        let outputs: Arc<Mutex<Vec<ModifyOutput>>> = Arc::new(Mutex::new(Vec::new()));
+        let outputs_cb = Arc::clone(&outputs);
+        let (sink_tx, _sink_rx) = relm4::channel::<()>();
+
+        let controller =
+            ModifyPage::builder()
+                .launch(ModifyInit { config })
+                .forward(&sink_tx, move |msg| {
+                    outputs_cb.lock().push(msg);
+                });
+
+        // 1. Open normalizes dirty Vanilla mod_loader_version and scans mods/
+        let mut inst = Instance::new("inst_alpha", "Alpha", "1.21.1", temp.path())
+            .expect("should construct instance");
+        inst.config.mod_loader = ModLoader::Vanilla;
+        inst.config.mod_loader_version = Some("stale-version".to_string());
+        inst.config.is_modpack = true;
+        std::fs::create_dir_all(inst.mods_dir()).expect("create mods dir");
+
+        controller.emit(ModifyInput::Open(Box::new(inst.clone())));
+        pump_main_context();
+
+        {
+            let model = controller.model();
+            assert_eq!(model.instance_id, "inst_alpha");
+            assert_eq!(model.original_loader, ModLoader::Vanilla);
+            assert_eq!(model.original_loader_version, None);
+            assert_eq!(model.selected_loader, ModLoader::Vanilla);
+            assert_eq!(model.selected_loader_version, None);
+            assert!(model.is_modpack);
+            assert!(!model.has_mods);
+        }
+        assert!(matches!(
+            outputs.lock().drain(..).collect::<Vec<_>>().as_slice(),
+            [ModifyOutput::CanApplyChanged(false)]
+        ));
+
+        // ApplyClicked while can_apply == false emits nothing
+        controller.emit(ModifyInput::ApplyClicked);
+        pump_main_context();
+        assert!(outputs.lock().is_empty());
+
+        // 2. SetLoader with whitespace-only version normalizes to Vanilla
+        controller.emit(ModifyInput::SetLoader(
+            ModLoader::Fabric,
+            Some("   ".to_string()),
+        ));
+        pump_main_context();
+        {
+            let model = controller.model();
+            assert_eq!(model.selected_loader, ModLoader::Vanilla);
+            assert_eq!(model.selected_loader_version, None);
+        }
+        assert!(matches!(
+            outputs.lock().drain(..).collect::<Vec<_>>().as_slice(),
+            [ModifyOutput::CanApplyChanged(false)]
+        ));
+
+        // 3. SetLoader with valid version enables Apply and ApplyClicked emits ModifyInstanceRequest
+        controller.emit(ModifyInput::SetLoader(
+            ModLoader::Fabric,
+            Some("0.16.10".to_string()),
+        ));
+        pump_main_context();
+        assert!(matches!(
+            outputs.lock().drain(..).collect::<Vec<_>>().as_slice(),
+            [ModifyOutput::CanApplyChanged(true)]
+        ));
+
+        controller.emit(ModifyInput::ApplyClicked);
+        pump_main_context();
+        let emitted = outputs.lock().drain(..).collect::<Vec<_>>();
+        assert_eq!(emitted.len(), 1);
+        match &emitted[0] {
+            ModifyOutput::Apply(req) => {
+                assert_eq!(req.instance_id, "inst_alpha");
+                assert_eq!(req.mod_loader, ModLoader::Fabric);
+                assert_eq!(req.mod_loader_version.as_deref(), Some("0.16.10"));
+            }
+            other => panic!("expected ModifyOutput::Apply, got {other:?}"),
+        }
+
+        // 4. ReloadMods updates has_mods without clobbering user draft
+        let mod_file = inst.mods_dir().join("example.jar");
+        std::fs::write(&mod_file, b"fake jar").expect("write mod jar");
+        controller.emit(ModifyInput::ReloadMods);
+        pump_main_context();
+        {
+            let model = controller.model();
+            assert!(model.has_mods);
+            assert_eq!(model.selected_loader, ModLoader::Fabric);
+            assert_eq!(model.selected_loader_version.as_deref(), Some("0.16.10"));
+        }
+
+        std::fs::remove_file(&mod_file).expect("remove mod jar");
+        controller.emit(ModifyInput::ReloadMods);
+        pump_main_context();
+        assert!(!controller.model().has_mods);
+
+        // 5. SyncInstance ignores unrelated instances
+        let mut other = Instance::new("inst_beta", "Beta", "1.20.4", temp.path())
+            .expect("should construct other instance");
+        other.config.mod_loader = ModLoader::Forge;
+        other.config.mod_loader_version = Some("1.20.4-49.0.0".to_string());
+        controller.emit(ModifyInput::SyncInstance(Box::new(other)));
+        pump_main_context();
+        assert_eq!(controller.model().original_loader, ModLoader::Vanilla);
+        assert!(outputs.lock().is_empty());
+
+        // 6. SyncInstance with unchanged loader preserves draft and emits nothing
+        inst.config.name = "Renamed Alpha".to_string();
+        controller.emit(ModifyInput::SyncInstance(Box::new(inst.clone())));
+        pump_main_context();
+        assert_eq!(controller.model().selected_loader, ModLoader::Fabric);
+        assert!(outputs.lock().is_empty());
+
+        // 7. SyncInstance when background modify matches user's draft updates original and disables Apply
+        inst.config.mod_loader = ModLoader::Fabric;
+        inst.config.mod_loader_version = Some("0.16.10".to_string());
+        controller.emit(ModifyInput::SyncInstance(Box::new(inst.clone())));
+        pump_main_context();
+        {
+            let model = controller.model();
+            assert_eq!(model.original_loader, ModLoader::Fabric);
+            assert_eq!(model.original_loader_version.as_deref(), Some("0.16.10"));
+            assert_eq!(model.selected_loader, ModLoader::Fabric);
+            assert_eq!(model.selected_loader_version.as_deref(), Some("0.16.10"));
+        }
+        assert!(matches!(
+            outputs.lock().drain(..).collect::<Vec<_>>().as_slice(),
+            [ModifyOutput::CanApplyChanged(false)]
+        ));
+
+        // 8. SyncInstance when user has NO draft advances both original and selected to new loader
+        inst.config.mod_loader = ModLoader::Quilt;
+        inst.config.mod_loader_version = Some("0.26.4".to_string());
+        controller.emit(ModifyInput::SyncInstance(Box::new(inst.clone())));
+        pump_main_context();
+        {
+            let model = controller.model();
+            assert_eq!(model.original_loader, ModLoader::Quilt);
+            assert_eq!(model.original_loader_version.as_deref(), Some("0.26.4"));
+            assert_eq!(model.selected_loader, ModLoader::Quilt);
+            assert_eq!(model.selected_loader_version.as_deref(), Some("0.26.4"));
+        }
+        assert!(matches!(
+            outputs.lock().drain(..).collect::<Vec<_>>().as_slice(),
+            [ModifyOutput::CanApplyChanged(false)]
+        ));
+
+        // 9. ClearLoader sets Vanilla + None and enables Apply; SyncInstance while draft exists keeps draft
+        controller.emit(ModifyInput::ClearLoader);
+        pump_main_context();
+        assert!(matches!(
+            outputs.lock().drain(..).collect::<Vec<_>>().as_slice(),
+            [ModifyOutput::CanApplyChanged(true)]
+        ));
+
+        inst.config.mod_loader = ModLoader::NeoForge;
+        inst.config.mod_loader_version = Some("21.1.72".to_string());
+        controller.emit(ModifyInput::SyncInstance(Box::new(inst)));
+        pump_main_context();
+        {
+            let model = controller.model();
+            assert_eq!(model.original_loader, ModLoader::NeoForge);
+            assert_eq!(model.original_loader_version.as_deref(), Some("21.1.72"));
+            assert_eq!(model.selected_loader, ModLoader::Vanilla);
+            assert_eq!(model.selected_loader_version, None);
+        }
+        assert!(matches!(
+            outputs.lock().drain(..).collect::<Vec<_>>().as_slice(),
+            [ModifyOutput::CanApplyChanged(true)]
+        ));
+    }
+}

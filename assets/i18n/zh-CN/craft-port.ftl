@@ -397,6 +397,8 @@ install-error-already-in-progress = 已有另一个安装任务正在进行中
 install-error-resolve-forge-version = 解析 Forge 版本 { $raw } 失败
 # Source: Failed to resolve neoforge version { $raw }
 install-error-resolve-neoforge-version = 解析 NeoForge 版本 { $raw } 失败
+# Source: Applying changes
+install-stage-applying-changes = 正在应用更改
 # Source: Applying overrides
 install-stage-applying-overrides = 应用覆盖文件...
 # Source: Downloading files
@@ -581,6 +583,8 @@ installer-modpack-version-label = 整合包版本
 installer-toolbar-title = 安装配置
 # Source: Manual download
 installer-version-manual-only = 仅支持手动下载
+# Source: This instance is currently being modified. Please wait until it finishes.
+instance-action-error-modifying = 该实例正在修改中，请等待完成。
 # Source: Back
 instance-detail-button-back = 返回
 # Source: Failed to create directory: { $err }
@@ -609,6 +613,18 @@ instance-folder-shaderpacks = 光影包文件夹
 instance-list-error-remove-instance = 移除实例失败：{ $err }
 # Source: Failed to select instance: { $err }
 instance-list-error-select-instance = 选择实例失败：{ $err }
+# Source: Apply
+instance-modify-button-apply = 应用
+# Source: Remove Mod Loader
+instance-modify-clear-loader = 移除模组加载器
+# Source: Modifying a modpack's game version or mod loader is not recommended and may break compatibility.
+instance-modify-warning-modpack-subtitle = 不建议修改整合包的游戏版本或模组加载器，否则可能导致不兼容或无法启动。
+# Source: Modpack Instance
+instance-modify-warning-modpack-title = 整合包实例
+# Source: Installed mods will not be deleted, but switching mod loaders may cause crashes or prevent them from loading.
+instance-modify-warning-mods-subtitle = 已安装的模组不会被删除，但切换模组加载器可能导致游戏崩溃或模组无法加载。
+# Source: Existing Mods May Be Incompatible
+instance-modify-warning-mods-title = 现有模组可能不兼容
 # Source: Delete
 instance-mods-action-delete = 删除
 # Source: Deselect All
@@ -737,6 +753,8 @@ instance-mods-tooltip-update = 更新到 { $version }
 instance-mods-unsupported-description = 原版实例不支持模组，请改用 Fabric、Quilt、Forge 或 NeoForge。
 # Source: Mods Not Supported
 instance-mods-unsupported-title = 不支持模组
+# Source: Modify
+instance-navigation-page-modify = 修改
 # Source: Mods
 instance-navigation-page-mods = 模组
 # Source: Settings
@@ -1173,6 +1191,8 @@ tasks-group-running = 进行中
 tasks-install-instance = 安装 { $version }
 # Source: Install Java { $major } ({ $provider })
 tasks-install-java = 安装 Java { $major }（{ $provider }）
+# Source: Modify { $name }
+tasks-modify-instance = 修改 { $name }
 # Source: Downloading mod
 tasks-stage-downloading-mod = 正在下载模组
 # Source: Updating mods

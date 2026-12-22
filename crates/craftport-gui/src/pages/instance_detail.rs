@@ -15,12 +15,18 @@ use relm4::{SharedState, SimpleComponent};
 use tracing::error;
 
 use crate::icon_cache::IconCache;
+use crate::install::ModifyInstanceRequest;
+use crate::pages::installer::loader_select::{
+    LoaderSelectInit, LoaderSelectInput, LoaderSelectOutput, LoaderSelectPage,
+};
+use crate::pages::instance_detail::modify::{ModifyInit, ModifyInput, ModifyOutput, ModifyPage};
 use crate::pages::instance_detail::mods::{ModsInit, ModsInput, ModsOutput, ModsPage};
 use crate::pages::instance_detail::settings::{
     InstanceSettings, InstanceSettingsInit, InstanceSettingsInput, InstanceSettingsOutput,
 };
 use crate::t;
 
+pub mod modify;
 pub mod mods;
 pub mod settings;
 
@@ -41,6 +47,7 @@ pub enum NavPage {
     #[default]
     Settings,
     Mods,
+    Modify,
 }
 
 impl NavPage {
@@ -48,6 +55,7 @@ impl NavPage {
         match self {
             Self::Settings => "settings",
             Self::Mods => "mods",
+            Self::Modify => "modify",
         }
     }
 
@@ -55,6 +63,7 @@ impl NavPage {
         match self {
             Self::Settings => t!("instance-navigation-page-settings", "Settings"),
             Self::Mods => t!("instance-navigation-page-mods", "Mods"),
+            Self::Modify => t!("instance-navigation-page-modify", "Modify"),
         }
     }
 }
@@ -66,6 +75,7 @@ impl FromStr for NavPage {
         match s {
             "settings" => Ok(Self::Settings),
             "mods" => Ok(Self::Mods),
+            "modify" => Ok(Self::Modify),
             _ => Err(()),
         }
     }
@@ -78,7 +88,11 @@ pub struct InstanceDetail {
     instances: Arc<SharedState<InstanceManager>>,
     settings: Controller<InstanceSettings>,
     mods: Controller<ModsPage>,
+    modify: Controller<ModifyPage>,
+    loader_select: Controller<LoaderSelectPage>,
+    selecting_loader: bool,
     checking_updates: bool,
+    can_apply_modify: bool,
 }
 
 impl InstanceDetail {
@@ -142,6 +156,16 @@ pub enum InstanceDetailInput {
     CheckModUpdates,
     SetCheckingUpdates(bool),
     OpenModDownload(String),
+    ApplyModify,
+    OpenLoader(ModLoader),
+    CloseLoaderSelect,
+    LoaderSelected {
+        loader: ModLoader,
+        version: Option<String>,
+    },
+    SetCanApplyModify(bool),
+    ModifyInstance(ModifyInstanceRequest),
+    InstancesChanged,
     Refresh,
 }
 
@@ -149,6 +173,7 @@ pub enum InstanceDetailInput {
 pub enum InstanceDetailOutput {
     ShowToast(String),
     OpenModDownload(String),
+    ModifyInstance(ModifyInstanceRequest),
     Back,
 }
 
@@ -172,146 +197,174 @@ impl SimpleComponent for InstanceDetail {
 
     view! {
         #[root]
-        adw::NavigationSplitView {
-            #[wrap(Some)]
-            set_sidebar = &adw::NavigationPage {
+        gtk::Stack {
+            set_transition_type: gtk::StackTransitionType::Crossfade,
+            set_transition_duration: 150,
 
-                #[watch]
-                set_title: &model.current_name(),
-
+            #[name = "split_view"]
+            add_named[Some("detail")] = &adw::NavigationSplitView {
                 #[wrap(Some)]
-                set_child = &adw::ToolbarView {
-                    add_top_bar = &adw::HeaderBar {
-                        pack_start = &gtk::Button {
-                            set_icon_name: "go-previous-symbolic",
-                            #[watch]
-                            set_tooltip_text: Some(&t!("instance-detail-button-back", "Back")),
-                            connect_clicked[sender] => move |_|{
-                                let _ = sender.output(InstanceDetailOutput::Back);
-                            }
-                        },
-                        pack_end = &gtk::MenuButton {
-                            set_icon_name: "folder-symbolic",
-                            #[watch]
-                            set_tooltip_text: Some(&t!("instance-detail-tooltip-open-folder", "Open Folder")),
-                            set_popover: Some(&folder_popover),
-                        },
-                    },
+                set_sidebar = &adw::NavigationPage {
+
+                    #[watch]
+                    set_title: &model.current_name(),
+
                     #[wrap(Some)]
-                    set_content = &adw::ViewSwitcherSidebar {
-                        set_stack: Some(stack),
+                    set_child = &adw::ToolbarView {
+                        add_top_bar = &adw::HeaderBar {
+                            pack_start = &gtk::Button {
+                                set_icon_name: "go-previous-symbolic",
+                                #[watch]
+                                set_tooltip_text: Some(&t!("instance-detail-button-back", "Back")),
+                                connect_clicked[sender] => move |_|{
+                                    let _ = sender.output(InstanceDetailOutput::Back);
+                                }
+                            },
+                            pack_end = &gtk::MenuButton {
+                                set_icon_name: "folder-symbolic",
+                                #[watch]
+                                set_tooltip_text: Some(&t!("instance-detail-tooltip-open-folder", "Open Folder")),
+                                set_popover: Some(&folder_popover),
+                            },
+                        },
+                        #[wrap(Some)]
+                        set_content = &adw::ViewSwitcherSidebar {
+                            set_stack: Some(stack),
+                        },
                     },
                 },
-            },
-
-            #[wrap(Some)]
-            set_content = &NavigationPage {
-
-                #[watch]
-                set_title: &model.current_page.title(),
 
                 #[wrap(Some)]
-                set_child = &adw::ToolbarView {
+                set_content = &NavigationPage {
 
-                    add_top_bar = &adw::HeaderBar {
-
-                        pack_start = &gtk::Button {
-                            add_css_class: "flat",
-                            #[watch]
-                            set_visible: model.show_mods_actions(),
-                            #[watch]
-                            set_tooltip_text: Some(&t!(
-                                "instance-mods-download-tooltip",
-                                "Browse and download mods"
-                            )),
-                            connect_clicked => InstanceDetailInput::OpenModDownload(String::new()),
-
-                            adw::ButtonContent {
-                                set_icon_name: "list-add-symbolic",
-                                #[watch]
-                                set_label: &t!("instance-mods-download", "Get Mods"),
-                            },
-
-                        },
-
-                        pack_end = &gtk::Button {
-                            add_css_class: "flat",
-
-                            #[watch]
-                            set_visible: model.show_mods_actions(),
-
-                            connect_clicked[sender] => move |_| {
-                                sender.input(InstanceDetailInput::ImportMods);
-                            },
-
-                            #[watch]
-                            set_tooltip_text: Some(&t!(
-                                "instance-mods-import-tooltip",
-                                "Import local mods (.jar, .jar.disabled)"
-                            )),
-
-                            adw::ButtonContent {
-                                set_icon_name: "document-open-symbolic",
-                                #[watch]
-                                set_label: &t!("instance-mods-import", "Import"),
-                            },
-                        },
-
-                       pack_end = &gtk::Button {
-                            #[watch]
-                            set_visible: model.show_mods_actions(),
-                            #[watch]
-                            set_sensitive: !model.checking_updates,
-                            #[watch]
-                            set_tooltip_text: Some(&t!(
-                                "instance-mods-check-updates-tooltip",
-                                "Check for mod updates"
-                            )),
-                            connect_clicked => InstanceDetailInput::CheckModUpdates,
-
-                            gtk::Stack {
-                                set_transition_type: gtk::StackTransitionType::Crossfade,
-                                set_transition_duration: 150,
-
-                                 add_named[Some("idle")] = &adw::ButtonContent {
-                                    set_icon_name: "software-update-available-symbolic",
-                                    #[watch]
-                                    set_label: &t!("instance-mods-check-updates", "Check Updates"),
-                                },
-
-                                add_named[Some("checking")] = &gtk::Box {
-                                    set_halign: gtk::Align::Center,
-                                    set_valign: gtk::Align::Center,
-                                    set_spacing: 6,
-
-                                    adw::Spinner {},
-
-                                    gtk::Label {
-                                        #[watch]
-                                        set_label: &t!("instance-mods-checking-updates", "Checking..."),
-                                    },
-                                },
-
-                                #[watch]
-                                set_visible_child_name: if model.checking_updates { "checking" } else { "idle" },
-
-                            },
-
-                        },
-                    },
+                    #[watch]
+                    set_title: &model.current_page.title(),
 
                     #[wrap(Some)]
-                    #[local_ref]
-                    set_content = stack ->adw::ViewStack {
+                    set_child = &adw::ToolbarView {
 
-                        add_titled_with_icon: (model.settings.widget(), Some(NavPage::Settings.as_str()), &NavPage::Settings.title(), "emblem-system-symbolic"),
-                        add_titled_with_icon: (model.mods.widget(), Some(NavPage::Mods.as_str()), &NavPage::Mods.title(), "application-x-addon-symbolic"),
+                        add_top_bar = &adw::HeaderBar {
 
-                        #[watch]
-                        set_visible_child_name: model.current_page.as_str(),
-                    },
+                            pack_start = &gtk::Button {
+                                add_css_class: "flat",
+                                #[watch]
+                                set_visible: model.show_mods_actions(),
+                                #[watch]
+                                set_tooltip_text: Some(&t!(
+                                    "instance-mods-download-tooltip",
+                                    "Browse and download mods"
+                                )),
+                                connect_clicked => InstanceDetailInput::OpenModDownload(String::new()),
+
+                                adw::ButtonContent {
+                                    set_icon_name: "list-add-symbolic",
+                                    #[watch]
+                                    set_label: &t!("instance-mods-download", "Get Mods"),
+                                },
+
+                            },
+
+                            pack_end = &gtk::Button {
+                                add_css_class: "suggested-action",
+                                #[watch]
+                                set_visible: model.current_page == NavPage::Modify,
+                                #[watch]
+                                set_sensitive: model.can_apply_modify,
+                                #[watch]
+                                set_label: &t!("instance-modify-button-apply", "Apply"),
+                                connect_clicked => InstanceDetailInput::ApplyModify,
+                            },
+
+                            pack_end = &gtk::Button {
+                                add_css_class: "flat",
+
+                                #[watch]
+                                set_visible: model.show_mods_actions(),
+
+                                connect_clicked[sender] => move |_| {
+                                    sender.input(InstanceDetailInput::ImportMods);
+                                },
+
+                                #[watch]
+                                set_tooltip_text: Some(&t!(
+                                    "instance-mods-import-tooltip",
+                                    "Import local mods (.jar, .jar.disabled)"
+                                )),
+
+                                adw::ButtonContent {
+                                    set_icon_name: "document-open-symbolic",
+                                    #[watch]
+                                    set_label: &t!("instance-mods-import", "Import"),
+                                },
+                            },
+
+                        pack_end = &gtk::Button {
+                                #[watch]
+                                set_visible: model.show_mods_actions(),
+                                #[watch]
+                                set_sensitive: !model.checking_updates,
+                                #[watch]
+                                set_tooltip_text: Some(&t!(
+                                    "instance-mods-check-updates-tooltip",
+                                    "Check for mod updates"
+                                )),
+                                connect_clicked => InstanceDetailInput::CheckModUpdates,
+
+                                gtk::Stack {
+                                    set_transition_type: gtk::StackTransitionType::Crossfade,
+                                    set_transition_duration: 150,
+
+                                    add_named[Some("idle")] = &adw::ButtonContent {
+                                        set_icon_name: "software-update-available-symbolic",
+                                        #[watch]
+                                        set_label: &t!("instance-mods-check-updates", "Check Updates"),
+                                    },
+
+                                    add_named[Some("checking")] = &gtk::Box {
+                                        set_halign: gtk::Align::Center,
+                                        set_valign: gtk::Align::Center,
+                                        set_spacing: 6,
+
+                                        adw::Spinner {},
+
+                                        gtk::Label {
+                                            #[watch]
+                                            set_label: &t!("instance-mods-checking-updates", "Checking..."),
+                                        },
+                                    },
+
+                                    #[watch]
+                                    set_visible_child_name: if model.checking_updates { "checking" } else { "idle" },
+
+                                },
+
+                            },
+                        },
+
+                        #[wrap(Some)]
+                        #[local_ref]
+                        set_content = stack ->adw::ViewStack {
+
+                            add_titled_with_icon: (model.settings.widget(), Some(NavPage::Settings.as_str()), &NavPage::Settings.title(), "emblem-system-symbolic"),
+                            add_titled_with_icon: (model.mods.widget(), Some(NavPage::Mods.as_str()), &NavPage::Mods.title(), "application-x-addon-symbolic"),
+                            add_titled_with_icon: (model.modify.widget(), Some(NavPage::Modify.as_str()), &NavPage::Modify.title(), "document-edit-symbolic"),
+
+                            #[watch]
+                            set_visible_child_name: model.current_page.as_str(),
+                        },
+                    }
                 }
-            }
+
+            },
+
+            add_named[Some("loader_select")] = model.loader_select.widget(),
+
+            #[watch]
+            set_visible_child_name: if model.selecting_loader {
+                "loader_select"
+            } else {
+                "detail"
+            },
 
         },
 
@@ -440,8 +493,9 @@ impl SimpleComponent for InstanceDetail {
         root: Self::Root,
         sender: relm4::prelude::ComponentSender<Self>,
     ) -> relm4::prelude::ComponentParts<Self> {
-        init.instances
-            .subscribe(sender.input_sender(), |_| InstanceDetailInput::Refresh);
+        init.instances.subscribe(sender.input_sender(), |_| {
+            InstanceDetailInput::InstancesChanged
+        });
         init.config
             .subscribe(sender.input_sender(), |_| InstanceDetailInput::Refresh);
 
@@ -454,6 +508,32 @@ impl SimpleComponent for InstanceDetail {
                 InstanceSettingsOutput::ShowToast(message) => {
                     InstanceDetailInput::ShowToast(message)
                 }
+            });
+
+        let modify = ModifyPage::builder()
+            .launch(ModifyInit {
+                config: Arc::clone(&init.config),
+            })
+            .forward(sender.input_sender(), |msg| match msg {
+                ModifyOutput::OpenLoader(loader) => InstanceDetailInput::OpenLoader(loader),
+                ModifyOutput::Apply(req) => InstanceDetailInput::ModifyInstance(req),
+                ModifyOutput::CanApplyChanged(can_apply) => {
+                    InstanceDetailInput::SetCanApplyModify(can_apply)
+                }
+            });
+
+        let loader_select = LoaderSelectPage::builder()
+            .launch(LoaderSelectInit {
+                config: Arc::clone(&init.config),
+                client: init.client.clone(),
+                cache_dir: init.cache_dir.clone(),
+            })
+            .forward(sender.input_sender(), |msg| match msg {
+                LoaderSelectOutput::Back => InstanceDetailInput::CloseLoaderSelect,
+                LoaderSelectOutput::Selected { loader, version } => {
+                    InstanceDetailInput::LoaderSelected { loader, version }
+                }
+                LoaderSelectOutput::ShowToast(message) => InstanceDetailInput::ShowToast(message),
             });
 
         let mods = ModsPage::builder()
@@ -481,7 +561,11 @@ impl SimpleComponent for InstanceDetail {
             instances: init.instances,
             settings,
             mods,
+            modify,
+            loader_select,
+            selecting_loader: false,
             checking_updates: false,
+            can_apply_modify: false,
         };
 
         let stack = &model.stack;
@@ -490,7 +574,7 @@ impl SimpleComponent for InstanceDetail {
 
         model.stack.connect_visible_child_name_notify({
             let sender = sender.clone();
-            let split_view = root.clone();
+            let split_view = widgets.split_view.clone();
             move |stack| {
                 if let Some(name) = stack.visible_child_name()
                     && let Ok(page) = name.parse::<NavPage>()
@@ -512,6 +596,12 @@ impl SimpleComponent for InstanceDetail {
             InstanceDetailInput::SetCurrentInstance(id) => {
                 self.current = Some(id.clone());
                 self.current_page = NavPage::Settings;
+                self.selecting_loader = false;
+                self.can_apply_modify = false;
+                self.loader_select.emit(LoaderSelectInput::Abort);
+                if let Some(instance) = self.instances.read().instance(&id).cloned() {
+                    self.modify.emit(ModifyInput::Open(Box::new(instance)));
+                }
                 self.settings
                     .emit(InstanceSettingsInput::SetCurrentInstance(id.clone()));
                 self.checking_updates = false;
@@ -548,11 +638,20 @@ impl SimpleComponent for InstanceDetail {
                 self.stack
                     .page(self.mods.widget())
                     .set_title(Some(&NavPage::Mods.title()));
+                self.stack
+                    .page(self.modify.widget())
+                    .set_title(Some(&NavPage::Modify.title()));
             }
             InstanceDetailInput::Navigate(page) => {
                 self.current_page = page;
-                if page == NavPage::Mods {
-                    self.mods.emit(ModsInput::Reload);
+                match page {
+                    NavPage::Modify => {
+                        self.modify.emit(ModifyInput::ReloadMods);
+                    }
+                    NavPage::Mods => {
+                        self.mods.emit(ModsInput::Reload);
+                    }
+                    _ => {}
                 }
             }
             InstanceDetailInput::ImportMods => {
@@ -567,6 +666,49 @@ impl SimpleComponent for InstanceDetail {
             InstanceDetailInput::OpenModDownload(query) => {
                 let _ = sender.output(InstanceDetailOutput::OpenModDownload(query));
             }
+            InstanceDetailInput::ApplyModify => {
+                self.modify.emit(ModifyInput::ApplyClicked);
+            }
+            InstanceDetailInput::OpenLoader(loader) => {
+                let Some(id) = self.current.as_deref() else {
+                    return;
+                };
+                let Some(game_version) = self
+                    .instances
+                    .read()
+                    .instance(id)
+                    .map(|ins| ins.config.game_version.clone())
+                else {
+                    return;
+                };
+
+                self.loader_select.emit(LoaderSelectInput::Load {
+                    loader,
+                    game_version,
+                });
+                self.selecting_loader = true;
+            }
+            InstanceDetailInput::CloseLoaderSelect => {
+                self.selecting_loader = false;
+            }
+            InstanceDetailInput::LoaderSelected { loader, version } => {
+                self.selecting_loader = false;
+                self.modify.emit(ModifyInput::SetLoader(loader, version));
+            }
+            InstanceDetailInput::SetCanApplyModify(can_apply) => {
+                self.can_apply_modify = can_apply;
+            }
+            InstanceDetailInput::ModifyInstance(req) => {
+                let _ = sender.output(InstanceDetailOutput::ModifyInstance(req));
+            }
+            InstanceDetailInput::InstancesChanged => {
+                if let Some(id) = self.current.as_deref()
+                    && let Some(instance) = self.instances.read().instance(id).cloned()
+                {
+                    self.modify
+                        .emit(ModifyInput::SyncInstance(Box::new(instance)));
+                }
+            }
         }
     }
 }
@@ -580,11 +722,14 @@ mod tests {
         assert_eq!(NavPage::default(), NavPage::Settings);
         assert_eq!(NavPage::Settings.as_str(), "settings");
         assert_eq!(NavPage::Mods.as_str(), "mods");
+        assert_eq!(NavPage::Modify.as_str(), "modify");
 
         assert_eq!("settings".parse::<NavPage>(), Ok(NavPage::Settings));
         assert_eq!("mods".parse::<NavPage>(), Ok(NavPage::Mods));
+        assert_eq!("modify".parse::<NavPage>(), Ok(NavPage::Modify));
         assert_eq!("unknown".parse::<NavPage>(), Err(()));
         assert_eq!("Mods".parse::<NavPage>(), Err(()));
+        assert_eq!("Modify".parse::<NavPage>(), Err(()));
         assert_eq!("".parse::<NavPage>(), Err(()));
     }
 }

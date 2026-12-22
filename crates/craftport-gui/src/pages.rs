@@ -1,6 +1,10 @@
 // SPDX-FileCopyrightText: 2026 The Craft Port Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use craftport_core::ModLoader;
+
+use crate::t;
+
 pub mod accounts;
 pub mod download;
 pub mod export;
@@ -51,6 +55,31 @@ impl LoadState {
     }
 }
 
+pub(crate) fn is_loader_compatible(selected: ModLoader, candidate: ModLoader) -> bool {
+    selected == candidate || selected == ModLoader::Vanilla
+}
+
+pub(crate) fn loader_subtitle(
+    selected: ModLoader,
+    selected_version: Option<&str>,
+    candidate: ModLoader,
+) -> String {
+    if selected == candidate {
+        selected_version
+            .map(str::to_owned)
+            .unwrap_or_else(|| t!("instances-create-none", "None"))
+    } else if is_loader_compatible(selected, candidate) {
+        t!("instances-create-none", "None")
+    } else {
+        t!(
+            "instances-create-loader-incompatible",
+            "{candidate} is incompatible with {selected}",
+            candidate = candidate.label(),
+            selected = selected.label(),
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -93,5 +122,70 @@ mod tests {
             "Network timeout"
         );
         assert_eq!(LoadState::Error(String::new()).error_message(), "");
+    }
+
+    #[test]
+    fn test_is_loader_compatible() {
+        let all_loaders = [
+            ModLoader::Vanilla,
+            ModLoader::Fabric,
+            ModLoader::Quilt,
+            ModLoader::Forge,
+            ModLoader::NeoForge,
+        ];
+
+        // Vanilla is compatible with every candidate loader
+        for candidate in all_loaders {
+            assert!(is_loader_compatible(ModLoader::Vanilla, candidate));
+        }
+
+        // Non-vanilla loaders are only compatible with themselves
+        let modded = [
+            ModLoader::Fabric,
+            ModLoader::Quilt,
+            ModLoader::Forge,
+            ModLoader::NeoForge,
+        ];
+        for selected in modded {
+            for candidate in all_loaders {
+                assert_eq!(
+                    is_loader_compatible(selected, candidate),
+                    selected == candidate
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_loader_subtitle() {
+        // Selected matches candidate -> shows version or fallback "None"
+        assert_eq!(
+            loader_subtitle(ModLoader::Fabric, Some("0.16.10"), ModLoader::Fabric),
+            "0.16.10"
+        );
+        assert_eq!(
+            loader_subtitle(ModLoader::Fabric, None, ModLoader::Fabric),
+            "None"
+        );
+
+        // Vanilla selected -> all candidates show "None"
+        assert_eq!(
+            loader_subtitle(ModLoader::Vanilla, None, ModLoader::Forge),
+            "None"
+        );
+        assert_eq!(
+            loader_subtitle(ModLoader::Vanilla, None, ModLoader::NeoForge),
+            "None"
+        );
+
+        // Incompatible candidate -> explains incompatibility referencing both loader names
+        let subtitle = loader_subtitle(ModLoader::Fabric, Some("0.16.10"), ModLoader::Forge);
+        assert!(subtitle.contains("Forge"));
+        assert!(subtitle.contains("Fabric"));
+
+        let quilt_vs_neoforge =
+            loader_subtitle(ModLoader::Quilt, Some("0.26.4"), ModLoader::NeoForge);
+        assert!(quilt_vs_neoforge.contains("NeoForge"));
+        assert!(quilt_vs_neoforge.contains("Quilt"));
     }
 }

@@ -10,6 +10,7 @@ use craftport_core::{InstanceConfig, LauncherConfig, ModLoader};
 use relm4::SimpleComponent;
 use relm4::{ComponentParts, ComponentSender, SharedState, adw};
 
+use crate::pages::{is_loader_compatible, loader_subtitle};
 use crate::t;
 
 #[derive(Debug, Clone)]
@@ -83,25 +84,6 @@ impl ConfigurePage {
             || InstanceConfig::validate_instance_id(id).is_ok() && !self.mgr.read().is_id_taken(id)
     }
 
-    fn loader_subtitle(&self, loader: ModLoader) -> String {
-        if self.selected_loader == loader {
-            self.selected_loader_version
-                .clone()
-                .unwrap_or_else(|| t!("instances-create-none", "None"))
-        } else {
-            if self.is_loader_compatible(loader) {
-                t!("instances-create-none", "None")
-            } else {
-                t!(
-                    "instances-create-loader-incompatible",
-                    "{candidate} is incompatible with {selected}",
-                    candidate = loader.label(),
-                    selected = &self.selected_loader.label()
-                )
-            }
-        }
-    }
-
     fn update_id_entry_style(&self) {
         let id = self.instance_id.trim();
         let is_invalid = !id.is_empty()
@@ -116,7 +98,15 @@ impl ConfigurePage {
     }
 
     fn is_loader_compatible(&self, loader: ModLoader) -> bool {
-        (self.selected_loader == loader) || (self.selected_loader == ModLoader::Vanilla)
+        is_loader_compatible(self.selected_loader, loader)
+    }
+
+    fn loader_subtitle(&self, loader: ModLoader) -> String {
+        loader_subtitle(
+            self.selected_loader,
+            self.selected_loader_version.as_deref(),
+            loader,
+        )
     }
 }
 

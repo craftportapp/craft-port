@@ -166,6 +166,7 @@ pub enum ListOutput {
     OpenDetail(String),
     Launch(String),
     Export(String),
+    Remove(String),
 }
 
 impl ListPage {
@@ -279,18 +280,7 @@ impl SimpleComponent for ListPage {
                 }
             }
             ListInput::RemoveInstance(id) => {
-                if let Err(err) = self.mgr.write().remove_instance(&id) {
-                    error!("Failed to remove instance: {err}");
-                    let msg = t!(
-                        "instance-list-error-remove-instance",
-                        "Failed to remove instance: {err}",
-                        err = err
-                    );
-                    let _ = sender.output(ListOutput::ShowToast(msg));
-                    return;
-                }
-                self.save_config(&sender);
-                self.rebuild_rows();
+                let _ = sender.output(ListOutput::Remove(id));
             }
             ListInput::Refresh => {
                 self.rebuild_rows();

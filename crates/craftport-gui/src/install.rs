@@ -1,7 +1,10 @@
 // SPDX-FileCopyrightText: 2026 The Craft Port Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use craftport_common::{
     arch::Arch,
@@ -20,16 +23,19 @@ use craftport_core::{
     task::{ProgressUnit, TaskId, TaskManager},
 };
 use craftport_minecraft::{
-    AssetFile, AssetIndex, AssetItemData, AssetVersion, DownloadSource, MetaLoader,
-    MetaLoaderEntry, MinecraftError, ModpackLoader, ModpackManifest, VERSION_MANIFEST_URL,
-    VersionEntry, VersionManifest, VersionMetadata,
+    AssetFile, AssetIndex, AssetItemData, AssetVersion, MetaLoader, MetaLoaderEntry,
+    MinecraftError, ModpackLoader, ModpackManifest, VERSION_MANIFEST_URL, VersionEntry,
+    VersionManifest, VersionMetadata,
     download::{DownloadProgress, DownloadTask, download_file_with_progress},
     forge::{self, ForgeManifest, ModernInstallProfile, NeoForgeManifest},
     native_patch::NativePatchTable,
 };
 
 use parking_lot::Mutex;
-use relm4::{SharedState, tokio};
+use relm4::{
+    SharedState,
+    tokio::{self},
+};
 use tracing::{info, warn};
 
 use crate::{app::AppMsg, i18n::LocalizeError, pages::installer::asset_config::InstallTarget, t};
@@ -82,12 +88,10 @@ pub enum ModpackInstallSource {
 
 /// Install Fabric or Quilt
 async fn install_fabric(
-    client: &reqwest::Client,
+    env: &CoreInstallEnv,
     instance: &Instance,
-    download_source: DownloadSource,
     metadata: &mut VersionMetadata,
-    entry: &VersionEntry,
-    id: &str,
+    loader_json_path: &Path,
 ) -> Result<(), String> {
     let mod_loader = instance.config.mod_loader;
     let meta_loader = match mod_loader {
@@ -98,11 +102,11 @@ async fn install_fabric(
     if let Some(loader_ver) = &instance.config.mod_loader_version {
         let patch = MetaLoaderEntry::fetch_profile(
             meta_loader,
-            client,
-            &entry.id,
+            &env.client,
+            &instance.config.game_version,
             loader_ver,
-            &instance.loader_json(),
-            download_source,
+            loader_json_path,
+            env.global_config.download_source,
         )
         .await
         .map_err(|e| e.to_i18n())?;
@@ -112,7 +116,7 @@ async fn install_fabric(
         warn!(
             "Mod loader {} is configured without loader version for instance {}",
             mod_loader.label(),
-            id,
+            instance.id(),
         );
     }
 
@@ -121,12 +125,10 @@ async fn install_fabric(
 
 /// Install Forge or NeoForge
 async fn install_forge(
-    client: &reqwest::Client,
+    env: &CoreInstallEnv,
     instance: &Instance,
-    dirs: &LauncherDirs,
-    download_source: DownloadSource,
     metadata: &mut VersionMetadata,
-    id: &str,
+    loader_json_path: &Path,
     installer_context: &mut Option<InstallerPostContext>,
 ) -> Result<(), String> {
     let loader = instance.config.mod_loader;
@@ -136,12 +138,12 @@ async fn install_forge(
             _ => ForgeManifest::download_url(loader_ver),
         };
 
-        let url = download_source.rewrite_url(&raw_url);
+        let url = env.global_config.download_source.rewrite_url(&raw_url);
 
         let temp_dir = std::env::temp_dir().join(format!(
             "craft-port-{}-{}",
             loader.label().to_ascii_lowercase(),
-            id
+            instance.id()
         ));
 
         tokio::fs::create_dir_all(&temp_dir)
@@ -150,17 +152,18 @@ async fn install_forge(
 
         let installer_path = temp_dir.join("installer.jar");
 
-        forge::download_installer(client, &url, &installer_path)
+        forge::download_installer(&env.bulk_client, &url, &installer_path)
             .await
             .map_err(|e| e.to_i18n())?;
 
-        let installer = forge::extract_installer(&installer_path, &dirs.libraries_dir(), &temp_dir)
-            .map_err(|e| e.to_i18n())?;
+        let installer =
+            forge::extract_installer(&installer_path, &env.dirs.libraries_dir(), &temp_dir)
+                .map_err(|e| e.to_i18n())?;
 
         // Save as loader.json
         let patch_json =
             serde_json::to_string_pretty(&installer.patch).map_err(|e| e.to_string())?;
-        tokio::fs::write(instance.loader_json(), patch_json)
+        tokio::fs::write(loader_json_path, patch_json)
             .await
             .map_err(|e| e.to_string())?;
 
@@ -180,7 +183,7 @@ async fn install_forge(
         warn!(
             "Mod loader {} is configured without loader version for instance {}",
             loader.label(),
-            id
+            instance.id()
         );
     }
 
@@ -284,6 +287,87 @@ async fn download_tasks_with_progress(
     result
 }
 
+async fn apply_mod_loader(
+    env: &CoreInstallEnv,
+    instance: &Instance,
+    metadata: &mut VersionMetadata,
+    loader_json_path: &Path,
+) -> Result<Option<InstallerPostContext>, String> {
+    let mut installer_context = None;
+
+    // Handle mod loader
+    match instance.config.mod_loader {
+        ModLoader::Vanilla => {}
+        ModLoader::Fabric | ModLoader::Quilt => {
+            install_fabric(env, instance, metadata, loader_json_path).await?
+        }
+        ModLoader::Forge | ModLoader::NeoForge => {
+            install_forge(
+                env,
+                instance,
+                metadata,
+                loader_json_path,
+                &mut installer_context,
+            )
+            .await?
+        }
+    }
+
+    Ok(installer_context)
+}
+
+/// Patches native libraries for non-x86_64 architectures to avoid downloading unused arch files.
+fn apply_native_patch(
+    instance: &Instance,
+    global_config: &LauncherConfig,
+    metadata: &mut VersionMetadata,
+) -> Result<(), String> {
+    let target_arch = launch::select_java(instance, global_config, metadata)
+        .ok()
+        .and_then(|selection| selection.into_java().info.arch)
+        .or_else(Arch::current);
+
+    if let Some(arch) = target_arch
+        && let Some(table) = NativePatchTable::for_arch(arch).map_err(|e| e.to_i18n())?
+    {
+        info!(
+            "Applying native library patch for {}",
+            arch.linux_platform_id()
+        );
+        metadata.apply_native_patch(table);
+    }
+
+    Ok(())
+}
+
+async fn run_forge_processors(
+    env: &CoreInstallEnv,
+    instance: &Instance,
+    metadata: &VersionMetadata,
+    installer_context: Option<InstallerPostContext>,
+) -> Result<(), String> {
+    if let Some(ctx) = installer_context
+        && let Some(modern) = &ctx.modern
+    {
+        let java = launch::select_java(instance, &env.global_config, metadata)
+            .map_err(|e| e.to_i18n())?
+            .into_java();
+
+        modern
+            .run_processors(
+                &java.path,
+                &ctx.installer_path,
+                &instance.client_jar(),
+                &env.dirs.libraries_dir(),
+                &ctx.temp_dir,
+            )
+            .await
+            .map_err(|e| e.to_i18n())?;
+    }
+
+    Ok(())
+}
+
 /// Run the shared core installation pipeline:
 /// metadata + mod loader -> asset index -> game file downloads -> runtime & processors.
 async fn install_game_core(
@@ -302,50 +386,10 @@ async fn install_game_core(
         .await
         .map_err(|e| e.to_i18n())?;
 
-    let mut installer_context = None;
+    let installer_context =
+        apply_mod_loader(env, instance, &mut metadata, &instance.loader_json()).await?;
 
-    // Handle mod loader
-    match instance.config.mod_loader {
-        ModLoader::Vanilla => {}
-        ModLoader::Fabric | ModLoader::Quilt => {
-            install_fabric(
-                &env.client,
-                instance,
-                download_source,
-                &mut metadata,
-                entry,
-                instance.id(),
-            )
-            .await?
-        }
-        ModLoader::Forge | ModLoader::NeoForge => {
-            install_forge(
-                &env.bulk_client,
-                instance,
-                &env.dirs,
-                download_source,
-                &mut metadata,
-                instance.id(),
-                &mut installer_context,
-            )
-            .await?
-        }
-    }
-
-    let target_arch = launch::select_java(instance, &env.global_config, &metadata)
-        .ok()
-        .and_then(|selection| selection.into_java().info.arch)
-        .or_else(Arch::current);
-
-    if let Some(arch) = target_arch
-        && let Some(table) = NativePatchTable::for_arch(arch).map_err(|e| e.to_i18n())?
-    {
-        info!(
-            "Applying native library patch for {}",
-            arch.linux_platform_id()
-        );
-        metadata.apply_native_patch(table);
-    }
+    apply_native_patch(instance, &env.global_config, &mut metadata)?;
 
     // Fetch asset index
     env.task_mgr.start_stage(env.task_id, stages.asset_index);
@@ -383,24 +427,7 @@ async fn install_game_core(
     tokio::task::yield_now().await;
 
     // Run the forge processors (1.13+)
-    if let Some(ctx) = installer_context
-        && let Some(modern) = &ctx.modern
-    {
-        let java = launch::select_java(instance, &env.global_config, &metadata)
-            .map_err(|e| e.to_i18n())?
-            .into_java();
-
-        modern
-            .run_processors(
-                &java.path,
-                &ctx.installer_path,
-                &instance.client_jar(),
-                &env.dirs.libraries_dir(),
-                &ctx.temp_dir,
-            )
-            .await
-            .map_err(|e| e.to_i18n())?;
-    }
+    run_forge_processors(env, instance, &metadata, installer_context).await?;
 
     Ok(())
 }
@@ -973,6 +1000,237 @@ pub fn spawn_java_install(
     });
 }
 
+struct ModifyGuard {
+    active_install: Arc<Mutex<Option<String>>>,
+    instance: Instance,
+}
+
+impl ModifyGuard {
+    /// Attempt to perform instance installation / modify tasks
+    /// Ensures that there will only be one instance installation / modify task at the same time
+    fn acquire(
+        active_install: &Arc<Mutex<Option<String>>>,
+        instance: &Instance,
+    ) -> Result<Self, String> {
+        let mut active = active_install.lock();
+        if active.is_some() {
+            return Err(t!(
+                "install-error-already-in-progress",
+                "Another installation is already in progress"
+            ));
+        }
+
+        if !instance.dir.exists() {
+            return Err(CoreError::InstanceNotFound {
+                id: instance.id().to_owned(),
+            }
+            .to_i18n());
+        }
+
+        let staging = instance.modify_staging_dir();
+
+        if staging.exists() {
+            std::fs::remove_dir_all(&staging).map_err(|source| {
+                CoreError::Io {
+                    path: staging.clone(),
+                    source,
+                }
+                .to_i18n()
+            })?;
+        }
+
+        std::fs::create_dir_all(&staging).map_err(|source| {
+            CoreError::Io {
+                path: staging,
+                source,
+            }
+            .to_i18n()
+        })?;
+
+        *active = Some(instance.id().to_owned());
+        Ok(Self {
+            active_install: Arc::clone(active_install),
+            instance: instance.clone(),
+        })
+    }
+}
+
+/// Automatically release active and clean the file if it fails.
+impl Drop for ModifyGuard {
+    fn drop(&mut self) {
+        let mut active = self.active_install.lock();
+
+        // Only release the slot if it still belongs to this install, preventing a
+        // rejected or duplicate task from clearing another running installation's lock.
+        if active.as_deref() == Some(self.instance.id()) {
+            *active = None;
+        }
+
+        drop(active);
+
+        let _ = std::fs::remove_dir_all(self.instance.modify_staging_dir());
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ModifyInstanceRequest {
+    pub instance_id: String,
+    pub mod_loader: ModLoader,
+    pub mod_loader_version: Option<String>,
+}
+
+pub fn spawn_modify_instance(
+    tasks: &Arc<TaskManager>,
+    req: ModifyInstanceRequest,
+    ctx: InstallContext,
+) {
+    let instance_name = ctx
+        .mgr
+        .read()
+        .instance(&req.instance_id)
+        .map(|inst| inst.config.name.clone())
+        .unwrap_or_else(|| req.instance_id.clone());
+
+    let is_vanilla = req.mod_loader == ModLoader::Vanilla;
+    let stage_labels = if is_vanilla {
+        vec![t!("install-stage-applying-changes", "Applying changes")]
+    } else {
+        vec![
+            t!("install-stage-fetching-metadata", "Fetching metadata"),
+            t!("install-stage-downloading-files", "Downloading files"),
+            t!("install-stage-applying-changes", "Applying changes"),
+        ]
+    };
+
+    //To prevent the old configuration from overwriting the new one, use direct prohibition of retries.
+    tasks.submit_once(
+        t!(
+            "tasks-modify-instance",
+            "Modify {name}",
+            name = instance_name,
+        ),
+        stage_labels,
+        move |task_id, task_mgr| {
+            let req = req.clone();
+            let instance_mgr = Arc::clone(&ctx.mgr);
+            let active_install = Arc::clone(&ctx.active_install);
+            let env = CoreInstallEnv {
+                client: ctx.client.clone(),
+                bulk_client: ctx.bulk_client.clone(),
+                dirs: ctx.dirs.clone(),
+                global_config: ctx.config.read().clone(),
+                task_id,
+                task_mgr,
+            };
+
+            async move {
+                let mut target = instance_mgr
+                    .read()
+                    .instance(&req.instance_id)
+                    .cloned()
+                    .ok_or_else(|| {
+                        CoreError::InstanceNotFound {
+                            id: req.instance_id.clone(),
+                        }
+                        .to_i18n()
+                    })?;
+
+                target.config.mod_loader = req.mod_loader;
+                target.config.mod_loader_version = match req.mod_loader {
+                    ModLoader::Vanilla => None,
+                    _ => req.mod_loader_version.clone(),
+                };
+
+                let guard = ModifyGuard::acquire(&active_install, &target)?;
+
+                if target.config.mod_loader == ModLoader::Vanilla {
+                    env.task_mgr.start_stage(env.task_id, 0);
+
+                    // Vanilla: just deleting loader.json did the trick.
+                    // Good thing we kept the metadata JSON untouched from day one.
+                    let loader_json = target.loader_json();
+                    match std::fs::remove_file(&loader_json) {
+                        Ok(()) => {}
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(source) => {
+                            return Err(CoreError::Io {
+                                path: loader_json,
+                                source,
+                            }
+                            .to_i18n());
+                        }
+                    }
+                } else {
+                    const STAGE_METADATA: usize = 0;
+                    const STAGE_DOWNLOAD: usize = 1;
+                    const STAGE_APPLY: usize = 2;
+
+                    env.task_mgr.start_stage(env.task_id, STAGE_METADATA);
+
+                    let mut metadata = target.load_vanilla_metadata().map_err(|e| e.to_i18n())?;
+                    let staged_loader_json = target.modify_staging_dir().join("loader.json");
+                    let installer_context =
+                        apply_mod_loader(&env, &target, &mut metadata, &staged_loader_json).await?;
+                    // Just run through the installation flow again and it'll be fine;
+                    // mod loaders don't modify the vanilla jar.
+
+                    apply_native_patch(&target, &env.global_config, &mut metadata)?;
+
+                    let mut download_tasks =
+                        metadata.library_download_tasks(&env.dirs.libraries_dir());
+                    if matches!(
+                        target.config.mod_loader,
+                        ModLoader::Forge | ModLoader::NeoForge
+                    ) && !target.client_jar().exists()
+                    {
+                        download_tasks.push(
+                            metadata.client_download_task(target.id(), &env.dirs.versions_dir()),
+                        );
+                    }
+
+                    download_tasks_with_progress(&env, download_tasks, STAGE_DOWNLOAD).await?;
+
+                    env.task_mgr.start_stage(env.task_id, STAGE_APPLY);
+
+                    run_forge_processors(&env, &target, &metadata, installer_context).await?;
+
+                    // Last cancellation point before atomic commit.
+                    tokio::task::yield_now().await;
+
+                    let loader_json = target.loader_json();
+                    std::fs::rename(&staged_loader_json, &loader_json).map_err(|source| {
+                        CoreError::Io {
+                            path: loader_json,
+                            source,
+                        }
+                        .to_i18n()
+                    })?;
+                }
+
+                // Save the config to the latest instance in memory so we don't overwrite other changes made at the same time.
+                {
+                    let mut mgr = instance_mgr.write();
+                    let inst = mgr.instance_mut(&req.instance_id).ok_or_else(|| {
+                        CoreError::InstanceNotFound {
+                            id: req.instance_id.clone(),
+                        }
+                        .to_i18n()
+                    })?;
+                    // Persist the instance config to disk before updating it in memory.
+                    let mut updated = inst.clone();
+                    updated.config.mod_loader = target.config.mod_loader;
+                    updated.config.mod_loader_version = target.config.mod_loader_version;
+                    updated.save_config().map_err(|e| e.to_i18n())?;
+                    inst.config = updated.config;
+                }
+
+                drop(guard);
+                Ok(())
+            }
+        },
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1042,5 +1300,195 @@ mod tests {
         assert!(completed.config_file().exists());
         assert!(!completed.has_install_mark());
         assert_eq!(*active_install.lock(), None);
+    }
+
+    #[test]
+    fn test_modify_guard_acquire_concurrency_and_cleanup() {
+        let temp = TempDirGuard::create_in_temp("modify_guard_lifecycle")
+            .expect("failed to create temp test dir");
+        let active_install: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+
+        // Non-existent instance directory fails without acquiring active_install
+        let missing = Instance::new("missing_inst", "Missing", "1.21.1", temp.path())
+            .expect("should construct missing instance");
+        assert!(ModifyGuard::acquire(&active_install, &missing).is_err());
+        assert_eq!(*active_install.lock(), None);
+
+        // Existing instance with stale staging file succeeds and recreates a clean staging dir
+        let inst_a = Instance::new("inst_a", "Inst A", "1.21.1", temp.path())
+            .expect("should construct inst_a");
+        inst_a.save_config().expect("should save inst_a config");
+        let stale_file = inst_a.modify_staging_dir().join("stale.json");
+        std::fs::create_dir_all(inst_a.modify_staging_dir()).expect("create stale staging dir");
+        std::fs::write(&stale_file, b"{}").expect("write stale file");
+
+        let inst_b = Instance::new("inst_b", "Inst B", "1.21.1", temp.path())
+            .expect("should construct inst_b");
+        inst_b.save_config().expect("should save inst_b config");
+
+        let guard = ModifyGuard::acquire(&active_install, &inst_a)
+            .expect("modify guard should acquire for existing instance");
+        assert!(inst_a.modify_staging_dir().exists());
+        assert!(!stale_file.exists());
+        assert_eq!(active_install.lock().as_deref(), Some("inst_a"));
+
+        // Concurrent acquire on another instance fails without clearing inst_a's lock
+        assert!(ModifyGuard::acquire(&active_install, &inst_b).is_err());
+        assert!(!inst_b.modify_staging_dir().exists());
+        assert_eq!(active_install.lock().as_deref(), Some("inst_a"));
+
+        // Dropping releases active_install and removes staging while preserving instance files
+        drop(guard);
+        assert!(!inst_a.modify_staging_dir().exists());
+        assert!(inst_a.dir.exists());
+        assert!(inst_a.config_file().exists());
+        assert_eq!(*active_install.lock(), None);
+
+        // If active_install now belongs to a different instance, drop must not clear it
+        let guard_b = ModifyGuard::acquire(&active_install, &inst_b)
+            .expect("modify guard should acquire for inst_b");
+        *active_install.lock() = Some("other_inst".to_string());
+        drop(guard_b);
+        assert!(!inst_b.modify_staging_dir().exists());
+        assert_eq!(active_install.lock().as_deref(), Some("other_inst"));
+    }
+
+    #[test]
+    fn test_spawn_modify_instance_to_vanilla_and_concurrency() {
+        use craftport_core::task::{TaskEvent, TaskState};
+        use std::time::Duration;
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("failed to build tokio test runtime");
+
+        rt.block_on(async {
+            let temp = TempDirGuard::create_in_temp("spawn_modify_vanilla")
+                .expect("failed to create temp test dir");
+            let dirs = LauncherDirs::with_paths(
+                temp.path().join("config"),
+                temp.path().join("data"),
+                temp.path().join("cache"),
+            );
+
+            let mut inst =
+                Instance::new("fabric_inst", "Fabric Inst", "1.21.1", &dirs.versions_dir())
+                    .expect("should construct fabric_inst");
+            inst.config.mod_loader = ModLoader::Fabric;
+            inst.config.mod_loader_version = Some("0.16.10".to_string());
+            inst.save_config().expect("should save initial config");
+            std::fs::write(inst.loader_json(), b"{}").expect("should write loader.json");
+
+            let mgr = Arc::new(SharedState::<InstanceManager>::new());
+            {
+                let mut guard = mgr.write();
+                guard.versions_dir = dirs.versions_dir();
+                guard.config_dir = dirs.config_dir().to_path_buf();
+                guard.instances.push(inst.clone());
+            }
+
+            let config = Arc::new(SharedState::new());
+            let active_install = Arc::new(Mutex::new(None));
+            let client = reqwest::Client::builder()
+                .no_proxy()
+                .build()
+                .expect("failed to build test client");
+            let tasks = TaskManager::new();
+            let mut sub = tasks.subscribe();
+
+            let make_ctx = || InstallContext {
+                mgr: Arc::clone(&mgr),
+                client: client.clone(),
+                bulk_client: client.clone(),
+                dirs: dirs.clone(),
+                config: Arc::clone(&config),
+                active_install: Arc::clone(&active_install),
+            };
+
+            async fn wait_for_finish(
+                sub: &mut craftport_core::task::TaskSubscription,
+            ) -> craftport_core::task::TaskSnapshot {
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    loop {
+                        let ev = sub.next().await.expect("subscription closed unexpectedly");
+                        if let TaskEvent::Upsert(snap) = ev
+                            && snap.state.is_finished()
+                        {
+                            return snap;
+                        }
+                    }
+                })
+                .await
+                .expect("timed out waiting for modify task to finish")
+            }
+
+            // 1. Concurrent active_install rejects modification and leaves instance intact
+            *active_install.lock() = Some("other_task".to_string());
+            spawn_modify_instance(
+                &tasks,
+                ModifyInstanceRequest {
+                    instance_id: "fabric_inst".to_string(),
+                    mod_loader: ModLoader::Vanilla,
+                    mod_loader_version: None,
+                },
+                make_ctx(),
+            );
+            let rejected = wait_for_finish(&mut sub).await;
+            assert!(matches!(rejected.state, TaskState::Failed(_)));
+            assert!(!rejected.retryable);
+            assert!(inst.loader_json().exists());
+            assert_eq!(
+                mgr.read()
+                    .instance("fabric_inst")
+                    .expect("instance exists")
+                    .config
+                    .mod_loader,
+                ModLoader::Fabric
+            );
+            *active_install.lock() = None;
+
+            // 2. Switching Fabric -> Vanilla removes loader.json, cleans staging, updates memory & disk
+            spawn_modify_instance(
+                &tasks,
+                ModifyInstanceRequest {
+                    instance_id: "fabric_inst".to_string(),
+                    mod_loader: ModLoader::Vanilla,
+                    mod_loader_version: Some("should-be-cleared".to_string()),
+                },
+                make_ctx(),
+            );
+            let succeeded = wait_for_finish(&mut sub).await;
+            assert_eq!(succeeded.state, TaskState::Succeeded);
+            assert!(!succeeded.retryable);
+            assert!(!inst.loader_json().exists());
+            assert!(!inst.modify_staging_dir().exists());
+            assert_eq!(*active_install.lock(), None);
+
+            {
+                let mgr_read = mgr.read();
+                let mem_inst = mgr_read.instance("fabric_inst").expect("instance exists");
+                assert_eq!(mem_inst.config.mod_loader, ModLoader::Vanilla);
+                assert_eq!(mem_inst.config.mod_loader_version, None);
+            }
+            let disk_inst =
+                Instance::load_from_dir(&inst.dir).expect("should reload instance from disk");
+            assert_eq!(disk_inst.config.mod_loader, ModLoader::Vanilla);
+            assert_eq!(disk_inst.config.mod_loader_version, None);
+
+            // 3. Switching to Vanilla again when loader.json is already absent succeeds idempotently
+            spawn_modify_instance(
+                &tasks,
+                ModifyInstanceRequest {
+                    instance_id: "fabric_inst".to_string(),
+                    mod_loader: ModLoader::Vanilla,
+                    mod_loader_version: None,
+                },
+                make_ctx(),
+            );
+            let idempotent = wait_for_finish(&mut sub).await;
+            assert_eq!(idempotent.state, TaskState::Succeeded);
+            assert_eq!(*active_install.lock(), None);
+        });
     }
 }

@@ -11,9 +11,12 @@ use craftport_core::{Instance, InstancesViewMode, LauncherConfig, ModLoader};
 use craftport_minecraft::VersionType;
 use gtk::glib::object::IsA;
 use libadwaita::prelude::*;
+use parking_lot::Mutex;
 use relm4::{ComponentParts, SimpleComponent};
 use relm4::{SharedState, prelude::*};
+use tracing::error;
 
+use crate::i18n::LocalizeError;
 use crate::pages::instances::grid::{GridOutput, GridPage, GridPageInit};
 use crate::pages::instances::list::{ListOutput, ListPage, ListPageInit};
 use crate::t;
@@ -166,6 +169,8 @@ pub struct InstancesPage {
     current_view: InstancesViewMode,
     list_page: Controller<ListPage>,
     grid_page: Controller<GridPage>,
+    mgr: Arc<SharedState<InstanceManager>>,
+    active_install: Arc<Mutex<Option<String>>>,
 }
 
 #[derive(Debug, Clone)]
@@ -183,12 +188,14 @@ pub enum InstancesPageInput {
     OpenDetail(String),
     Launch(String),
     Export(String),
+    RemoveInstance(String),
     Refresh,
 }
 
 pub struct InstancesInit {
     pub mgr: Arc<SharedState<InstanceManager>>,
     pub config: Arc<SharedState<LauncherConfig>>,
+    pub active_install: Arc<Mutex<Option<String>>>,
 }
 
 #[relm4::component(pub)]
@@ -226,6 +233,7 @@ impl SimpleComponent for InstancesPage {
                 ListOutput::OpenDetail(id) => InstancesPageInput::OpenDetail(id),
                 ListOutput::Launch(id) => InstancesPageInput::Launch(id),
                 ListOutput::Export(id) => InstancesPageInput::Export(id),
+                ListOutput::Remove(id) => InstancesPageInput::RemoveInstance(id),
             });
 
         let grid_page = GridPage::builder()
@@ -238,12 +246,15 @@ impl SimpleComponent for InstancesPage {
                 GridOutput::OpenDetail(id) => InstancesPageInput::OpenDetail(id),
                 GridOutput::Launch(id) => InstancesPageInput::Launch(id),
                 GridOutput::Export(id) => InstancesPageInput::Export(id),
+                GridOutput::Remove(id) => InstancesPageInput::RemoveInstance(id),
             });
 
         let model = InstancesPage {
             current_view: init.mgr.read().config.view_mode,
             list_page,
             grid_page,
+            mgr: Arc::clone(&init.mgr),
+            active_install: init.active_install,
         };
 
         let widgets = view_output!();
@@ -267,6 +278,32 @@ impl SimpleComponent for InstancesPage {
             }
             InstancesPageInput::Export(id) => {
                 let _ = sender.output(InstancesPageOutput::Export(id));
+            }
+            InstancesPageInput::RemoveInstance(id) => {
+                if self.active_install.lock().as_deref() == Some(id.as_str()) {
+                    let _ = sender.output(InstancesPageOutput::ShowToast(t!(
+                        "instance-action-error-modifying",
+                        "This instance is currently being modified. Please wait until it finishes."
+                    )));
+                    return;
+                }
+
+                let mut mgr = self.mgr.write();
+                if let Err(err) = mgr.remove_instance(&id) {
+                    error!("Failed to remove instance: {err}");
+                    let msg = t!(
+                        "instance-list-error-remove-instance",
+                        "Failed to remove instance: {err}",
+                        err = err
+                    );
+                    let _ = sender.output(InstancesPageOutput::ShowToast(msg));
+                    return;
+                }
+
+                if let Err(err) = mgr.save() {
+                    error!("Failed to save instances configuration: {err}");
+                    let _ = sender.output(InstancesPageOutput::ShowToast(err.to_i18n()));
+                }
             }
             InstancesPageInput::Refresh => {}
         }

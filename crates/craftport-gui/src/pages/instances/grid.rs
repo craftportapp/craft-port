@@ -204,6 +204,7 @@ pub enum GridOutput {
     OpenDetail(String),
     Launch(String),
     Export(String),
+    Remove(String),
 }
 
 impl GridPage {
@@ -321,18 +322,7 @@ impl SimpleComponent for GridPage {
                 }
             }
             GridInput::RemoveInstance(id) => {
-                if let Err(err) = self.mgr.write().remove_instance(&id) {
-                    error!("Failed to remove instance: {err}");
-                    let msg = t!(
-                        "instance-list-error-remove-instance",
-                        "Failed to remove instance: {err}",
-                        err = err
-                    );
-                    let _ = sender.output(GridOutput::ShowToast(msg));
-                    return;
-                }
-                self.save_config(&sender);
-                self.rebuild_cards();
+                let _ = sender.output(GridOutput::Remove(id));
             }
             GridInput::Refresh => {
                 self.rebuild_cards();

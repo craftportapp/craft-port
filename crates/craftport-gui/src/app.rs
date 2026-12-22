@@ -14,8 +14,8 @@ use crate::{
     i18n::{LocalizeError, apply_language},
     icon_cache::IconCache,
     install::{
-        InstallContext, ModpackInstallSource, spawn_asset_download, spawn_install,
-        spawn_java_install, spawn_modpack_install,
+        InstallContext, ModifyInstanceRequest, ModpackInstallSource, spawn_asset_download,
+        spawn_install, spawn_java_install, spawn_modify_instance, spawn_modpack_install,
     },
     pages::{
         accounts::{AccountsInit, AccountsInput, AccountsOutput, AccountsPage},
@@ -275,6 +275,7 @@ pub enum AppMsg {
     CloseInstanceDetail,
     OpenDownload,
     OpenModDownload(String),
+    ModifyInstance(ModifyInstanceRequest),
     CloseDownload,
     OpenVanillaInstaller(VersionEntry),
     CloseInstaller,
@@ -313,7 +314,6 @@ pub enum AppMsg {
     ShowAbout,
     GameCrashed(Box<CrashContext>),
     OpenTasks,
-
     ToggleInstancesView,
     SetInstancesSortBy(InstancesSortBy),
     SetInstancesSortOrder(SortOrder),
@@ -625,6 +625,7 @@ impl SimpleComponent for AppModel {
                 InstanceDetailOutput::ShowToast(message) => AppMsg::ShowToast(message),
                 InstanceDetailOutput::Back => AppMsg::CloseInstanceDetail,
                 InstanceDetailOutput::OpenModDownload(query) => AppMsg::OpenModDownload(query),
+                InstanceDetailOutput::ModifyInstance(req) => AppMsg::ModifyInstance(req),
             });
 
         let home_page = HomePage::builder()
@@ -635,6 +636,7 @@ impl SimpleComponent for AppModel {
                 client: client.clone(),
                 bulk_client: bulk_client.clone(),
                 dirs: dirs.clone(),
+                active_install: Arc::clone(&active_install),
             })
             .forward(sender.input_sender(), |msg| match msg {
                 HomeOutput::ShowToast(message) => AppMsg::ShowToast(message),
@@ -655,6 +657,7 @@ impl SimpleComponent for AppModel {
             .launch(InstancesInit {
                 mgr: Arc::clone(&instances_state),
                 config: Arc::clone(&config_state),
+                active_install: Arc::clone(&active_install),
             })
             .forward(sender.input_sender(), |msg| match msg {
                 InstancesPageOutput::ShowToast(message) => AppMsg::ShowToast(message),
@@ -1287,6 +1290,13 @@ impl SimpleComponent for AppModel {
             }
 
             AppMsg::OpenExport(id) => {
+                if self.active_install.lock().as_deref() == Some(id.as_str()) {
+                    sender.input(AppMsg::ShowToast(t!(
+                        "instance-action-error-modifying",
+                        "This instance is currently being modified. Please wait until it finishes."
+                    )));
+                    return;
+                }
                 self.export_page.emit(ExportInput::Open(id));
                 self.current_view = AppView::Export;
             }
@@ -1294,6 +1304,14 @@ impl SimpleComponent for AppModel {
                 self.current_view = AppView::Main;
             }
             AppMsg::StartExport(req) => {
+                if self.active_install.lock().as_deref() == Some(req.instance.id()) {
+                    sender.input(AppMsg::ShowToast(t!(
+                        "instance-action-error-modifying",
+                        "This instance is currently being modified. Please wait until it finishes."
+                    )));
+                    return;
+                }
+
                 spawn_mrpack_export(
                     &self.tasks,
                     self.client.clone(),
@@ -1305,6 +1323,19 @@ impl SimpleComponent for AppModel {
             }
             AppMsg::ClientIdChanged => {
                 self.accounts_page.emit(AccountsInput::ClientIdChanged);
+            }
+            AppMsg::ModifyInstance(req) => {
+                if self.active_install.lock().is_some() {
+                    sender.input(AppMsg::ShowToast(t!(
+                        "install-error-already-in-progress",
+                        "Another installation is already in progress"
+                    )));
+                    return;
+                }
+
+                spawn_modify_instance(&self.tasks, req, self.install_context());
+                self.current_page = NavPage::Tasks;
+                self.current_view = AppView::Main;
             }
         }
     }

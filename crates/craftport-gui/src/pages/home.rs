@@ -21,6 +21,7 @@ use craftport_core::{CoreError, LauncherConfig, LauncherDirs, launch};
 use craftport_minecraft::native_patch::NativePatchTable;
 use craftport_minecraft::{AssetIndex, download};
 use gtk::prelude::*;
+use parking_lot::Mutex;
 use relm4::tokio::time::MissedTickBehavior;
 use relm4::{Component, ComponentParts, ComponentSender, tokio};
 use relm4::{SharedState, adw};
@@ -205,6 +206,7 @@ pub struct HomePage {
     account_model: gtk::StringList,
     /// Prevent instance and account from generating redundant messages
     syncing: Rc<Cell<bool>>,
+    active_install: Arc<Mutex<Option<String>>>,
 
     #[cfg(feature = "update-check")]
     available_update: Option<ReleaseInfo>,
@@ -219,6 +221,7 @@ pub struct HomeInit {
     pub client: reqwest::Client,
     pub bulk_client: reqwest::Client,
     pub dirs: LauncherDirs,
+    pub active_install: Arc<Mutex<Option<String>>>,
 }
 
 impl HomePage {
@@ -672,6 +675,15 @@ impl HomePage {
                 return;
             }
         };
+
+        // Check if the instance is modified
+        if self.active_install.lock().as_deref() == Some(instance.id()) {
+            let _ = sender.output(HomeOutput::ShowToast(t!(
+                "instance-action-error-modifying",
+                "This instance is currently being modified. Please wait until it finishes."
+            )));
+            return;
+        }
 
         // Thanks to CurseForge, add an extra startup check to ensure the modpack doesn't break
         if !options.bypass_manual && craftport_core::manual::exists(instance.game_dir()) {
@@ -1136,7 +1148,7 @@ impl Component for HomePage {
             instance_model: instance_model.clone(),
             account_model: account_model.clone(),
             syncing: Rc::clone(&syncing),
-
+            active_install: init.active_install,
             #[cfg(feature = "update-check")]
             available_update: None,
 
@@ -1688,6 +1700,7 @@ mod tests {
             available_update: None,
             #[cfg(feature = "update-check")]
             update_banner: adw::Banner::new("banner"),
+            active_install: Arc::new(Mutex::new(None)),
         };
 
         // 1. Empty state (no active instance or account)
@@ -1840,6 +1853,7 @@ mod tests {
             syncing: Rc::new(Cell::new(false)),
             available_update: None,
             update_banner: adw::Banner::new("banner"),
+            active_install: Arc::new(Mutex::new(None)),
         };
 
         // 1. No available update -> banner stays hidden
