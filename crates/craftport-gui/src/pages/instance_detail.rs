@@ -165,7 +165,7 @@ pub enum InstanceDetailInput {
     },
     SetCanApplyModify(bool),
     ModifyInstance(ModifyInstanceRequest),
-
+    InstancesChanged,
     Refresh,
 }
 
@@ -493,8 +493,9 @@ impl SimpleComponent for InstanceDetail {
         root: Self::Root,
         sender: relm4::prelude::ComponentSender<Self>,
     ) -> relm4::prelude::ComponentParts<Self> {
-        init.instances
-            .subscribe(sender.input_sender(), |_| InstanceDetailInput::Refresh);
+        init.instances.subscribe(sender.input_sender(), |_| {
+            InstanceDetailInput::InstancesChanged
+        });
         init.config
             .subscribe(sender.input_sender(), |_| InstanceDetailInput::Refresh);
 
@@ -643,8 +644,14 @@ impl SimpleComponent for InstanceDetail {
             }
             InstanceDetailInput::Navigate(page) => {
                 self.current_page = page;
-                if page == NavPage::Mods {
-                    self.mods.emit(ModsInput::Reload);
+                match page {
+                    NavPage::Modify => {
+                        self.modify.emit(ModifyInput::ReloadMods);
+                    }
+                    NavPage::Mods => {
+                        self.mods.emit(ModsInput::Reload);
+                    }
+                    _ => {}
                 }
             }
             InstanceDetailInput::ImportMods => {
@@ -693,6 +700,14 @@ impl SimpleComponent for InstanceDetail {
             }
             InstanceDetailInput::ModifyInstance(req) => {
                 let _ = sender.output(InstanceDetailOutput::ModifyInstance(req));
+            }
+            InstanceDetailInput::InstancesChanged => {
+                if let Some(id) = self.current.as_deref()
+                    && let Some(instance) = self.instances.read().instance(id).cloned()
+                {
+                    self.modify
+                        .emit(ModifyInput::SyncInstance(Box::new(instance)));
+                }
             }
         }
     }

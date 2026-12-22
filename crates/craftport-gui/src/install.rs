@@ -1216,9 +1216,12 @@ pub fn spawn_modify_instance(
                         }
                         .to_i18n()
                     })?;
-                    inst.config.mod_loader = target.config.mod_loader;
-                    inst.config.mod_loader_version = target.config.mod_loader_version;
-                    inst.save_config().map_err(|e| e.to_i18n())?;
+                    // Persist the instance config to disk before updating it in memory.
+                    let mut updated = inst.clone();
+                    updated.config.mod_loader = target.config.mod_loader;
+                    updated.config.mod_loader_version = target.config.mod_loader_version;
+                    updated.save_config().map_err(|e| e.to_i18n())?;
+                    inst.config = updated.config;
                 }
 
                 drop(guard);

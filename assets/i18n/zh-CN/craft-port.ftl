@@ -583,6 +583,8 @@ installer-modpack-version-label = 整合包版本
 installer-toolbar-title = 安装配置
 # Source: Manual download
 installer-version-manual-only = 仅支持手动下载
+# Source: This instance is currently being modified. Please wait until it finishes.
+instance-action-error-modifying = 该实例正在修改中，请等待完成。
 # Source: Back
 instance-detail-button-back = 返回
 # Source: Failed to create directory: { $err }
@@ -873,8 +875,6 @@ launch-error-asset-index = 验证资源索引失败：{ $e }
 launch-error-build-command = 构建启动命令失败：{ $e }
 # Source: Client ID not set
 launch-error-client-id-empty = 未设置 Client ID
-# Source: This instance is currently being modified. Please wait until it finishes.
-launch-error-instance-modifying = 该实例正在修改中，请等待完成。
 # Source: Please select an instance first
 launch-error-instance-not-select = 请先选择一个实例
 # Source: Failed to load version metadata: { $e }

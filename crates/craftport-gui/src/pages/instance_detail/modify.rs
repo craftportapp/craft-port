@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 The Craft Port Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use craftport_core::{Instance, LauncherConfig, ModLoader};
@@ -20,9 +21,11 @@ pub struct ModifyInit {
 #[derive(Debug, Clone)]
 pub enum ModifyInput {
     Open(Box<Instance>),
+    SyncInstance(Box<Instance>),
     SetLoader(ModLoader, Option<String>),
     ClearLoader,
     ApplyClicked,
+    ReloadMods,
     Refresh,
 }
 
@@ -42,6 +45,7 @@ pub struct ModifyPage {
     selected_loader_version: Option<String>,
     is_modpack: bool,
     has_mods: bool,
+    mods_dir: Option<PathBuf>,
 }
 
 impl ModifyPage {
@@ -252,6 +256,7 @@ impl SimpleComponent for ModifyPage {
             selected_loader_version: None,
             is_modpack: false,
             has_mods: false,
+            mods_dir: None,
         };
 
         let widgets = view_output!();
@@ -276,8 +281,10 @@ impl SimpleComponent for ModifyPage {
                 self.selected_loader = loader;
                 self.selected_loader_version = loader_version;
                 self.is_modpack = instance.config.is_modpack;
-                self.has_mods = craftport_core::mods::list_mods(&instance.mods_dir())
-                    .is_ok_and(|mods| !mods.is_empty());
+                self.mods_dir = Some(instance.mods_dir());
+                self.has_mods = self.mods_dir.as_deref().is_some_and(|dir| {
+                    craftport_core::mods::list_mods(dir).is_ok_and(|m| !m.is_empty())
+                });
 
                 let _ = sender.output(ModifyOutput::CanApplyChanged(self.can_apply()));
             }
@@ -308,6 +315,40 @@ impl SimpleComponent for ModifyPage {
                     mod_loader: self.selected_loader,
                     mod_loader_version: self.selected_loader_version.clone(),
                 }));
+            }
+            ModifyInput::ReloadMods => {
+                self.has_mods = self.mods_dir.as_deref().is_some_and(|dir| {
+                    craftport_core::mods::list_mods(dir).is_ok_and(|m| !m.is_empty())
+                });
+            }
+            ModifyInput::SyncInstance(instance) => {
+                if instance.id() != self.instance_id {
+                    return;
+                }
+
+                let new_loader = instance.config.mod_loader;
+                let new_version = match new_loader {
+                    ModLoader::Vanilla => None,
+                    _ => instance.config.mod_loader_version.clone(),
+                };
+
+                self.game_version = instance.config.game_version.clone();
+                self.is_modpack = instance.config.is_modpack;
+
+                if new_loader != self.original_loader || new_version != self.original_loader_version
+                {
+                    let had_changes = self.has_changes();
+                    self.original_loader = new_loader;
+                    self.original_loader_version = new_version.clone();
+
+                    // Indicates the user hasn't made any modifications and is only viewing; update to the latest results.
+                    if !had_changes {
+                        self.selected_loader = new_loader;
+                        self.selected_loader_version = new_version;
+                    }
+
+                    let _ = sender.output(ModifyOutput::CanApplyChanged(self.can_apply()));
+                }
             }
             ModifyInput::Refresh => {}
         }

@@ -679,7 +679,7 @@ impl HomePage {
         // Check if the instance is modified
         if self.active_install.lock().as_deref() == Some(instance.id()) {
             let _ = sender.output(HomeOutput::ShowToast(t!(
-                "launch-error-instance-modifying",
+                "instance-action-error-modifying",
                 "This instance is currently being modified. Please wait until it finishes."
             )));
             return;

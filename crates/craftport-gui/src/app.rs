@@ -314,7 +314,6 @@ pub enum AppMsg {
     ShowAbout,
     GameCrashed(Box<CrashContext>),
     OpenTasks,
-
     ToggleInstancesView,
     SetInstancesSortBy(InstancesSortBy),
     SetInstancesSortOrder(SortOrder),
@@ -658,6 +657,7 @@ impl SimpleComponent for AppModel {
             .launch(InstancesInit {
                 mgr: Arc::clone(&instances_state),
                 config: Arc::clone(&config_state),
+                active_install: Arc::clone(&active_install),
             })
             .forward(sender.input_sender(), |msg| match msg {
                 InstancesPageOutput::ShowToast(message) => AppMsg::ShowToast(message),
@@ -1290,6 +1290,13 @@ impl SimpleComponent for AppModel {
             }
 
             AppMsg::OpenExport(id) => {
+                if self.active_install.lock().as_deref() == Some(id.as_str()) {
+                    sender.input(AppMsg::ShowToast(t!(
+                        "instance-action-error-modifying",
+                        "This instance is currently being modified. Please wait until it finishes."
+                    )));
+                    return;
+                }
                 self.export_page.emit(ExportInput::Open(id));
                 self.current_view = AppView::Export;
             }
@@ -1297,6 +1304,14 @@ impl SimpleComponent for AppModel {
                 self.current_view = AppView::Main;
             }
             AppMsg::StartExport(req) => {
+                if self.active_install.lock().as_deref() == Some(req.instance.id()) {
+                    sender.input(AppMsg::ShowToast(t!(
+                        "instance-action-error-modifying",
+                        "This instance is currently being modified. Please wait until it finishes."
+                    )));
+                    return;
+                }
+
                 spawn_mrpack_export(
                     &self.tasks,
                     self.client.clone(),
