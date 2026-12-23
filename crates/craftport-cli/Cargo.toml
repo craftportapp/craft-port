@@ -1,0 +1,35 @@
+[package]
+name = "craftport-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+homepage.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "craft-port-cli"
+path = "src/main.rs"
+
+[dependencies]
+craftport-core = { workspace = true }
+craftport-auth = { workspace = true }
+craftport-minecraft = { workspace = true }
+craftport-common = { workspace = true }
+craftport-i18n = { workspace = true }
+
+clap = { workspace = true }
+cliclack = { workspace = true }
+indicatif = { workspace = true }
+comfy-table = { workspace = true }
+owo-colors = { workspace = true }
+
+tokio = { workspace = true }
+reqwest = { workspace = true }
+
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+tracing-appender = { workspace = true }
+
+thiserror = { workspace = true }
+uuid = { workspace = true }

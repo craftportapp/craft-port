@@ -7,6 +7,7 @@ members = [
     "crates/craftport-auth",
     "crates/craftport-common",
     "crates/craftport-i18n",
+    "crates/craftport-cli",
     "xtask",
 ]
 
@@ -27,6 +28,7 @@ craftport-minecraft = { path = "crates/craftport-minecraft" }
 craftport-auth = { path = "crates/craftport-auth" }
 craftport-common = { path = "crates/craftport-common" }
 craftport-i18n = { path = "crates/craftport-i18n" }
+craftport-cli = { path = "crates/craftport-cli" }
 
 gtk = { version = "0.11.5", package = "gtk4", features = ["v4_22"] }
 libadwaita = { version = "0.9.2", features = ["v1_9"] }
@@ -83,6 +85,11 @@ tar = "0.4"
 deunicode = "1.6"
 pinyin = { version = "0.11", default-features = false, features = ["plain"] }
 marspeak = "0.2"
+
+cliclack = "0.5"
+indicatif = "0.18"
+comfy-table = "8"
+owo-colors = { version = "4", features = ["supports-colors"] }
 
 [profile.release]
 lto = "thin"

@@ -463,8 +463,8 @@ pub fn run(check: bool) -> anyhow::Result<()> {
     let config = I18nConfig::load(config_path)?;
 
     let mut entries = BTreeMap::new();
-    #[allow(clippy::single_element_loop)] // Reserved for the CLI later
-    for src_dir in ["crates/craftport-gui/src"] {
+
+    for src_dir in ["crates/craftport-gui/src", "crates/craftport-cli/src"] {
         let path = Path::new(src_dir);
         if path.exists() {
             scan_source_dir(path, &mut entries)?;
