@@ -711,7 +711,7 @@ impl SimpleComponent for InstanceDetail {
                 self.current_page = page;
                 match page {
                     NavPage::Modify => {
-                        self.modify.emit(ModifyInput::ReloadMods);
+                        self.modify.emit(ModifyInput::ReloadFiles);
                     }
                     NavPage::Mods => {
                         self.mods.emit(ModsInput::Reload);

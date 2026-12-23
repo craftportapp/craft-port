@@ -28,7 +28,7 @@ pub enum ModifyInput {
     OpenLoaderClicked(ModLoader),
     ClearLoader,
     ApplyClicked,
-    ReloadMods,
+    ReloadFiles,
     Refresh,
 }
 
@@ -102,11 +102,8 @@ impl ModifyPage {
     }
 
     fn has_saves_in(dir: &Path) -> bool {
-        std::fs::read_dir(dir).is_ok_and(|entries| {
-            entries
-                .flatten()
-                .any(|entry| entry.file_type().is_ok_and(|ft| ft.is_dir()))
-        })
+        std::fs::read_dir(dir)
+            .is_ok_and(|entries| entries.flatten().any(|entry| entry.path().is_dir()))
     }
 
     fn show_saves_warning(&self) -> bool {
@@ -405,7 +402,7 @@ impl SimpleComponent for ModifyPage {
                     mod_loader_version: self.selected_loader_version.clone(),
                 }));
             }
-            ModifyInput::ReloadMods => {
+            ModifyInput::ReloadFiles => {
                 self.has_mods = self.mods_dir.as_deref().is_some_and(|dir| {
                     craftport_core::mods::list_mods(dir).is_ok_and(|m| !m.is_empty())
                 });
@@ -456,11 +453,16 @@ impl SimpleComponent for ModifyPage {
                 if entry.id == self.effective_game_version() {
                     return;
                 }
-                self.selected_version_entry =
-                    (entry.id != self.original_game_version).then_some(*entry);
-                // Remove mod loader directly to prevent incompatibility
-                self.selected_loader = ModLoader::Vanilla;
-                self.selected_loader_version = None;
+                if entry.id == self.original_game_version {
+                    self.selected_version_entry = None;
+                    self.selected_loader = self.original_loader;
+                    self.selected_loader_version = self.original_loader_version.clone();
+                } else {
+                    self.selected_version_entry = Some(*entry);
+                    // Remove mod loader directly to prevent incompatibility
+                    self.selected_loader = ModLoader::Vanilla;
+                    self.selected_loader_version = None;
+                }
                 let _ = sender.output(ModifyOutput::CanApplyChanged(self.can_apply()));
             }
             ModifyInput::Refresh => {}
@@ -673,7 +675,7 @@ mod tests {
         // 4. ReloadMods updates has_mods without clobbering user draft
         let mod_file = inst.mods_dir().join("example.jar");
         std::fs::write(&mod_file, b"fake jar").expect("write mod jar");
-        controller.emit(ModifyInput::ReloadMods);
+        controller.emit(ModifyInput::ReloadFiles);
         pump_main_context();
         {
             let model = controller.model();
@@ -683,7 +685,7 @@ mod tests {
         }
 
         std::fs::remove_file(&mod_file).expect("remove mod jar");
-        controller.emit(ModifyInput::ReloadMods);
+        controller.emit(ModifyInput::ReloadFiles);
         pump_main_context();
         assert!(!controller.model().has_mods);
 

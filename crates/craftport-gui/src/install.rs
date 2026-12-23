@@ -1321,7 +1321,7 @@ pub fn spawn_modify_instance(
                 };
 
                 // Save the config to the latest instance in memory so we don't overwrite other changes made at the same time.
-                {
+                let updated = {
                     let mut mgr = instance_mgr.write();
                     let inst = mgr.instance_mut(&req.instance_id).ok_or_else(|| {
                         CoreError::InstanceNotFound {
@@ -1331,16 +1331,17 @@ pub fn spawn_modify_instance(
                     })?;
                     // Persist the instance config to disk before updating it in memory.
                     let mut updated = inst.clone();
-                    updated.config.game_version = target.config.game_version.clone();
+                    updated.config.game_version = target.config.game_version;
                     updated.config.version_type = target.config.version_type;
                     updated.config.mod_loader = target.config.mod_loader;
-                    updated.config.mod_loader_version = target.config.mod_loader_version.clone();
+                    updated.config.mod_loader_version = target.config.mod_loader_version;
                     updated.save_config().map_err(|e| e.to_i18n())?;
-                    inst.config = updated.config;
-                }
+                    inst.config = updated.config.clone();
+                    updated
+                };
 
                 if let Some((metadata, asset_index)) = runtime_refresh {
-                    target
+                    updated
                         .prepare_runtime(&metadata, asset_index.as_ref(), &env.dirs)
                         .map_err(|e| e.to_i18n())?;
                 }
