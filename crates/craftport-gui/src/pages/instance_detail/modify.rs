@@ -312,6 +312,7 @@ impl SimpleComponent for ModifyPage {
 
                 let _ = sender.output(ModifyOutput::Apply(ModifyInstanceRequest {
                     instance_id: self.instance_id.clone(),
+                    game_version: None,
                     mod_loader: self.selected_loader,
                     mod_loader_version: self.selected_loader_version.clone(),
                 }));

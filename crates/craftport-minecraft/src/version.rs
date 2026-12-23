@@ -247,6 +247,22 @@ impl VersionMetadata {
         .await?)
     }
 
+    pub async fn fetch_and_verify_to_path(
+        client: &reqwest::Client,
+        entry: &VersionEntry,
+        download_source: DownloadSource,
+        path: &Path,
+    ) -> Result<Self> {
+        Ok(fetch_verified_json(
+            client,
+            &download_source.rewrite_url(&entry.url),
+            &entry.sha1,
+            &entry.id,
+            path,
+        )
+        .await?)
+    }
+
     /// Return all libraries that are enabled on Linux.
     pub fn active_libraries(&self) -> Vec<&Library> {
         self.libraries

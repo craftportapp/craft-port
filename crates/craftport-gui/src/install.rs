@@ -344,6 +344,7 @@ async fn run_forge_processors(
     env: &CoreInstallEnv,
     instance: &Instance,
     metadata: &VersionMetadata,
+    client_jar: &Path,
     installer_context: Option<InstallerPostContext>,
 ) -> Result<(), String> {
     if let Some(ctx) = installer_context
@@ -357,7 +358,7 @@ async fn run_forge_processors(
             .run_processors(
                 &java.path,
                 &ctx.installer_path,
-                &instance.client_jar(),
+                client_jar,
                 &env.dirs.libraries_dir(),
                 &ctx.temp_dir,
             )
@@ -427,7 +428,14 @@ async fn install_game_core(
     tokio::task::yield_now().await;
 
     // Run the forge processors (1.13+)
-    run_forge_processors(env, instance, &metadata, installer_context).await?;
+    run_forge_processors(
+        env,
+        instance,
+        &metadata,
+        &instance.client_jar(),
+        installer_context,
+    )
+    .await?;
 
     Ok(())
 }
@@ -1075,8 +1083,22 @@ impl Drop for ModifyGuard {
 #[derive(Debug, Clone)]
 pub struct ModifyInstanceRequest {
     pub instance_id: String,
+    /// `Some` indicates switching the Minecraft version.
+    pub game_version: Option<VersionEntry>,
     pub mod_loader: ModLoader,
     pub mod_loader_version: Option<String>,
+}
+
+fn remove_file_if_exists(path: &Path) -> Result<(), String> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(source) => Err(CoreError::Io {
+            path: path.to_path_buf(),
+            source,
+        }
+        .to_i18n()),
+    }
 }
 
 pub fn spawn_modify_instance(
@@ -1084,15 +1106,29 @@ pub fn spawn_modify_instance(
     req: ModifyInstanceRequest,
     ctx: InstallContext,
 ) {
-    let instance_name = ctx
+    let (instance_name, version_changed) = ctx
         .mgr
         .read()
         .instance(&req.instance_id)
-        .map(|inst| inst.config.name.clone())
-        .unwrap_or_else(|| req.instance_id.clone());
+        .map(|inst| {
+            let changed = req
+                .game_version
+                .as_ref()
+                .is_some_and(|entry| entry.id != inst.config.game_version);
+            (inst.config.name.clone(), changed)
+        })
+        .unwrap_or_else(|| (req.instance_id.clone(), req.game_version.is_some()));
 
     let is_vanilla = req.mod_loader == ModLoader::Vanilla;
-    let stage_labels = if is_vanilla {
+
+    let stage_labels = if version_changed {
+        vec![
+            t!("install-stage-fetching-metadata", "Fetching metadata"),
+            t!("install-stage-fetching-asset-index", "Fetching asset index"),
+            t!("install-stage-downloading-files", "Downloading files"),
+            t!("install-stage-applying-changes", "Applying changes"),
+        ]
+    } else if is_vanilla {
         vec![t!("install-stage-applying-changes", "Applying changes")]
     } else {
         vec![
@@ -1135,6 +1171,12 @@ pub fn spawn_modify_instance(
                         .to_i18n()
                     })?;
 
+                let new_entry = req.game_version.as_ref().filter(|_| version_changed);
+                if let Some(entry) = new_entry {
+                    target.config.game_version = entry.id.clone();
+                    target.config.version_type = Some(entry.version_type);
+                }
+
                 target.config.mod_loader = req.mod_loader;
                 target.config.mod_loader_version = match req.mod_loader {
                     ModLoader::Vanilla => None,
@@ -1143,32 +1185,43 @@ pub fn spawn_modify_instance(
 
                 let guard = ModifyGuard::acquire(&active_install, &target)?;
 
-                if target.config.mod_loader == ModLoader::Vanilla {
+                let runtime_refresh = if !version_changed
+                    && target.config.mod_loader == ModLoader::Vanilla
+                {
                     env.task_mgr.start_stage(env.task_id, 0);
 
                     // Vanilla: just deleting loader.json did the trick.
                     // Good thing we kept the metadata JSON untouched from day one.
                     let loader_json = target.loader_json();
-                    match std::fs::remove_file(&loader_json) {
-                        Ok(()) => {}
-                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                        Err(source) => {
-                            return Err(CoreError::Io {
-                                path: loader_json,
-                                source,
-                            }
-                            .to_i18n());
-                        }
-                    }
+                    remove_file_if_exists(&loader_json)?;
+
+                    None
                 } else {
-                    const STAGE_METADATA: usize = 0;
-                    const STAGE_DOWNLOAD: usize = 1;
-                    const STAGE_APPLY: usize = 2;
+                    let stage_metadata: usize = 0;
+                    let stage_asset_index: usize = 1;
+                    let stage_download: usize = if version_changed { 2 } else { 1 };
+                    let stage_apply: usize = if version_changed { 3 } else { 2 };
 
-                    env.task_mgr.start_stage(env.task_id, STAGE_METADATA);
+                    let staging_dir = target.modify_staging_dir();
+                    let staged_version_json = staging_dir.join(format!("{}.json", target.id()));
+                    let staged_client_jar = staging_dir.join(format!("{}.jar", target.id()));
+                    let staged_loader_json = staging_dir.join("loader.json");
 
-                    let mut metadata = target.load_vanilla_metadata().map_err(|e| e.to_i18n())?;
-                    let staged_loader_json = target.modify_staging_dir().join("loader.json");
+                    env.task_mgr.start_stage(env.task_id, stage_metadata);
+
+                    let mut metadata = if let Some(entry) = new_entry {
+                        VersionMetadata::fetch_and_verify_to_path(
+                            &env.client,
+                            entry,
+                            env.global_config.download_source,
+                            &staged_version_json,
+                        )
+                        .await
+                        .map_err(|e| e.to_i18n())?
+                    } else {
+                        target.load_vanilla_metadata().map_err(|e| e.to_i18n())?
+                    };
+
                     let installer_context =
                         apply_mod_loader(&env, &target, &mut metadata, &staged_loader_json).await?;
                     // Just run through the installation flow again and it'll be fine;
@@ -1176,9 +1229,33 @@ pub fn spawn_modify_instance(
 
                     apply_native_patch(&target, &env.global_config, &mut metadata)?;
 
+                    let asset_index = if version_changed {
+                        env.task_mgr.start_stage(env.task_id, stage_asset_index);
+                        Some(
+                            AssetIndex::fetch_and_verify(
+                                &env.client,
+                                &metadata.asset_index,
+                                &env.dirs.assets_dir(),
+                                env.global_config.download_source,
+                            )
+                            .await
+                            .map_err(|e| e.to_i18n())?,
+                        )
+                    } else {
+                        None
+                    };
+
                     let mut download_tasks =
                         metadata.library_download_tasks(&env.dirs.libraries_dir());
-                    if matches!(
+
+                    if let Some(asset_index) = &asset_index {
+                        let mut client_task =
+                            metadata.client_download_task(target.id(), &env.dirs.versions_dir());
+                        client_task.destination = staged_client_jar.clone();
+                        download_tasks.push(client_task);
+                        download_tasks
+                            .extend(asset_index.asset_download_tasks(&env.dirs.assets_dir()));
+                    } else if matches!(
                         target.config.mod_loader,
                         ModLoader::Forge | ModLoader::NeoForge
                     ) && !target.client_jar().exists()
@@ -1188,24 +1265,60 @@ pub fn spawn_modify_instance(
                         );
                     }
 
-                    download_tasks_with_progress(&env, download_tasks, STAGE_DOWNLOAD).await?;
+                    download_tasks_with_progress(&env, download_tasks, stage_download).await?;
 
-                    env.task_mgr.start_stage(env.task_id, STAGE_APPLY);
+                    env.task_mgr.start_stage(env.task_id, stage_apply);
 
-                    run_forge_processors(&env, &target, &metadata, installer_context).await?;
+                    let client_jar = if version_changed {
+                        staged_client_jar.clone()
+                    } else {
+                        target.client_jar()
+                    };
+
+                    run_forge_processors(&env, &target, &metadata, &client_jar, installer_context)
+                        .await?;
 
                     // Last cancellation point before atomic commit.
                     tokio::task::yield_now().await;
 
+                    if version_changed {
+                        let version_json = target.version_json();
+                        std::fs::rename(&staged_version_json, &version_json).map_err(|source| {
+                            CoreError::Io {
+                                path: version_json,
+                                source,
+                            }
+                            .to_i18n()
+                        })?;
+
+                        let target_client_jar = target.client_jar();
+                        std::fs::rename(&staged_client_jar, &target_client_jar).map_err(
+                            |source| {
+                                CoreError::Io {
+                                    path: target_client_jar,
+                                    source,
+                                }
+                                .to_i18n()
+                            },
+                        )?;
+                    }
+
                     let loader_json = target.loader_json();
-                    std::fs::rename(&staged_loader_json, &loader_json).map_err(|source| {
-                        CoreError::Io {
-                            path: loader_json,
-                            source,
-                        }
-                        .to_i18n()
-                    })?;
-                }
+
+                    if target.config.mod_loader == ModLoader::Vanilla {
+                        remove_file_if_exists(&loader_json)?;
+                    } else {
+                        std::fs::rename(&staged_loader_json, &loader_json).map_err(|source| {
+                            CoreError::Io {
+                                path: loader_json,
+                                source,
+                            }
+                            .to_i18n()
+                        })?;
+                    }
+
+                    version_changed.then_some((metadata, asset_index))
+                };
 
                 // Save the config to the latest instance in memory so we don't overwrite other changes made at the same time.
                 {
@@ -1218,10 +1331,18 @@ pub fn spawn_modify_instance(
                     })?;
                     // Persist the instance config to disk before updating it in memory.
                     let mut updated = inst.clone();
+                    updated.config.game_version = target.config.game_version.clone();
+                    updated.config.version_type = target.config.version_type;
                     updated.config.mod_loader = target.config.mod_loader;
-                    updated.config.mod_loader_version = target.config.mod_loader_version;
+                    updated.config.mod_loader_version = target.config.mod_loader_version.clone();
                     updated.save_config().map_err(|e| e.to_i18n())?;
                     inst.config = updated.config;
+                }
+
+                if let Some((metadata, asset_index)) = runtime_refresh {
+                    target
+                        .prepare_runtime(&metadata, asset_index.as_ref(), &env.dirs)
+                        .map_err(|e| e.to_i18n())?;
                 }
 
                 drop(guard);
@@ -1429,6 +1550,7 @@ mod tests {
                 &tasks,
                 ModifyInstanceRequest {
                     instance_id: "fabric_inst".to_string(),
+                    game_version: None,
                     mod_loader: ModLoader::Vanilla,
                     mod_loader_version: None,
                 },
@@ -1453,6 +1575,7 @@ mod tests {
                 &tasks,
                 ModifyInstanceRequest {
                     instance_id: "fabric_inst".to_string(),
+                    game_version: None,
                     mod_loader: ModLoader::Vanilla,
                     mod_loader_version: Some("should-be-cleared".to_string()),
                 },
@@ -1481,6 +1604,7 @@ mod tests {
                 &tasks,
                 ModifyInstanceRequest {
                     instance_id: "fabric_inst".to_string(),
+                    game_version: None,
                     mod_loader: ModLoader::Vanilla,
                     mod_loader_version: None,
                 },
