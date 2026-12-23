@@ -509,24 +509,35 @@ dependencies = [
  "craftport-auth",
  "craftport-common",
  "craftport-core",
+ "craftport-i18n",
  "craftport-minecraft",
- "fluent",
  "gtk4",
- "i18n-embed",
  "image",
  "libadwaita",
  "lru",
  "parking_lot",
  "relm4",
  "reqwest",
- "rust-embed",
  "serde_json",
  "thiserror 2.0.21",
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
- "unic-langid",
  "uuid",
+]
+
+[[package]]
+name = "craftport-i18n"
+version = "0.5.0"
+dependencies = [
+ "craftport-auth",
+ "craftport-common",
+ "craftport-core",
+ "craftport-minecraft",
+ "i18n-embed",
+ "rust-embed",
+ "tracing",
+ "unic-langid",
 ]
 
 [[package]]

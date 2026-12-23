@@ -1,0 +1,15 @@
+[package]
+name = "craftport-i18n"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+craftport-core = { workspace = true }
+craftport-auth = { workspace = true }
+craftport-minecraft = { workspace = true }
+craftport-common = { workspace = true }
+
+i18n-embed = { workspace = true }
+rust-embed = { workspace = true }
+unic-langid = { workspace = true }
+tracing = { workspace = true }

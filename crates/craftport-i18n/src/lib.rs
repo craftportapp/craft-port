@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 The Craft Port Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+mod i18n_errors_gen;
+
 use std::sync::LazyLock;
 
 use craftport_common::Language;
@@ -130,20 +132,20 @@ macro_rules! t {
 
     // "default_en" is used by xtask to automatically generate the English source text.
     ($message_id:literal, $default_en:literal) => {{
-        $crate::i18n::LANGUAGE_LOADER.get($message_id)
+        $crate::LANGUAGE_LOADER.get($message_id)
     }};
     ($message_id:literal, $default_en:literal, $($key:ident = $value:expr),+$(,)?) => {{
         let mut args = std::collections::HashMap::new();
         #[allow(unused_imports)]
-        use $crate::i18n::{I18nDisplayKind as _, I18nErrorKind as _, I18nPathKind as _};
+        use $crate::{I18nDisplayKind as _, I18nErrorKind as _, I18nPathKind as _};
         $(
             args.insert(
                 stringify!($key),
-                (&&&$crate::i18n::I18nWrapper(&$value)).to_i18n_arg(),
+                (&&&$crate::I18nWrapper(&$value)).to_i18n_arg(),
             );
         )+
 
-        $crate::i18n::LANGUAGE_LOADER.get_args($message_id, args)
+        $crate::LANGUAGE_LOADER.get_args($message_id, args)
 
     }};
 }
