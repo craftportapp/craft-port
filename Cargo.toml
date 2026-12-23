@@ -66,7 +66,6 @@ oo7 = { version = "0.7", default-features = false, features = ["tokio", "native_
 i18n-embed = { version = "0.16", features = ["fluent-system", "desktop-requester"] }
 rust-embed = "8"
 unic-langid = "0.9"
-fluent = "0.17"
 fluent-syntax = "0.12"
 
 syn = { version = "2.0", features = ["full", "extra-traits"] }
