@@ -3,8 +3,10 @@
 
 pub mod app;
 pub mod export;
-pub mod i18n;
-pub mod i18n_errors_gen;
+
+pub use craftport_i18n as i18n;
+pub use craftport_i18n::t;
+
 pub mod icon_cache;
 pub mod install;
 pub mod pages;

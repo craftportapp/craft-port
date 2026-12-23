@@ -20,6 +20,7 @@ craftport-core = { workspace = true }
 craftport-auth = { workspace = true }
 craftport-minecraft = { workspace = true }
 craftport-common = { workspace = true }
+craftport-i18n = { workspace = true }
 
 gtk = { workspace = true }
 libadwaita = { workspace = true }
@@ -33,11 +34,6 @@ uuid = { workspace = true }
 
 reqwest = { workspace = true }
 thiserror = { workspace = true }
-
-i18n-embed = { workspace = true }
-rust-embed = { workspace = true }
-unic-langid = { workspace = true }
-fluent = { workspace = true }
 
 serde_json = { workspace = true }
 image = { workspace = true }

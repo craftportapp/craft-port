@@ -6,6 +6,7 @@ members = [
     "crates/craftport-minecraft",
     "crates/craftport-auth",
     "crates/craftport-common",
+    "crates/craftport-i18n",
     "xtask",
 ]
 
@@ -25,6 +26,7 @@ craftport-core = { path = "crates/craftport-core" }
 craftport-minecraft = { path = "crates/craftport-minecraft" }
 craftport-auth = { path = "crates/craftport-auth" }
 craftport-common = { path = "crates/craftport-common" }
+craftport-i18n = { path = "crates/craftport-i18n" }
 
 gtk = { version = "0.11.5", package = "gtk4", features = ["v4_22"] }
 libadwaita = { version = "0.9.2", features = ["v1_9"] }
@@ -64,7 +66,6 @@ oo7 = { version = "0.7", default-features = false, features = ["tokio", "native_
 i18n-embed = { version = "0.16", features = ["fluent-system", "desktop-requester"] }
 rust-embed = "8"
 unic-langid = "0.9"
-fluent = "0.17"
 fluent-syntax = "0.12"
 
 syn = { version = "2.0", features = ["full", "extra-traits"] }
