@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: 2026 The Craft Port Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use craftport_core::{Instance, LauncherConfig, ModLoader};
+use craftport_minecraft::VersionEntry;
 use gtk::prelude::*;
 use libadwaita::prelude::*;
 use relm4::ComponentParts;
@@ -23,6 +24,8 @@ pub enum ModifyInput {
     Open(Box<Instance>),
     SyncInstance(Box<Instance>),
     SetLoader(ModLoader, Option<String>),
+    SetGameVersion(Box<VersionEntry>),
+    OpenLoaderClicked(ModLoader),
     ClearLoader,
     ApplyClicked,
     ReloadMods,
@@ -31,26 +34,34 @@ pub enum ModifyInput {
 
 #[derive(Debug, Clone)]
 pub enum ModifyOutput {
-    OpenLoader(ModLoader),
+    OpenLoader {
+        loader: ModLoader,
+        game_version: String,
+    },
+    OpenVersionSelect,
     Apply(ModifyInstanceRequest),
     CanApplyChanged(bool),
 }
 
 pub struct ModifyPage {
     instance_id: String,
-    game_version: String,
+    original_game_version: String,
+    selected_version_entry: Option<VersionEntry>,
     original_loader: ModLoader,
     original_loader_version: Option<String>,
     selected_loader: ModLoader,
     selected_loader_version: Option<String>,
     is_modpack: bool,
     has_mods: bool,
+    has_saves: bool,
+    saves_dir: Option<PathBuf>,
     mods_dir: Option<PathBuf>,
 }
 
 impl ModifyPage {
     fn has_changes(&self) -> bool {
-        self.selected_loader != self.original_loader
+        self.game_version_changed()
+            || self.selected_loader != self.original_loader
             || self.selected_loader_version != self.original_loader_version
     }
 
@@ -62,7 +73,8 @@ impl ModifyPage {
     }
 
     fn show_mods_incompat_warning(&self) -> bool {
-        self.has_mods && self.selected_loader != self.original_loader
+        self.has_mods
+            && (self.game_version_changed() || self.selected_loader != self.original_loader)
     }
 
     fn is_loader_compatible(&self, loader: ModLoader) -> bool {
@@ -75,6 +87,36 @@ impl ModifyPage {
             self.selected_loader_version.as_deref(),
             loader,
         )
+    }
+
+    fn effective_game_version(&self) -> &str {
+        self.selected_version_entry
+            .as_ref()
+            .map_or(self.original_game_version.as_str(), |e| e.id.as_str())
+    }
+
+    fn game_version_changed(&self) -> bool {
+        self.selected_version_entry
+            .as_ref()
+            .is_some_and(|e| e.id != self.original_game_version)
+    }
+
+    fn has_saves_in(dir: &Path) -> bool {
+        std::fs::read_dir(dir).is_ok_and(|entries| {
+            entries
+                .flatten()
+                .any(|entry| entry.file_type().is_ok_and(|ft| ft.is_dir()))
+        })
+    }
+
+    fn show_saves_warning(&self) -> bool {
+        self.has_saves && self.game_version_changed()
+    }
+
+    fn show_loader_cleared_warning(&self) -> bool {
+        self.game_version_changed()
+            && self.original_loader != ModLoader::Vanilla
+            && self.selected_loader == ModLoader::Vanilla
     }
 }
 
@@ -92,11 +134,15 @@ impl SimpleComponent for ModifyPage {
                 set_title: &t!("instances-create-settings-game-version", "Game Version"),
 
                 adw::ActionRow {
-                    add_css_class: "property",
+                    set_activatable: true,
                     #[watch]
                     set_title: &t!("instances-create-settings-game-version", "Game Version"),
                     #[watch]
-                    set_subtitle: &model.game_version,
+                    set_subtitle: model.effective_game_version(),
+                    connect_activated[sender] => move |_| {
+                        let _ = sender.output(ModifyOutput::OpenVersionSelect);
+                    },
+                    add_suffix = &gtk::Image::from_icon_name("go-next-symbolic"),
                 },
 
             },
@@ -111,9 +157,7 @@ impl SimpleComponent for ModifyPage {
                     set_subtitle: &model.loader_subtitle(ModLoader::Fabric),
                     #[watch]
                     set_activatable: model.is_loader_compatible(ModLoader::Fabric),
-                    connect_activated[sender] => move |_| {
-                        let _ = sender.output(ModifyOutput::OpenLoader(ModLoader::Fabric));
-                    },
+                    connect_activated => ModifyInput::OpenLoaderClicked(ModLoader::Fabric),
                     add_suffix = &gtk::Button {
                         add_css_class: "flat",
                         set_valign: gtk::Align::Center,
@@ -133,9 +177,7 @@ impl SimpleComponent for ModifyPage {
                     set_subtitle: &model.loader_subtitle(ModLoader::NeoForge),
                     #[watch]
                     set_activatable: model.is_loader_compatible(ModLoader::NeoForge),
-                    connect_activated[sender] => move |_| {
-                        let _ = sender.output(ModifyOutput::OpenLoader(ModLoader::NeoForge));
-                    },
+                    connect_activated => ModifyInput::OpenLoaderClicked(ModLoader::NeoForge),
                     add_suffix = &gtk::Button {
                         add_css_class: "flat",
                         set_valign: gtk::Align::Center,
@@ -155,9 +197,7 @@ impl SimpleComponent for ModifyPage {
                     set_subtitle: &model.loader_subtitle(ModLoader::Forge),
                     #[watch]
                     set_activatable: model.is_loader_compatible(ModLoader::Forge),
-                    connect_activated[sender] => move |_| {
-                        let _ = sender.output(ModifyOutput::OpenLoader(ModLoader::Forge));
-                    },
+                    connect_activated => ModifyInput::OpenLoaderClicked(ModLoader::Forge),
                     add_suffix = &gtk::Button {
                         add_css_class: "flat",
                         set_valign: gtk::Align::Center,
@@ -177,9 +217,7 @@ impl SimpleComponent for ModifyPage {
                     set_subtitle: &model.loader_subtitle(ModLoader::Quilt),
                     #[watch]
                     set_activatable: model.is_loader_compatible(ModLoader::Quilt),
-                    connect_activated[sender] => move |_| {
-                        let _ = sender.output(ModifyOutput::OpenLoader(ModLoader::Quilt));
-                    },
+                    connect_activated => ModifyInput::OpenLoaderClicked(ModLoader::Quilt),
                     add_suffix = &gtk::Button {
                         add_css_class: "flat",
                         set_valign: gtk::Align::Center,
@@ -197,7 +235,10 @@ impl SimpleComponent for ModifyPage {
 
             adw::PreferencesGroup {
                 #[watch]
-                set_visible: model.is_modpack || model.show_mods_incompat_warning(),
+                set_visible: model.is_modpack
+                    || model.show_mods_incompat_warning()
+                    || model.show_saves_warning()
+                    || model.show_loader_cleared_warning(),
 
                 adw::ActionRow {
                     #[watch]
@@ -226,15 +267,53 @@ impl SimpleComponent for ModifyPage {
                     #[watch]
                     set_subtitle: &t!(
                         "instance-modify-warning-mods-subtitle",
-                        "Installed mods will not be deleted, but switching mod loaders may cause crashes or prevent them from loading."
+                        "Installed mods will not be deleted, but changing the game version or mod loader may cause crashes or prevent them from loading."
                     ),
                     add_prefix = &gtk::Image {
                         set_icon_name: Some("dialog-warning-symbolic"),
                         add_css_class: "warning",
                     },
                 },
-            }
 
+                adw::ActionRow {
+                    #[watch]
+                    set_visible: model.show_saves_warning(),
+                    #[watch]
+                    set_title: &t!(
+                        "instance-modify-warning-saves-title",
+                        "Existing Worlds May Be Affected"
+                    ),
+                    #[watch]
+                    set_subtitle: &t!(
+                        "instance-modify-warning-saves-subtitle",
+                        "Changing the game version, especially downgrading, can corrupt existing worlds. Back up your saves before applying."
+                    ),
+                    add_prefix = &gtk::Image {
+                        set_icon_name: Some("dialog-warning-symbolic"),
+                        add_css_class: "warning",
+                    },
+                },
+
+                adw::ActionRow {
+                    #[watch]
+                    set_visible: model.show_loader_cleared_warning(),
+                    #[watch]
+                    set_title: &t!(
+                        "instance-modify-warning-loader-cleared-title",
+                        "Mod Loader Cleared"
+                    ),
+                    #[watch]
+                    set_subtitle: &t!(
+                        "instance-modify-warning-loader-cleared-subtitle",
+                        "Changing the game version cleared the previous mod loader. Select a compatible loader for the new version if needed."
+                    ),
+                    add_prefix = &gtk::Image {
+                        set_icon_name: Some("dialog-information-symbolic"),
+                        add_css_class: "accent",
+                    },
+                },
+
+            }
 
         },
     }
@@ -249,13 +328,16 @@ impl SimpleComponent for ModifyPage {
 
         let model = Self {
             instance_id: String::new(),
-            game_version: String::new(),
+            original_game_version: String::new(),
+            selected_version_entry: None,
             original_loader: ModLoader::Vanilla,
             original_loader_version: None,
             selected_loader: ModLoader::Vanilla,
             selected_loader_version: None,
             is_modpack: false,
             has_mods: false,
+            has_saves: false,
+            saves_dir: None,
             mods_dir: None,
         };
 
@@ -275,16 +357,19 @@ impl SimpleComponent for ModifyPage {
                 };
 
                 self.instance_id = instance.id().to_string();
-                self.game_version = instance.config.game_version.clone();
+                self.original_game_version = instance.config.game_version.clone();
+                self.selected_version_entry = None;
                 self.original_loader = loader;
                 self.original_loader_version = loader_version.clone();
                 self.selected_loader = loader;
                 self.selected_loader_version = loader_version;
                 self.is_modpack = instance.config.is_modpack;
                 self.mods_dir = Some(instance.mods_dir());
+                self.saves_dir = Some(instance.saves_dir());
                 self.has_mods = self.mods_dir.as_deref().is_some_and(|dir| {
                     craftport_core::mods::list_mods(dir).is_ok_and(|m| !m.is_empty())
                 });
+                self.has_saves = self.saves_dir.as_deref().is_some_and(Self::has_saves_in);
 
                 let _ = sender.output(ModifyOutput::CanApplyChanged(self.can_apply()));
             }
@@ -312,7 +397,10 @@ impl SimpleComponent for ModifyPage {
 
                 let _ = sender.output(ModifyOutput::Apply(ModifyInstanceRequest {
                     instance_id: self.instance_id.clone(),
-                    game_version: None,
+                    game_version: self
+                        .selected_version_entry
+                        .clone()
+                        .filter(|e| e.id != self.original_game_version),
                     mod_loader: self.selected_loader,
                     mod_loader_version: self.selected_loader_version.clone(),
                 }));
@@ -321,6 +409,7 @@ impl SimpleComponent for ModifyPage {
                 self.has_mods = self.mods_dir.as_deref().is_some_and(|dir| {
                     craftport_core::mods::list_mods(dir).is_ok_and(|m| !m.is_empty())
                 });
+                self.has_saves = self.saves_dir.as_deref().is_some_and(Self::has_saves_in);
             }
             ModifyInput::SyncInstance(instance) => {
                 if instance.id() != self.instance_id {
@@ -332,24 +421,47 @@ impl SimpleComponent for ModifyPage {
                     ModLoader::Vanilla => None,
                     _ => instance.config.mod_loader_version.clone(),
                 };
+                let new_game_version = instance.config.game_version.clone();
 
-                self.game_version = instance.config.game_version.clone();
                 self.is_modpack = instance.config.is_modpack;
 
-                if new_loader != self.original_loader || new_version != self.original_loader_version
+                if new_loader != self.original_loader
+                    || new_version != self.original_loader_version
+                    || new_game_version != self.original_game_version
                 {
                     let had_changes = self.has_changes();
+                    self.original_game_version = new_game_version;
                     self.original_loader = new_loader;
                     self.original_loader_version = new_version.clone();
 
                     // Indicates the user hasn't made any modifications and is only viewing; update to the latest results.
                     if !had_changes {
+                        self.selected_version_entry = None;
                         self.selected_loader = new_loader;
                         self.selected_loader_version = new_version;
+                    } else if !self.game_version_changed() {
+                        self.selected_version_entry = None;
                     }
 
                     let _ = sender.output(ModifyOutput::CanApplyChanged(self.can_apply()));
                 }
+            }
+            ModifyInput::OpenLoaderClicked(loader) => {
+                let _ = sender.output(ModifyOutput::OpenLoader {
+                    loader,
+                    game_version: self.effective_game_version().to_string(),
+                });
+            }
+            ModifyInput::SetGameVersion(entry) => {
+                if entry.id == self.effective_game_version() {
+                    return;
+                }
+                self.selected_version_entry =
+                    (entry.id != self.original_game_version).then_some(*entry);
+                // Remove mod loader directly to prevent incompatibility
+                self.selected_loader = ModLoader::Vanilla;
+                self.selected_loader_version = None;
+                let _ = sender.output(ModifyOutput::CanApplyChanged(self.can_apply()));
             }
             ModifyInput::Refresh => {}
         }
@@ -365,13 +477,16 @@ mod tests {
     fn make_page() -> ModifyPage {
         ModifyPage {
             instance_id: "inst-1".to_string(),
-            game_version: "1.21.1".to_string(),
+            original_game_version: "1.21.1".to_string(),
+            selected_version_entry: None,
             original_loader: ModLoader::Fabric,
             original_loader_version: Some("0.16.10".to_string()),
             selected_loader: ModLoader::Fabric,
             selected_loader_version: Some("0.16.10".to_string()),
             is_modpack: false,
             has_mods: false,
+            has_saves: false,
+            saves_dir: None,
             mods_dir: None,
         }
     }
