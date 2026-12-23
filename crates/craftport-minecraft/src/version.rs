@@ -2652,4 +2652,112 @@ native = "lwjgl-333-arm64"
         legacy.apply_native_patch(&table);
         assert!(legacy.arguments.is_none());
     }
+
+    #[tokio::test]
+    async fn test_fetch_and_verify_to_path() {
+        use craftport_common::fs::TempDirGuard;
+        use craftport_common::hash::sha1_hex;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let temp = TempDirGuard::create_in_temp("version_fetch_to_path")
+            .expect("failed to create temp test dir");
+
+        let expected = make_test_metadata(Vec::new());
+        let payload = serde_json::to_vec(&expected).expect("serialize test metadata");
+        let expected_sha1 = sha1_hex(&payload);
+
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock server");
+        let addr = listener.local_addr().expect("get local addr");
+
+        let server_payload = payload.clone();
+        let server_handle = tokio::spawn(async move {
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().await.expect("accept connection");
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf).await;
+
+                let header = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    server_payload.len()
+                );
+                stream
+                    .write_all(header.as_bytes())
+                    .await
+                    .expect("write response header");
+                stream
+                    .write_all(&server_payload)
+                    .await
+                    .expect("write response body");
+                stream.flush().await.expect("flush response");
+            }
+        });
+
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("build test client");
+
+        let make_entry = |url: String, sha1: String| VersionEntry {
+            id: expected.id.clone(),
+            version_type: VersionType::Release,
+            url,
+            time: String::new(),
+            release_time: String::new(),
+            sha1,
+            compliance_level: 1,
+        };
+
+        // 1. Fetch from remote and write to custom staging path after SHA-1 verification
+        let custom_path = temp.path().join("staging").join("custom.json");
+        let entry = make_entry(format!("http://{addr}/valid.json"), expected_sha1.clone());
+        let fetched = VersionMetadata::fetch_and_verify_to_path(
+            &client,
+            &entry,
+            DownloadSource::Official,
+            &custom_path,
+        )
+        .await
+        .expect("should fetch and verify metadata to custom path");
+        assert_eq!(fetched, expected);
+        assert_eq!(
+            std::fs::read(&custom_path).expect("read written metadata file"),
+            payload
+        );
+
+        // 2. Existing verified file at custom path is reused without hitting the network
+        let offline_entry = make_entry(
+            "http://127.0.0.1:9/unreachable.json".to_string(),
+            expected_sha1,
+        );
+        let cached = VersionMetadata::fetch_and_verify_to_path(
+            &client,
+            &offline_entry,
+            DownloadSource::Official,
+            &custom_path,
+        )
+        .await
+        .expect("should reuse existing verified file at custom path");
+        assert_eq!(cached, expected);
+
+        // 3. Mismatched SHA-1 fails and does not write the target file
+        let mismatch_path = temp.path().join("staging").join("mismatch.json");
+        let bad_entry = make_entry(
+            format!("http://{addr}/bad.json"),
+            "0000000000000000000000000000000000000000".to_string(),
+        );
+        let err = VersionMetadata::fetch_and_verify_to_path(
+            &client,
+            &bad_entry,
+            DownloadSource::Official,
+            &mismatch_path,
+        )
+        .await;
+        assert!(err.is_err());
+        assert!(!mismatch_path.exists());
+
+        server_handle.await.expect("join mock server");
+    }
 }

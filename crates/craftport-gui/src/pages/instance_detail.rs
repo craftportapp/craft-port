@@ -799,4 +799,12 @@ mod tests {
         assert_eq!("Modify".parse::<NavPage>(), Err(()));
         assert_eq!("".parse::<NavPage>(), Err(()));
     }
+
+    #[test]
+    fn test_detail_view_default_and_as_str() {
+        assert_eq!(DetailView::default(), DetailView::Detail);
+        assert_eq!(DetailView::Detail.as_str(), "detail");
+        assert_eq!(DetailView::LoaderSelect.as_str(), "loader_select");
+        assert_eq!(DetailView::VersionSelect.as_str(), "version_select");
+    }
 }

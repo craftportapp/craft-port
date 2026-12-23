@@ -541,6 +541,100 @@ mod tests {
         assert!(page.loader_subtitle(ModLoader::Fabric).contains("NeoForge"));
     }
 
+    fn make_version_entry(id: &str) -> VersionEntry {
+        VersionEntry {
+            id: id.to_string(),
+            version_type: craftport_minecraft::VersionType::Release,
+            url: format!("https://example.com/{id}.json"),
+            time: String::new(),
+            release_time: String::new(),
+            sha1: String::new(),
+            compliance_level: 1,
+        }
+    }
+
+    #[test]
+    fn test_modify_page_game_version_and_warning_helpers() {
+        let mut page = make_page();
+
+        // Initially unchanged
+        assert_eq!(page.effective_game_version(), "1.21.1");
+        assert!(!page.game_version_changed());
+        assert!(!page.show_saves_warning());
+        assert!(!page.show_loader_cleared_warning());
+
+        // Selecting an entry matching original_game_version does not count as changed
+        page.selected_version_entry = Some(make_version_entry("1.21.1"));
+        assert_eq!(page.effective_game_version(), "1.21.1");
+        assert!(!page.game_version_changed());
+        assert!(!page.has_changes());
+        assert!(!page.can_apply());
+
+        // Selecting a different game version with loader cleared to Vanilla
+        page.selected_version_entry = Some(make_version_entry("1.20.4"));
+        page.selected_loader = ModLoader::Vanilla;
+        page.selected_loader_version = None;
+        page.has_mods = true;
+        page.has_saves = true;
+        assert_eq!(page.effective_game_version(), "1.20.4");
+        assert!(page.game_version_changed());
+        assert!(page.has_changes());
+        assert!(page.can_apply());
+        assert!(page.show_mods_incompat_warning());
+        assert!(page.show_saves_warning());
+        assert!(page.show_loader_cleared_warning());
+
+        // Selecting a compatible loader for the new version dismisses loader-cleared warning
+        // while keeping saves and mods incompatibility warnings active
+        page.selected_loader = ModLoader::Fabric;
+        page.selected_loader_version = Some("0.15.11".to_string());
+        assert!(page.can_apply());
+        assert!(!page.show_loader_cleared_warning());
+        assert!(page.show_saves_warning());
+        assert!(page.show_mods_incompat_warning());
+
+        // Vanilla instance changing game version never shows loader-cleared warning,
+        // but still shows mods warning if mods exist
+        page.original_loader = ModLoader::Vanilla;
+        page.original_loader_version = None;
+        page.selected_loader = ModLoader::Vanilla;
+        page.selected_loader_version = None;
+        assert!(!page.show_loader_cleared_warning());
+        assert!(page.show_mods_incompat_warning());
+        assert!(page.show_saves_warning());
+
+        // Without saves or mods, those warnings stay hidden
+        page.has_mods = false;
+        page.has_saves = false;
+        assert!(!page.show_mods_incompat_warning());
+        assert!(!page.show_saves_warning());
+
+        // has_saves_in checks nonexistent dir, empty dir, regular files, world dirs, and symlinked world dirs
+        let temp = TempDirGuard::create_in_temp("modify_has_saves_in")
+            .expect("failed to create temp test dir");
+        let saves_dir = temp.path().join("saves");
+        assert!(!ModifyPage::has_saves_in(&saves_dir));
+
+        std::fs::create_dir_all(&saves_dir).expect("create empty saves dir");
+        assert!(!ModifyPage::has_saves_in(&saves_dir));
+
+        std::fs::write(saves_dir.join("readme.txt"), b"not a world").expect("write regular file");
+        assert!(!ModifyPage::has_saves_in(&saves_dir));
+
+        let world_dir = saves_dir.join("My World");
+        std::fs::create_dir_all(&world_dir).expect("create world dir");
+        assert!(ModifyPage::has_saves_in(&saves_dir));
+
+        std::fs::remove_dir_all(&world_dir).expect("remove world dir");
+        assert!(!ModifyPage::has_saves_in(&saves_dir));
+
+        let external_world = temp.path().join("external_world");
+        std::fs::create_dir_all(&external_world).expect("create external world dir");
+        std::os::unix::fs::symlink(&external_world, saves_dir.join("Linked World"))
+            .expect("create symlink to external world dir");
+        assert!(ModifyPage::has_saves_in(&saves_dir));
+    }
+
     fn run_in_gtk_subprocess(test_name: &str, guard_env: &str) -> bool {
         if std::env::var_os(guard_env).is_some() {
             return false;
@@ -666,28 +760,44 @@ mod tests {
         match &emitted[0] {
             ModifyOutput::Apply(req) => {
                 assert_eq!(req.instance_id, "inst_alpha");
+                assert!(req.game_version.is_none());
                 assert_eq!(req.mod_loader, ModLoader::Fabric);
                 assert_eq!(req.mod_loader_version.as_deref(), Some("0.16.10"));
             }
             other => panic!("expected ModifyOutput::Apply, got {other:?}"),
         }
 
-        // 4. ReloadMods updates has_mods without clobbering user draft
+        // 4. ReloadFiles updates has_mods and has_saves without clobbering user draft
         let mod_file = inst.mods_dir().join("example.jar");
         std::fs::write(&mod_file, b"fake jar").expect("write mod jar");
+        std::fs::create_dir_all(inst.saves_dir()).expect("create saves dir");
+        std::fs::write(inst.saves_dir().join("notes.txt"), b"not a world")
+            .expect("write non-dir file in saves");
         controller.emit(ModifyInput::ReloadFiles);
         pump_main_context();
         {
             let model = controller.model();
             assert!(model.has_mods);
+            assert!(!model.has_saves);
             assert_eq!(model.selected_loader, ModLoader::Fabric);
             assert_eq!(model.selected_loader_version.as_deref(), Some("0.16.10"));
         }
 
+        let world_dir = inst.saves_dir().join("Survival");
+        std::fs::create_dir_all(&world_dir).expect("create world dir");
         std::fs::remove_file(&mod_file).expect("remove mod jar");
         controller.emit(ModifyInput::ReloadFiles);
         pump_main_context();
-        assert!(!controller.model().has_mods);
+        {
+            let model = controller.model();
+            assert!(!model.has_mods);
+            assert!(model.has_saves);
+        }
+
+        std::fs::remove_dir_all(&world_dir).expect("remove world dir");
+        controller.emit(ModifyInput::ReloadFiles);
+        pump_main_context();
+        assert!(!controller.model().has_saves);
 
         // 5. SyncInstance ignores unrelated instances
         let mut other = Instance::new("inst_beta", "Beta", "1.20.4", temp.path())
@@ -750,7 +860,7 @@ mod tests {
 
         inst.config.mod_loader = ModLoader::NeoForge;
         inst.config.mod_loader_version = Some("21.1.72".to_string());
-        controller.emit(ModifyInput::SyncInstance(Box::new(inst)));
+        controller.emit(ModifyInput::SyncInstance(Box::new(inst.clone())));
         pump_main_context();
         {
             let model = controller.model();
@@ -762,6 +872,132 @@ mod tests {
         assert!(matches!(
             outputs.lock().drain(..).collect::<Vec<_>>().as_slice(),
             [ModifyOutput::CanApplyChanged(true)]
+        ));
+
+        // 10. SetGameVersion switches game version, clears loader, forwards new game_version on
+        // OpenLoaderClicked & ApplyClicked, and ignores duplicate selection of the same version
+        let entry_1204 = make_version_entry("1.20.4");
+        controller.emit(ModifyInput::SetGameVersion(Box::new(entry_1204.clone())));
+        pump_main_context();
+        {
+            let model = controller.model();
+            assert_eq!(model.effective_game_version(), "1.20.4");
+            assert!(model.game_version_changed());
+            assert_eq!(model.selected_loader, ModLoader::Vanilla);
+            assert_eq!(model.selected_loader_version, None);
+            assert!(model.show_loader_cleared_warning());
+        }
+        assert!(matches!(
+            outputs.lock().drain(..).collect::<Vec<_>>().as_slice(),
+            [ModifyOutput::CanApplyChanged(true)]
+        ));
+
+        // Selecting the already-effective version is a no-op
+        controller.emit(ModifyInput::SetGameVersion(Box::new(entry_1204.clone())));
+        pump_main_context();
+        assert!(outputs.lock().is_empty());
+
+        // OpenLoaderClicked forwards the newly selected effective game version
+        controller.emit(ModifyInput::OpenLoaderClicked(ModLoader::Fabric));
+        pump_main_context();
+        let emitted = outputs.lock().drain(..).collect::<Vec<_>>();
+        assert_eq!(emitted.len(), 1);
+        match &emitted[0] {
+            ModifyOutput::OpenLoader {
+                loader,
+                game_version,
+            } => {
+                assert_eq!(*loader, ModLoader::Fabric);
+                assert_eq!(game_version, "1.20.4");
+            }
+            other => panic!("expected ModifyOutput::OpenLoader, got {other:?}"),
+        }
+
+        // ApplyClicked carries the new VersionEntry in ModifyInstanceRequest
+        controller.emit(ModifyInput::ApplyClicked);
+        pump_main_context();
+        let emitted = outputs.lock().drain(..).collect::<Vec<_>>();
+        assert_eq!(emitted.len(), 1);
+        match &emitted[0] {
+            ModifyOutput::Apply(req) => {
+                assert_eq!(req.instance_id, "inst_alpha");
+                assert_eq!(
+                    req.game_version.as_ref().map(|e| e.id.as_str()),
+                    Some("1.20.4")
+                );
+                assert_eq!(req.mod_loader, ModLoader::Vanilla);
+                assert_eq!(req.mod_loader_version, None);
+            }
+            other => panic!("expected ModifyOutput::Apply, got {other:?}"),
+        }
+
+        // 11. Selecting a loader on 1.20.4 then switching back to original 1.21.1 restores
+        // original_loader and original_loader_version and disables Apply
+        controller.emit(ModifyInput::SetLoader(
+            ModLoader::Fabric,
+            Some("0.15.11".to_string()),
+        ));
+        pump_main_context();
+        let _ = outputs.lock().drain(..);
+
+        controller.emit(ModifyInput::SetGameVersion(Box::new(make_version_entry(
+            "1.21.1",
+        ))));
+        pump_main_context();
+        {
+            let model = controller.model();
+            assert_eq!(model.effective_game_version(), "1.21.1");
+            assert!(!model.game_version_changed());
+            assert!(model.selected_version_entry.is_none());
+            assert_eq!(model.selected_loader, ModLoader::NeoForge);
+            assert_eq!(model.selected_loader_version.as_deref(), Some("21.1.72"));
+            assert!(!model.show_loader_cleared_warning());
+        }
+        assert!(matches!(
+            outputs.lock().drain(..).collect::<Vec<_>>().as_slice(),
+            [ModifyOutput::CanApplyChanged(false)]
+        ));
+
+        // 12. SyncInstance updates original_game_version when no draft exists
+        inst.config.game_version = "1.21.4".to_string();
+        inst.config.mod_loader = ModLoader::Vanilla;
+        inst.config.mod_loader_version = None;
+        controller.emit(ModifyInput::SyncInstance(Box::new(inst.clone())));
+        pump_main_context();
+        {
+            let model = controller.model();
+            assert_eq!(model.original_game_version, "1.21.4");
+            assert_eq!(model.effective_game_version(), "1.21.4");
+            assert!(model.selected_version_entry.is_none());
+            assert_eq!(model.selected_loader, ModLoader::Vanilla);
+        }
+        assert!(matches!(
+            outputs.lock().drain(..).collect::<Vec<_>>().as_slice(),
+            [ModifyOutput::CanApplyChanged(false)]
+        ));
+
+        // 13. SyncInstance clears selected_version_entry once background modify catches up to draft
+        controller.emit(ModifyInput::SetGameVersion(Box::new(make_version_entry(
+            "1.20.4",
+        ))));
+        pump_main_context();
+        assert!(matches!(
+            outputs.lock().drain(..).collect::<Vec<_>>().as_slice(),
+            [ModifyOutput::CanApplyChanged(true)]
+        ));
+
+        inst.config.game_version = "1.20.4".to_string();
+        controller.emit(ModifyInput::SyncInstance(Box::new(inst)));
+        pump_main_context();
+        {
+            let model = controller.model();
+            assert_eq!(model.original_game_version, "1.20.4");
+            assert!(model.selected_version_entry.is_none());
+            assert!(!model.game_version_changed());
+        }
+        assert!(matches!(
+            outputs.lock().drain(..).collect::<Vec<_>>().as_slice(),
+            [ModifyOutput::CanApplyChanged(false)]
         ));
     }
 }
