@@ -9,6 +9,7 @@ use adw::prelude::*;
 use craftport_core::manager::InstanceManager;
 use craftport_core::task::TaskManager;
 use craftport_core::{LauncherConfig, ModLoader};
+use craftport_minecraft::VersionEntry;
 use libadwaita::NavigationPage;
 use relm4::prelude::*;
 use relm4::{SharedState, SimpleComponent};
@@ -16,6 +17,7 @@ use tracing::error;
 
 use crate::icon_cache::IconCache;
 use crate::install::ModifyInstanceRequest;
+use crate::pages::download::game::{GameInit, GameInput, GameOutput, GamePage};
 use crate::pages::installer::loader_select::{
     LoaderSelectInit, LoaderSelectInput, LoaderSelectOutput, LoaderSelectPage,
 };
@@ -81,6 +83,24 @@ impl FromStr for NavPage {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum DetailView {
+    #[default]
+    Detail,
+    LoaderSelect,
+    VersionSelect,
+}
+
+impl DetailView {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Detail => "detail",
+            Self::LoaderSelect => "loader_select",
+            Self::VersionSelect => "version_select",
+        }
+    }
+}
+
 pub struct InstanceDetail {
     current_page: NavPage,
     current: Option<String>,
@@ -90,7 +110,8 @@ pub struct InstanceDetail {
     mods: Controller<ModsPage>,
     modify: Controller<ModifyPage>,
     loader_select: Controller<LoaderSelectPage>,
-    selecting_loader: bool,
+    game_page: Controller<GamePage>,
+    detail_view: DetailView,
     checking_updates: bool,
     can_apply_modify: bool,
 }
@@ -157,7 +178,10 @@ pub enum InstanceDetailInput {
     SetCheckingUpdates(bool),
     OpenModDownload(String),
     ApplyModify,
-    OpenLoader(ModLoader),
+    OpenLoader {
+        loader: ModLoader,
+        game_version: String,
+    },
     CloseLoaderSelect,
     LoaderSelected {
         loader: ModLoader,
@@ -166,6 +190,9 @@ pub enum InstanceDetailInput {
     SetCanApplyModify(bool),
     ModifyInstance(ModifyInstanceRequest),
     InstancesChanged,
+    OpenVersionSelect,
+    CloseVersionSelect,
+    GameVersionSelected(Box<VersionEntry>),
     Refresh,
 }
 
@@ -202,7 +229,7 @@ impl SimpleComponent for InstanceDetail {
             set_transition_duration: 150,
 
             #[name = "split_view"]
-            add_named[Some("detail")] = &adw::NavigationSplitView {
+            add_named[Some(DetailView::Detail.as_str())] = &adw::NavigationSplitView {
                 #[wrap(Some)]
                 set_sidebar = &adw::NavigationPage {
 
@@ -357,14 +384,31 @@ impl SimpleComponent for InstanceDetail {
 
             },
 
-            add_named[Some("loader_select")] = model.loader_select.widget(),
+            add_named[Some(DetailView::LoaderSelect.as_str())] = model.loader_select.widget(),
+
+            add_named[Some(DetailView::VersionSelect.as_str())] = &adw::ToolbarView {
+                add_top_bar = &adw::HeaderBar {
+
+                #[wrap(Some)]
+                set_title_widget = &adw::WindowTitle {
+                    #[watch]
+                    set_title: &t!("instances-create-settings-game-version", "Game Version"),
+                },
+                pack_start = &gtk::Button {
+                    connect_clicked => InstanceDetailInput::CloseVersionSelect,
+                        adw::ButtonContent {
+                            set_icon_name: "go-previous-symbolic",
+                            #[watch]
+                            set_label: &t!("instances-create-button-back", "Back"),
+                        },
+                    },
+                },
+                set_content: Some(model.game_page.widget()),
+            },
+
 
             #[watch]
-            set_visible_child_name: if model.selecting_loader {
-                "loader_select"
-            } else {
-                "detail"
-            },
+            set_visible_child_name: model.detail_view.as_str(),
 
         },
 
@@ -515,11 +559,18 @@ impl SimpleComponent for InstanceDetail {
                 config: Arc::clone(&init.config),
             })
             .forward(sender.input_sender(), |msg| match msg {
-                ModifyOutput::OpenLoader(loader) => InstanceDetailInput::OpenLoader(loader),
+                ModifyOutput::OpenLoader {
+                    loader,
+                    game_version,
+                } => InstanceDetailInput::OpenLoader {
+                    loader,
+                    game_version,
+                },
                 ModifyOutput::Apply(req) => InstanceDetailInput::ModifyInstance(req),
                 ModifyOutput::CanApplyChanged(can_apply) => {
                     InstanceDetailInput::SetCanApplyModify(can_apply)
                 }
+                ModifyOutput::OpenVersionSelect => InstanceDetailInput::OpenVersionSelect,
             });
 
         let loader_select = LoaderSelectPage::builder()
@@ -534,6 +585,19 @@ impl SimpleComponent for InstanceDetail {
                     InstanceDetailInput::LoaderSelected { loader, version }
                 }
                 LoaderSelectOutput::ShowToast(message) => InstanceDetailInput::ShowToast(message),
+            });
+
+        let game_page = GamePage::builder()
+            .launch(GameInit {
+                config: Arc::clone(&init.config),
+                client: init.client.clone(),
+                cache_dir: init.cache_dir.clone(),
+            })
+            .forward(sender.input_sender(), |msg| match msg {
+                GameOutput::Selected(entry) => {
+                    InstanceDetailInput::GameVersionSelected(Box::new(entry))
+                }
+                GameOutput::ShowToast(message) => InstanceDetailInput::ShowToast(message),
             });
 
         let mods = ModsPage::builder()
@@ -563,7 +627,8 @@ impl SimpleComponent for InstanceDetail {
             mods,
             modify,
             loader_select,
-            selecting_loader: false,
+            game_page,
+            detail_view: DetailView::Detail,
             checking_updates: false,
             can_apply_modify: false,
         };
@@ -596,7 +661,7 @@ impl SimpleComponent for InstanceDetail {
             InstanceDetailInput::SetCurrentInstance(id) => {
                 self.current = Some(id.clone());
                 self.current_page = NavPage::Settings;
-                self.selecting_loader = false;
+                self.detail_view = DetailView::Detail;
                 self.can_apply_modify = false;
                 self.loader_select.emit(LoaderSelectInput::Abort);
                 if let Some(instance) = self.instances.read().instance(&id).cloned() {
@@ -646,7 +711,7 @@ impl SimpleComponent for InstanceDetail {
                 self.current_page = page;
                 match page {
                     NavPage::Modify => {
-                        self.modify.emit(ModifyInput::ReloadMods);
+                        self.modify.emit(ModifyInput::ReloadFiles);
                     }
                     NavPage::Mods => {
                         self.mods.emit(ModsInput::Reload);
@@ -669,30 +734,21 @@ impl SimpleComponent for InstanceDetail {
             InstanceDetailInput::ApplyModify => {
                 self.modify.emit(ModifyInput::ApplyClicked);
             }
-            InstanceDetailInput::OpenLoader(loader) => {
-                let Some(id) = self.current.as_deref() else {
-                    return;
-                };
-                let Some(game_version) = self
-                    .instances
-                    .read()
-                    .instance(id)
-                    .map(|ins| ins.config.game_version.clone())
-                else {
-                    return;
-                };
-
+            InstanceDetailInput::OpenLoader {
+                loader,
+                game_version,
+            } => {
                 self.loader_select.emit(LoaderSelectInput::Load {
                     loader,
                     game_version,
                 });
-                self.selecting_loader = true;
+                self.detail_view = DetailView::LoaderSelect;
             }
             InstanceDetailInput::CloseLoaderSelect => {
-                self.selecting_loader = false;
+                self.detail_view = DetailView::Detail;
             }
             InstanceDetailInput::LoaderSelected { loader, version } => {
-                self.selecting_loader = false;
+                self.detail_view = DetailView::Detail;
                 self.modify.emit(ModifyInput::SetLoader(loader, version));
             }
             InstanceDetailInput::SetCanApplyModify(can_apply) => {
@@ -708,6 +764,17 @@ impl SimpleComponent for InstanceDetail {
                     self.modify
                         .emit(ModifyInput::SyncInstance(Box::new(instance)));
                 }
+            }
+            InstanceDetailInput::OpenVersionSelect => {
+                self.game_page.emit(GameInput::EnsureLoaded);
+                self.detail_view = DetailView::VersionSelect;
+            }
+            InstanceDetailInput::CloseVersionSelect => {
+                self.detail_view = DetailView::Detail;
+            }
+            InstanceDetailInput::GameVersionSelected(entry) => {
+                self.detail_view = DetailView::Detail;
+                self.modify.emit(ModifyInput::SetGameVersion(entry));
             }
         }
     }
@@ -731,5 +798,13 @@ mod tests {
         assert_eq!("Mods".parse::<NavPage>(), Err(()));
         assert_eq!("Modify".parse::<NavPage>(), Err(()));
         assert_eq!("".parse::<NavPage>(), Err(()));
+    }
+
+    #[test]
+    fn test_detail_view_default_and_as_str() {
+        assert_eq!(DetailView::default(), DetailView::Detail);
+        assert_eq!(DetailView::Detail.as_str(), "detail");
+        assert_eq!(DetailView::LoaderSelect.as_str(), "loader_select");
+        assert_eq!(DetailView::VersionSelect.as_str(), "version_select");
     }
 }

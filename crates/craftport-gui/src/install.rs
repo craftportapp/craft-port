@@ -344,6 +344,7 @@ async fn run_forge_processors(
     env: &CoreInstallEnv,
     instance: &Instance,
     metadata: &VersionMetadata,
+    client_jar: &Path,
     installer_context: Option<InstallerPostContext>,
 ) -> Result<(), String> {
     if let Some(ctx) = installer_context
@@ -357,7 +358,7 @@ async fn run_forge_processors(
             .run_processors(
                 &java.path,
                 &ctx.installer_path,
-                &instance.client_jar(),
+                client_jar,
                 &env.dirs.libraries_dir(),
                 &ctx.temp_dir,
             )
@@ -427,7 +428,14 @@ async fn install_game_core(
     tokio::task::yield_now().await;
 
     // Run the forge processors (1.13+)
-    run_forge_processors(env, instance, &metadata, installer_context).await?;
+    run_forge_processors(
+        env,
+        instance,
+        &metadata,
+        &instance.client_jar(),
+        installer_context,
+    )
+    .await?;
 
     Ok(())
 }
@@ -1075,8 +1083,22 @@ impl Drop for ModifyGuard {
 #[derive(Debug, Clone)]
 pub struct ModifyInstanceRequest {
     pub instance_id: String,
+    /// `Some` indicates switching the Minecraft version.
+    pub game_version: Option<VersionEntry>,
     pub mod_loader: ModLoader,
     pub mod_loader_version: Option<String>,
+}
+
+fn remove_file_if_exists(path: &Path) -> Result<(), String> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(source) => Err(CoreError::Io {
+            path: path.to_path_buf(),
+            source,
+        }
+        .to_i18n()),
+    }
 }
 
 pub fn spawn_modify_instance(
@@ -1084,15 +1106,29 @@ pub fn spawn_modify_instance(
     req: ModifyInstanceRequest,
     ctx: InstallContext,
 ) {
-    let instance_name = ctx
+    let (instance_name, version_changed) = ctx
         .mgr
         .read()
         .instance(&req.instance_id)
-        .map(|inst| inst.config.name.clone())
-        .unwrap_or_else(|| req.instance_id.clone());
+        .map(|inst| {
+            let changed = req
+                .game_version
+                .as_ref()
+                .is_some_and(|entry| entry.id != inst.config.game_version);
+            (inst.config.name.clone(), changed)
+        })
+        .unwrap_or_else(|| (req.instance_id.clone(), req.game_version.is_some()));
 
     let is_vanilla = req.mod_loader == ModLoader::Vanilla;
-    let stage_labels = if is_vanilla {
+
+    let stage_labels = if version_changed {
+        vec![
+            t!("install-stage-fetching-metadata", "Fetching metadata"),
+            t!("install-stage-fetching-asset-index", "Fetching asset index"),
+            t!("install-stage-downloading-files", "Downloading files"),
+            t!("install-stage-applying-changes", "Applying changes"),
+        ]
+    } else if is_vanilla {
         vec![t!("install-stage-applying-changes", "Applying changes")]
     } else {
         vec![
@@ -1135,6 +1171,12 @@ pub fn spawn_modify_instance(
                         .to_i18n()
                     })?;
 
+                let new_entry = req.game_version.as_ref().filter(|_| version_changed);
+                if let Some(entry) = new_entry {
+                    target.config.game_version = entry.id.clone();
+                    target.config.version_type = Some(entry.version_type);
+                }
+
                 target.config.mod_loader = req.mod_loader;
                 target.config.mod_loader_version = match req.mod_loader {
                     ModLoader::Vanilla => None,
@@ -1143,32 +1185,43 @@ pub fn spawn_modify_instance(
 
                 let guard = ModifyGuard::acquire(&active_install, &target)?;
 
-                if target.config.mod_loader == ModLoader::Vanilla {
+                let runtime_refresh = if !version_changed
+                    && target.config.mod_loader == ModLoader::Vanilla
+                {
                     env.task_mgr.start_stage(env.task_id, 0);
 
                     // Vanilla: just deleting loader.json did the trick.
                     // Good thing we kept the metadata JSON untouched from day one.
                     let loader_json = target.loader_json();
-                    match std::fs::remove_file(&loader_json) {
-                        Ok(()) => {}
-                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                        Err(source) => {
-                            return Err(CoreError::Io {
-                                path: loader_json,
-                                source,
-                            }
-                            .to_i18n());
-                        }
-                    }
+                    remove_file_if_exists(&loader_json)?;
+
+                    None
                 } else {
-                    const STAGE_METADATA: usize = 0;
-                    const STAGE_DOWNLOAD: usize = 1;
-                    const STAGE_APPLY: usize = 2;
+                    let stage_metadata: usize = 0;
+                    let stage_asset_index: usize = 1;
+                    let stage_download: usize = if version_changed { 2 } else { 1 };
+                    let stage_apply: usize = if version_changed { 3 } else { 2 };
 
-                    env.task_mgr.start_stage(env.task_id, STAGE_METADATA);
+                    let staging_dir = target.modify_staging_dir();
+                    let staged_version_json = staging_dir.join(format!("{}.json", target.id()));
+                    let staged_client_jar = staging_dir.join(format!("{}.jar", target.id()));
+                    let staged_loader_json = staging_dir.join("loader.json");
 
-                    let mut metadata = target.load_vanilla_metadata().map_err(|e| e.to_i18n())?;
-                    let staged_loader_json = target.modify_staging_dir().join("loader.json");
+                    env.task_mgr.start_stage(env.task_id, stage_metadata);
+
+                    let mut metadata = if let Some(entry) = new_entry {
+                        VersionMetadata::fetch_and_verify_to_path(
+                            &env.client,
+                            entry,
+                            env.global_config.download_source,
+                            &staged_version_json,
+                        )
+                        .await
+                        .map_err(|e| e.to_i18n())?
+                    } else {
+                        target.load_vanilla_metadata().map_err(|e| e.to_i18n())?
+                    };
+
                     let installer_context =
                         apply_mod_loader(&env, &target, &mut metadata, &staged_loader_json).await?;
                     // Just run through the installation flow again and it'll be fine;
@@ -1176,9 +1229,33 @@ pub fn spawn_modify_instance(
 
                     apply_native_patch(&target, &env.global_config, &mut metadata)?;
 
+                    let asset_index = if version_changed {
+                        env.task_mgr.start_stage(env.task_id, stage_asset_index);
+                        Some(
+                            AssetIndex::fetch_and_verify(
+                                &env.client,
+                                &metadata.asset_index,
+                                &env.dirs.assets_dir(),
+                                env.global_config.download_source,
+                            )
+                            .await
+                            .map_err(|e| e.to_i18n())?,
+                        )
+                    } else {
+                        None
+                    };
+
                     let mut download_tasks =
                         metadata.library_download_tasks(&env.dirs.libraries_dir());
-                    if matches!(
+
+                    if let Some(asset_index) = &asset_index {
+                        let mut client_task =
+                            metadata.client_download_task(target.id(), &env.dirs.versions_dir());
+                        client_task.destination = staged_client_jar.clone();
+                        download_tasks.push(client_task);
+                        download_tasks
+                            .extend(asset_index.asset_download_tasks(&env.dirs.assets_dir()));
+                    } else if matches!(
                         target.config.mod_loader,
                         ModLoader::Forge | ModLoader::NeoForge
                     ) && !target.client_jar().exists()
@@ -1188,27 +1265,63 @@ pub fn spawn_modify_instance(
                         );
                     }
 
-                    download_tasks_with_progress(&env, download_tasks, STAGE_DOWNLOAD).await?;
+                    download_tasks_with_progress(&env, download_tasks, stage_download).await?;
 
-                    env.task_mgr.start_stage(env.task_id, STAGE_APPLY);
+                    env.task_mgr.start_stage(env.task_id, stage_apply);
 
-                    run_forge_processors(&env, &target, &metadata, installer_context).await?;
+                    let client_jar = if version_changed {
+                        staged_client_jar.clone()
+                    } else {
+                        target.client_jar()
+                    };
+
+                    run_forge_processors(&env, &target, &metadata, &client_jar, installer_context)
+                        .await?;
 
                     // Last cancellation point before atomic commit.
                     tokio::task::yield_now().await;
 
+                    if version_changed {
+                        let version_json = target.version_json();
+                        std::fs::rename(&staged_version_json, &version_json).map_err(|source| {
+                            CoreError::Io {
+                                path: version_json,
+                                source,
+                            }
+                            .to_i18n()
+                        })?;
+
+                        let target_client_jar = target.client_jar();
+                        std::fs::rename(&staged_client_jar, &target_client_jar).map_err(
+                            |source| {
+                                CoreError::Io {
+                                    path: target_client_jar,
+                                    source,
+                                }
+                                .to_i18n()
+                            },
+                        )?;
+                    }
+
                     let loader_json = target.loader_json();
-                    std::fs::rename(&staged_loader_json, &loader_json).map_err(|source| {
-                        CoreError::Io {
-                            path: loader_json,
-                            source,
-                        }
-                        .to_i18n()
-                    })?;
-                }
+
+                    if target.config.mod_loader == ModLoader::Vanilla {
+                        remove_file_if_exists(&loader_json)?;
+                    } else {
+                        std::fs::rename(&staged_loader_json, &loader_json).map_err(|source| {
+                            CoreError::Io {
+                                path: loader_json,
+                                source,
+                            }
+                            .to_i18n()
+                        })?;
+                    }
+
+                    version_changed.then_some((metadata, asset_index))
+                };
 
                 // Save the config to the latest instance in memory so we don't overwrite other changes made at the same time.
-                {
+                let updated = {
                     let mut mgr = instance_mgr.write();
                     let inst = mgr.instance_mut(&req.instance_id).ok_or_else(|| {
                         CoreError::InstanceNotFound {
@@ -1218,10 +1331,19 @@ pub fn spawn_modify_instance(
                     })?;
                     // Persist the instance config to disk before updating it in memory.
                     let mut updated = inst.clone();
+                    updated.config.game_version = target.config.game_version;
+                    updated.config.version_type = target.config.version_type;
                     updated.config.mod_loader = target.config.mod_loader;
                     updated.config.mod_loader_version = target.config.mod_loader_version;
                     updated.save_config().map_err(|e| e.to_i18n())?;
-                    inst.config = updated.config;
+                    inst.config = updated.config.clone();
+                    updated
+                };
+
+                if let Some((metadata, asset_index)) = runtime_refresh {
+                    updated
+                        .prepare_runtime(&metadata, asset_index.as_ref(), &env.dirs)
+                        .map_err(|e| e.to_i18n())?;
                 }
 
                 drop(guard);
@@ -1429,6 +1551,7 @@ mod tests {
                 &tasks,
                 ModifyInstanceRequest {
                     instance_id: "fabric_inst".to_string(),
+                    game_version: None,
                     mod_loader: ModLoader::Vanilla,
                     mod_loader_version: None,
                 },
@@ -1453,6 +1576,7 @@ mod tests {
                 &tasks,
                 ModifyInstanceRequest {
                     instance_id: "fabric_inst".to_string(),
+                    game_version: None,
                     mod_loader: ModLoader::Vanilla,
                     mod_loader_version: Some("should-be-cleared".to_string()),
                 },
@@ -1481,6 +1605,7 @@ mod tests {
                 &tasks,
                 ModifyInstanceRequest {
                     instance_id: "fabric_inst".to_string(),
+                    game_version: None,
                     mod_loader: ModLoader::Vanilla,
                     mod_loader_version: None,
                 },
@@ -1489,6 +1614,411 @@ mod tests {
             let idempotent = wait_for_finish(&mut sub).await;
             assert_eq!(idempotent.state, TaskState::Succeeded);
             assert_eq!(*active_install.lock(), None);
+        });
+    }
+
+    #[test]
+    fn test_remove_file_if_exists() {
+        let temp = TempDirGuard::create_in_temp("remove_file_if_exists")
+            .expect("failed to create temp test dir");
+        let file = temp.path().join("sample.json");
+        std::fs::write(&file, b"{}").expect("write sample file");
+
+        assert!(remove_file_if_exists(&file).is_ok());
+        assert!(!file.exists());
+
+        // Missing file succeeds idempotently
+        assert!(remove_file_if_exists(&file).is_ok());
+
+        // Removing a directory fails instead of swallowing non-NotFound errors
+        let subdir = temp.path().join("nested_dir");
+        std::fs::create_dir_all(&subdir).expect("create subdir");
+        assert!(remove_file_if_exists(&subdir).is_err());
+        assert!(subdir.exists());
+    }
+
+    #[test]
+    fn test_spawn_modify_instance_switch_game_version() {
+        use craftport_common::hash::sha1_hex;
+        use craftport_core::task::{TaskEvent, TaskState};
+        use craftport_minecraft::{
+            AssetIndexInfo, DownloadFile, Library, LibraryArtifact, LibraryDownloads,
+            VersionDownloads, VersionType,
+        };
+        use std::collections::HashMap;
+        use std::time::Duration;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("failed to build tokio test runtime");
+
+        rt.block_on(async {
+            let temp = TempDirGuard::create_in_temp("spawn_modify_switch_version")
+                .expect("failed to create temp test dir");
+            let dirs = LauncherDirs::with_paths(
+                temp.path().join("config"),
+                temp.path().join("data"),
+                temp.path().join("cache"),
+            );
+
+            let listener = TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("bind mock server");
+            let addr = listener.local_addr().expect("get local addr");
+
+            let client_jar_bytes = b"new-client-jar-1.21.4".to_vec();
+            let client_jar_sha1 = sha1_hex(&client_jar_bytes);
+            let lib_jar_bytes = b"test-library-bytes".to_vec();
+            let lib_jar_sha1 = sha1_hex(&lib_jar_bytes);
+            let asset_index_bytes = br#"{"objects":{}}"#.to_vec();
+            let asset_index_sha1 = sha1_hex(&asset_index_bytes);
+
+            let valid_metadata = VersionMetadata {
+                id: "1.21.4".to_string(),
+                version_type: VersionType::Snapshot,
+                main_class: "net.minecraft.client.main.Main".to_string(),
+                minecraft_arguments: None,
+                arguments: None,
+                assets: Some("17".to_string()),
+                asset_index: AssetIndexInfo {
+                    id: "17".to_string(),
+                    sha1: asset_index_sha1.clone(),
+                    size: asset_index_bytes.len() as u64,
+                    total_size: 0,
+                    url: format!("http://{addr}/assets/17.json"),
+                },
+                downloads: VersionDownloads {
+                    client: DownloadFile {
+                        sha1: client_jar_sha1.clone(),
+                        size: client_jar_bytes.len() as u64,
+                        url: format!("http://{addr}/client-1.21.4.jar"),
+                    },
+                    server: None,
+                },
+                java_version: None,
+                libraries: vec![Library {
+                    name: "com.example:testlib:1.0".to_string(),
+                    downloads: Some(LibraryDownloads {
+                        artifact: Some(LibraryArtifact {
+                            path: Some("com/example/testlib/1.0/testlib-1.0.jar".to_string()),
+                            sha1: lib_jar_sha1,
+                            size: lib_jar_bytes.len() as u64,
+                            url: format!("http://{addr}/libs/testlib-1.0.jar"),
+                        }),
+                        classifiers: None,
+                    }),
+                    url: None,
+                    sha1: None,
+                    size: None,
+                    natives: None,
+                    rules: None,
+                    extract: None,
+                }],
+            };
+            let valid_metadata_bytes =
+                serde_json::to_vec(&valid_metadata).expect("serialize valid metadata");
+            let valid_metadata_sha1 = sha1_hex(&valid_metadata_bytes);
+
+            let broken_metadata = VersionMetadata {
+                id: "1.21.5".to_string(),
+                version_type: VersionType::Release,
+                main_class: "net.minecraft.client.main.Main".to_string(),
+                minecraft_arguments: None,
+                arguments: None,
+                assets: Some("18".to_string()),
+                asset_index: AssetIndexInfo {
+                    id: "18".to_string(),
+                    sha1: asset_index_sha1,
+                    size: 0,
+                    total_size: 0,
+                    url: format!("http://{addr}/assets/fail.json"),
+                },
+                downloads: VersionDownloads {
+                    client: DownloadFile {
+                        sha1: client_jar_sha1,
+                        size: client_jar_bytes.len() as u64,
+                        url: format!("http://{addr}/client-1.21.4.jar"),
+                    },
+                    server: None,
+                },
+                java_version: None,
+                libraries: Vec::new(),
+            };
+            let broken_metadata_bytes =
+                serde_json::to_vec(&broken_metadata).expect("serialize broken metadata");
+            let broken_metadata_sha1 = sha1_hex(&broken_metadata_bytes);
+
+            let mut routes: HashMap<String, (u16, Vec<u8>)> = HashMap::new();
+            routes.insert(
+                "/versions/1.21.4.json".to_string(),
+                (200, valid_metadata_bytes.clone()),
+            );
+            routes.insert(
+                "/versions/broken.json".to_string(),
+                (200, broken_metadata_bytes),
+            );
+            routes.insert("/assets/17.json".to_string(), (200, asset_index_bytes));
+            routes.insert("/assets/fail.json".to_string(), (500, Vec::new()));
+            routes.insert(
+                "/client-1.21.4.jar".to_string(),
+                (200, client_jar_bytes.clone()),
+            );
+            routes.insert(
+                "/libs/testlib-1.0.jar".to_string(),
+                (200, lib_jar_bytes.clone()),
+            );
+            let routes = Arc::new(routes);
+
+            let server_handle = tokio::spawn(async move {
+                loop {
+                    let Ok((mut stream, _)) = listener.accept().await else {
+                        break;
+                    };
+                    let routes = Arc::clone(&routes);
+                    tokio::spawn(async move {
+                        let mut raw = Vec::new();
+                        let mut buf = [0u8; 1024];
+                        loop {
+                            let Ok(n) = stream.read(&mut buf).await else {
+                                return;
+                            };
+                            if n == 0 {
+                                break;
+                            }
+                            raw.extend_from_slice(&buf[..n]);
+                            if raw.windows(4).any(|w| w == b"\r\n\r\n") {
+                                break;
+                            }
+                        }
+                        let req_str = String::from_utf8_lossy(&raw);
+                        let path = req_str
+                            .lines()
+                            .next()
+                            .and_then(|line| line.split_whitespace().nth(1))
+                            .unwrap_or("/");
+                        let (status, body) = routes
+                            .get(path)
+                            .cloned()
+                            .unwrap_or_else(|| (404, Vec::new()));
+                        let status_line = match status {
+                            200 => "200 OK",
+                            500 => "500 Internal Server Error",
+                            _ => "404 Not Found",
+                        };
+                        let header = format!(
+                            "HTTP/1.1 {status_line}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            body.len()
+                        );
+                        let _ = stream.write_all(header.as_bytes()).await;
+                        let _ = stream.write_all(&body).await;
+                        let _ = stream.flush().await;
+                    });
+                }
+            });
+
+            // Prepare existing Fabric 1.21.1 instance with existing files and stale native
+            let mut inst =
+                Instance::new("switch_inst", "Switch Inst", "1.21.1", &dirs.versions_dir())
+                    .expect("should construct switch_inst");
+            inst.config.version_type = Some(VersionType::Release);
+            inst.config.mod_loader = ModLoader::Fabric;
+            inst.config.mod_loader_version = Some("0.16.10".to_string());
+            inst.save_config().expect("save initial config");
+            std::fs::write(inst.version_json(), b"old-version-json").expect("write old json");
+            std::fs::write(inst.client_jar(), b"old-client-jar").expect("write old jar");
+            std::fs::write(inst.loader_json(), b"old-loader-json").expect("write old loader");
+            std::fs::create_dir_all(inst.natives_dir()).expect("create natives dir");
+            let stale_native = inst.natives_dir().join("stale_native.so");
+            std::fs::write(&stale_native, b"stale").expect("write stale native");
+
+            let mgr = Arc::new(SharedState::<InstanceManager>::new());
+            {
+                let mut guard = mgr.write();
+                guard.versions_dir = dirs.versions_dir();
+                guard.config_dir = dirs.config_dir().to_path_buf();
+                guard.instances.push(inst.clone());
+            }
+
+            let config = Arc::new(SharedState::new());
+            let active_install = Arc::new(Mutex::new(None));
+            let client = reqwest::Client::builder()
+                .no_proxy()
+                .build()
+                .expect("build test client");
+            let tasks = TaskManager::new();
+            let mut sub = tasks.subscribe();
+
+            let make_ctx = || InstallContext {
+                mgr: Arc::clone(&mgr),
+                client: client.clone(),
+                bulk_client: client.clone(),
+                dirs: dirs.clone(),
+                config: Arc::clone(&config),
+                active_install: Arc::clone(&active_install),
+            };
+
+            async fn wait_for_finish(
+                sub: &mut craftport_core::task::TaskSubscription,
+            ) -> craftport_core::task::TaskSnapshot {
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    loop {
+                        let ev = sub.next().await.expect("subscription closed unexpectedly");
+                        if let TaskEvent::Upsert(snap) = ev
+                            && snap.state.is_finished()
+                        {
+                            return snap;
+                        }
+                    }
+                })
+                .await
+                .expect("timed out waiting for modify task to finish")
+            }
+
+            // 1. Mid-flight failure leaves existing files, config, and natives intact and cleans staging
+            spawn_modify_instance(
+                &tasks,
+                ModifyInstanceRequest {
+                    instance_id: "switch_inst".to_string(),
+                    game_version: Some(VersionEntry {
+                        id: "1.21.5".to_string(),
+                        version_type: VersionType::Release,
+                        url: format!("http://{addr}/versions/broken.json"),
+                        time: String::new(),
+                        release_time: String::new(),
+                        sha1: broken_metadata_sha1,
+                        compliance_level: 1,
+                    }),
+                    mod_loader: ModLoader::Vanilla,
+                    mod_loader_version: None,
+                },
+                make_ctx(),
+            );
+            let failed = wait_for_finish(&mut sub).await;
+            assert!(matches!(failed.state, TaskState::Failed(_)));
+            assert!(!failed.retryable);
+            assert_eq!(
+                std::fs::read(inst.version_json()).expect("read old version json"),
+                b"old-version-json"
+            );
+            assert_eq!(
+                std::fs::read(inst.client_jar()).expect("read old client jar"),
+                b"old-client-jar"
+            );
+            assert_eq!(
+                std::fs::read(inst.loader_json()).expect("read old loader json"),
+                b"old-loader-json"
+            );
+            assert!(stale_native.exists());
+            assert!(!inst.modify_staging_dir().exists());
+            assert_eq!(*active_install.lock(), None);
+            {
+                let mgr_read = mgr.read();
+                let mem_inst = mgr_read.instance("switch_inst").expect("instance exists");
+                assert_eq!(mem_inst.config.game_version, "1.21.1");
+                assert_eq!(mem_inst.config.version_type, Some(VersionType::Release));
+                assert_eq!(mem_inst.config.mod_loader, ModLoader::Fabric);
+                assert_eq!(
+                    mem_inst.config.mod_loader_version.as_deref(),
+                    Some("0.16.10")
+                );
+            }
+            let disk_after_fail =
+                Instance::load_from_dir(&inst.dir).expect("reload disk config after fail");
+            assert_eq!(disk_after_fail.config.game_version, "1.21.1");
+            assert_eq!(disk_after_fail.config.mod_loader, ModLoader::Fabric);
+
+            // 2. Successful switch (1.21.1 Fabric -> 1.21.4 Snapshot Vanilla)
+            spawn_modify_instance(
+                &tasks,
+                ModifyInstanceRequest {
+                    instance_id: "switch_inst".to_string(),
+                    game_version: Some(VersionEntry {
+                        id: "1.21.4".to_string(),
+                        version_type: VersionType::Snapshot,
+                        url: format!("http://{addr}/versions/1.21.4.json"),
+                        time: String::new(),
+                        release_time: String::new(),
+                        sha1: valid_metadata_sha1,
+                        compliance_level: 1,
+                    }),
+                    mod_loader: ModLoader::Vanilla,
+                    mod_loader_version: Some("ignored".to_string()),
+                },
+                make_ctx(),
+            );
+            let succeeded = wait_for_finish(&mut sub).await;
+            assert_eq!(succeeded.state, TaskState::Succeeded);
+            assert!(!succeeded.retryable);
+            assert_eq!(succeeded.stages.len(), 4);
+            assert_eq!(
+                std::fs::read(inst.version_json()).expect("read new version json"),
+                valid_metadata_bytes
+            );
+            assert_eq!(
+                std::fs::read(inst.client_jar()).expect("read new client jar"),
+                client_jar_bytes
+            );
+            assert_eq!(
+                std::fs::read(
+                    dirs.libraries_dir()
+                        .join("com/example/testlib/1.0/testlib-1.0.jar")
+                )
+                .expect("read downloaded library jar"),
+                lib_jar_bytes
+            );
+            assert!(!inst.loader_json().exists());
+            assert!(!inst.modify_staging_dir().exists());
+            assert!(inst.natives_dir().exists());
+            assert!(!stale_native.exists());
+            assert_eq!(*active_install.lock(), None);
+
+            {
+                let mgr_read = mgr.read();
+                let mem_inst = mgr_read.instance("switch_inst").expect("instance exists");
+                assert_eq!(mem_inst.config.game_version, "1.21.4");
+                assert_eq!(mem_inst.config.version_type, Some(VersionType::Snapshot));
+                assert_eq!(mem_inst.config.mod_loader, ModLoader::Vanilla);
+                assert_eq!(mem_inst.config.mod_loader_version, None);
+            }
+            let disk_inst =
+                Instance::load_from_dir(&inst.dir).expect("reload disk config after switch");
+            assert_eq!(disk_inst.config.game_version, "1.21.4");
+            assert_eq!(disk_inst.config.version_type, Some(VersionType::Snapshot));
+            assert_eq!(disk_inst.config.mod_loader, ModLoader::Vanilla);
+            assert_eq!(disk_inst.config.mod_loader_version, None);
+
+            // 3. Providing game_version matching current version skips version-change pipeline
+            spawn_modify_instance(
+                &tasks,
+                ModifyInstanceRequest {
+                    instance_id: "switch_inst".to_string(),
+                    game_version: Some(VersionEntry {
+                        id: "1.21.4".to_string(),
+                        version_type: VersionType::Snapshot,
+                        url: "http://127.0.0.1:9/unreachable.json".to_string(),
+                        time: String::new(),
+                        release_time: String::new(),
+                        sha1: String::new(),
+                        compliance_level: 1,
+                    }),
+                    mod_loader: ModLoader::Vanilla,
+                    mod_loader_version: None,
+                },
+                make_ctx(),
+            );
+            let unchanged = wait_for_finish(&mut sub).await;
+            assert_eq!(unchanged.state, TaskState::Succeeded);
+            assert_eq!(unchanged.stages.len(), 1);
+            assert_eq!(
+                std::fs::read(inst.client_jar()).expect("client jar remains intact"),
+                client_jar_bytes
+            );
+            assert_eq!(*active_install.lock(), None);
+
+            server_handle.abort();
         });
     }
 }

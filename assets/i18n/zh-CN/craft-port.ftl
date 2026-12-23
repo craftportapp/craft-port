@@ -617,14 +617,22 @@ instance-list-error-select-instance = 选择实例失败：{ $err }
 instance-modify-button-apply = 应用
 # Source: Remove Mod Loader
 instance-modify-clear-loader = 移除模组加载器
+# Source: Changing the game version cleared the previous mod loader. Select a compatible loader for the new version if needed.
+instance-modify-warning-loader-cleared-subtitle = 修改游戏版本已自动清除原有的模组加载器。如需继续使用模组，请为新版本重新选择加载器。
+# Source: Mod Loader Cleared
+instance-modify-warning-loader-cleared-title = 模组加载器已清除
 # Source: Modifying a modpack's game version or mod loader is not recommended and may break compatibility.
 instance-modify-warning-modpack-subtitle = 不建议修改整合包的游戏版本或模组加载器，否则可能导致不兼容或无法启动。
 # Source: Modpack Instance
 instance-modify-warning-modpack-title = 整合包实例
-# Source: Installed mods will not be deleted, but switching mod loaders may cause crashes or prevent them from loading.
-instance-modify-warning-mods-subtitle = 已安装的模组不会被删除，但切换模组加载器可能导致游戏崩溃或模组无法加载。
+# Source: Installed mods will not be deleted, but changing the game version or mod loader may cause crashes or prevent them from loading.
+instance-modify-warning-mods-subtitle = 已安装的模组不会被删除，但修改游戏版本或模组加载器可能导致游戏崩溃或模组无法加载。
 # Source: Existing Mods May Be Incompatible
 instance-modify-warning-mods-title = 现有模组可能不兼容
+# Source: Changing the game version, especially downgrading, can corrupt existing worlds. Back up your saves before applying.
+instance-modify-warning-saves-subtitle = 修改游戏版本（尤其是降级）可能导致现有存档损坏。应用更改前请先备份存档。
+# Source: Existing Worlds May Be Affected
+instance-modify-warning-saves-title = 现有存档可能受影响
 # Source: Delete
 instance-mods-action-delete = 删除
 # Source: Deselect All
