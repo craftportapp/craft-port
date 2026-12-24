@@ -21,6 +21,7 @@ craftport-auth = { workspace = true }
 craftport-minecraft = { workspace = true }
 craftport-common = { workspace = true }
 craftport-i18n = { workspace = true }
+craftport-cli = { workspace = true }
 
 gtk = { workspace = true }
 libadwaita = { workspace = true }

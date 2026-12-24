@@ -59,7 +59,7 @@ pub enum Commands {
     Interactive,
 }
 
-#[derive(Debug, Args)]
+#[derive(Debug, Args, Default)]
 pub struct LaunchArgs {
     /// Instance ID or name (prompts interactively if omitted)
     #[arg(value_name = "INSTANCE")]

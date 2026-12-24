@@ -568,6 +568,7 @@ name = "craftport-gui"
 version = "0.5.0"
 dependencies = [
  "craftport-auth",
+ "craftport-cli",
  "craftport-common",
  "craftport-core",
  "craftport-i18n",

@@ -149,6 +149,20 @@ cli-error-init-runtime = 初始化 Tokio 运行时失败：{ $err }
 cli-help-integrated = 不带参数运行以启动图形界面。
 # Source: Run without a subcommand to open interactive mode.
 cli-help-standalone = 不带子命令运行以进入交互模式。
+# Source: Exit
+cli-interactive-action-exit = 退出
+# Source: Launch an instance
+cli-interactive-action-launch = 启动实例
+# Source: Interactive mode requires an interactive terminal
+cli-interactive-error-tty-required = 交互模式需要在交互式终端中运行
+# Source: Exited
+cli-interactive-outro = 已退出
+# Source: Select an action
+cli-interactive-prompt-action = 选择操作
+# Source: Launch cancelled
+cli-launch-cancelled = 已取消启动
+# Source: Instance requires Java { $required }, but only Java { $found } was found. Continue anyway?
+cli-launch-confirm-java-fallback = 实例需要 Java { $required }，但仅找到 Java { $found }。仍要继续吗？
 # Source: Minecraft exited with code { $code } (logs: { $logs })
 cli-launch-crashed-code = Minecraft 异常退出，退出码 { $code }（日志：{ $logs }）
 # Source: Minecraft was terminated by signal { $signal } (logs: { $logs })
@@ -167,20 +181,22 @@ cli-launch-error-instance-ambiguous = 多个实例匹配 '{ $query }'，请指�
 cli-launch-error-instance-not-found = 未找到实例 '{ $query }'
 # Source: Instance ID or name is required in non-interactive mode
 cli-launch-error-instance-required = 非交互模式下必须提供实例 ID 或名称
-# Source: Interactive account selection is not implemented yet
-cli-launch-error-interactive-account-not-ready = 交互式账户选择尚未实现
-# Source: Interactive instance selection is not implemented yet
-cli-launch-error-interactive-not-ready = 交互式实例选择尚未实现
 # Source: Instance requires Java { $required }, but only Java { $found } was found (pass --allow-java-fallback to continue anyway)
 cli-launch-error-java-fallback = 实例需要 Java { $required }，但仅找到 Java { $found }（传入 --allow-java-fallback 可强制继续）
 # Source: No accounts configured
 cli-launch-error-no-accounts = 尚未配置任何账户
+# Source: No instances found
+cli-launch-error-no-instances = 未找到任何实例
 # Source: Minecraft exited cleanly
 cli-launch-exited = Minecraft 已正常退出
 # Source: Account
 cli-launch-label-account = 账户
 # Source: Instance
 cli-launch-label-instance = 实例
+# Source: Select an account
+cli-launch-prompt-account = 选择账户
+# Source: Select an instance
+cli-launch-prompt-instance = 选择实例
 # Source: Authenticating account...
 cli-launch-stage-authenticating = 正在验证账户...
 # Source: Checking file integrity...

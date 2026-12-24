@@ -86,7 +86,7 @@ pub fn try_run_from_env(mode: EntryMode) -> Option<ExitCode> {
     };
 
     // Return early if a D-Bus activation flag is present
-    if mode == EntryMode::IntegratedGui && (cli.gapplication_service || cli.command.is_none()) {
+    if mode == EntryMode::IntegratedGui && cli.gapplication_service {
         return None;
     }
 
@@ -121,16 +121,27 @@ pub fn try_run_from_env(mode: EntryMode) -> Option<ExitCode> {
 
     let result = match cli.command {
         Some(cli::Commands::Launch(args)) => rt.block_on(commands::launch::run(&ctx, &args)),
-        Some(cli::Commands::Interactive) | None => {
-            eprintln!("TODO: interactive mode");
-            Ok(())
-        }
+        Some(cli::Commands::Interactive) | None => rt.block_on(commands::interactive::run(&ctx)),
     };
 
     let code = match result {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(()) => {
+            let _ = ctx.finish_outro(t!("cli-interactive-outro", "Exited"));
+            ExitCode::SUCCESS
+        }
+        Err(err)
+            if err
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|e| e.kind() == std::io::ErrorKind::Interrupted) =>
+        {
+            ExitCode::from(130)
+        }
         Err(err) => {
-            ui::print_err(&err.to_string());
+            if ctx.has_intro() {
+                let _ = ctx.cancel_outro(err.to_string());
+            } else {
+                ui::print_err(&err.to_string());
+            }
             ExitCode::FAILURE
         }
     };

@@ -20,21 +20,46 @@ use crate::{cli::LaunchArgs, commands::CliContext, ui};
 fn resolve_instance(
     mgr: &InstanceManager,
     query: Option<&str>,
-    interactive: bool,
+    ctx: &CliContext,
 ) -> anyhow::Result<Instance> {
     let Some(query) = query else {
-        if !interactive {
+        if !ctx.interactive {
             bail!(t!(
                 "cli-launch-error-instance-required",
                 "Instance ID or name is required in non-interactive mode"
             ));
         }
 
-        // TODO: replace with `cliclack::select` in interactive mode.
-        bail!(t!(
-            "cli-launch-error-interactive-not-ready",
-            "Interactive instance selection is not implemented yet"
-        ));
+        let instances = mgr.sorted_instances();
+        if instances.is_empty() {
+            bail!(t!("cli-launch-error-no-instances", "No instances found"));
+        }
+
+        ctx.mark_prompt_open();
+        let mut prompt = cliclack::select(t!("cli-launch-prompt-instance", "Select an instance"))
+            .filter_mode()
+            .max_rows(10);
+
+        for inst in &instances {
+            let hint = match inst.config.mod_loader {
+                ModLoader::Vanilla => inst.config.game_version.clone(),
+                loader => format!("{} · {}", inst.config.game_version, loader.label()),
+            };
+            prompt = prompt.item(inst.id().to_owned(), &inst.config.name, hint);
+        }
+
+        if let Some(active) = mgr.active_instance() {
+            prompt = prompt.initial_value(active.id().to_owned());
+        }
+
+        let selected_id = prompt.interact()?;
+        return mgr.instance(&selected_id).cloned().ok_or_else(|| {
+            anyhow::anyhow!(t!(
+                "cli-launch-error-instance-not-found",
+                "Instance '{query}' not found",
+                query = selected_id
+            ))
+        });
     };
 
     // Return immediately if matched by ID (ID is unique)
@@ -75,28 +100,47 @@ fn resolve_instance(
 fn resolve_account(
     store: &AccountStore,
     query: Option<&str>,
-    interactive: bool,
+    ctx: &CliContext,
 ) -> anyhow::Result<Account> {
     let Some(query) = query else {
         // Return the default selected account if none is specified.
         if let Some(active) = store.active_account() {
             return Ok(active.clone());
         }
-        if store.accounts().is_empty() {
+
+        let accounts = store.accounts();
+        if accounts.is_empty() {
             bail!(t!("cli-launch-error-no-accounts", "No accounts configured"));
         }
-        if !interactive {
+
+        if !ctx.interactive {
             bail!(t!(
                 "cli-launch-error-account-required",
                 "No active account is selected; specify --account in non-interactive mode"
             ));
         }
 
-        // TODO: replace with `cliclack::select` in interactive mode.
-        bail!(t!(
-            "cli-launch-error-interactive-account-not-ready",
-            "Interactive account selection is not implemented yet"
-        ));
+        ctx.mark_prompt_open();
+        let mut prompt = cliclack::select(t!("cli-launch-prompt-account", "Select an account"))
+            .filter_mode()
+            .max_rows(10);
+
+        for acc in accounts {
+            let hint = match acc.account_type {
+                AccountType::Microsoft => t!("account-type-microsoft", "Microsoft"),
+                AccountType::Offline => t!("account-type-offline", "Offline"),
+            };
+            prompt = prompt.item(acc.uuid, &acc.username, hint);
+        }
+
+        let selected_uuid = prompt.interact()?;
+        return store.account(selected_uuid).cloned().ok_or_else(|| {
+            anyhow::anyhow!(t!(
+                "cli-launch-error-account-not-found",
+                "Account '{query}' not found",
+                query = selected_uuid
+            ))
+        });
     };
 
     if let Ok(uuid) = Uuid::parse_str(query)
@@ -289,6 +333,27 @@ async fn prepare_and_spawn(
         Ok(JavaSelection::Fallback {
             required_major,
             java,
+        }) if ctx.interactive => {
+            let confirmed = pb.suspend(|| {
+                cliclack::confirm(t!(
+    			"cli-launch-confirm-java-fallback",
+    			"Instance requires Java {required}, but only Java {found} was found. Continue anyway?",
+    			required = required_major,
+    			found = java.info.major_version
+                    ))
+                    .initial_value(false)
+                    .interact()
+            })?;
+
+            if !confirmed {
+                bail!(t!("cli-launch-cancelled", "Launch cancelled"));
+            }
+
+            java
+        }
+        Ok(JavaSelection::Fallback {
+            required_major,
+            java,
         }) => {
             bail!(t!(
                 "cli-launch-error-java-fallback",
@@ -411,8 +476,10 @@ pub async fn run(ctx: &CliContext, args: &LaunchArgs) -> anyhow::Result<()> {
         .localize()?;
     let mut store = AccountStore::load_or_default(&ctx.dirs.accounts_file()).localize()?;
 
-    let instance = resolve_instance(&mgr, args.instance.as_deref(), ctx.interactive)?;
-    let mut account = resolve_account(&store, args.account.as_deref(), ctx.interactive)?;
+    let instance = resolve_instance(&mgr, args.instance.as_deref(), ctx)?;
+    let mut account = resolve_account(&store, args.account.as_deref(), ctx)?;
+
+    ctx.finish_outro(t!("cli-launch-stage-preparing", "Preparing launch..."))?;
 
     let instance_detail = match instance.config.mod_loader {
         ModLoader::Vanilla => instance.config.game_version.clone(),
