@@ -48,10 +48,6 @@ fn resolve_instance(
             prompt = prompt.item(inst.id().to_owned(), &inst.config.name, hint);
         }
 
-        if let Some(active) = mgr.active_instance() {
-            prompt = prompt.initial_value(active.id().to_owned());
-        }
-
         let selected_id = prompt.interact()?;
         return mgr.instance(&selected_id).cloned().ok_or_else(|| {
             anyhow::anyhow!(t!(
@@ -476,7 +472,7 @@ pub async fn run(ctx: &CliContext, args: &LaunchArgs) -> anyhow::Result<()> {
         .localize()?;
     let mut store = AccountStore::load_or_default(&ctx.dirs.accounts_file()).localize()?;
 
-    let instance = resolve_instance(&mgr, args.instance.as_deref(), ctx)?;
+    let mut instance = resolve_instance(&mgr, args.instance.as_deref(), ctx)?;
     let mut account = resolve_account(&store, args.account.as_deref(), ctx)?;
 
     ctx.finish_outro(t!("cli-launch-stage-preparing", "Preparing launch..."))?;
@@ -513,6 +509,19 @@ pub async fn run(ctx: &CliContext, args: &LaunchArgs) -> anyhow::Result<()> {
     // Clear the progress bar before handling errors.
     pb.finish_and_clear();
     let process = result?;
+
+    if let Err(err) = instance.update_last_play() {
+        warn!("Failed to update instance last play time: {err}");
+    }
+
+    // Enable offline account creation after launching with an official Microsoft account.
+    if matches!(account.account_type, AccountType::Microsoft) && !ctx.config.enable_offline {
+        let mut updated_config = ctx.config.clone();
+        updated_config.enable_offline = true;
+        if let Err(err) = updated_config.save(&ctx.dirs.config_file()) {
+            warn!("Failed to save configuration: {err}");
+        }
+    }
 
     let pid_text = process
         .id

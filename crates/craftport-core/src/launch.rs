@@ -619,6 +619,10 @@ impl LaunchCommand {
                 (tokio::process::Command::new(&self.java_path), None)
             };
 
+        // Prevent the game from exiting upon receiving SIGINT
+        #[cfg(unix)]
+        command.process_group(0);
+
         let child = command
             .current_dir(&self.game_dir)
             .envs(&self.env_vars)
