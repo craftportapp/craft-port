@@ -491,6 +491,7 @@ dependencies = [
 name = "craftport-cli"
 version = "0.5.0"
 dependencies = [
+ "anyhow",
  "clap",
  "cliclack",
  "comfy-table",
@@ -590,6 +591,7 @@ dependencies = [
 name = "craftport-i18n"
 version = "0.5.0"
 dependencies = [
+ "anyhow",
  "craftport-auth",
  "craftport-common",
  "craftport-core",

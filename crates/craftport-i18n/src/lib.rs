@@ -150,6 +150,16 @@ macro_rules! t {
     }};
 }
 
+pub trait LocalizedResultExt<T> {
+    fn localize(self) -> anyhow::Result<T>;
+}
+
+impl<T, E: LocalizeError> LocalizedResultExt<T> for Result<T, E> {
+    fn localize(self) -> anyhow::Result<T> {
+        self.map_err(|err| anyhow::anyhow!(err.to_i18n()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

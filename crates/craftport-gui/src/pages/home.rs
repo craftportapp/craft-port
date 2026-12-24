@@ -8,8 +8,8 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use adw::prelude::*;
-use craftport_auth::microsoft::{CLIENT_ID, MicrosoftAuth};
-use craftport_auth::{Account, AccountStore, AccountType, CredentialStore};
+use craftport_auth::microsoft::CLIENT_ID;
+use craftport_auth::{Account, AccountStore, AccountType};
 use craftport_core::crash::{CrashContext, ExitReason};
 use craftport_core::java::ManagedJavaVersion;
 use craftport_core::launch::{JavaSelection, LaunchCommand};
@@ -275,60 +275,6 @@ impl HomePage {
         }
     }
 
-    // Get access_token; refresh if expired and update username and skin_url
-    pub async fn access_token(
-        account: &mut Account,
-        client: &reqwest::Client,
-        client_id: Option<&str>,
-    ) -> Result<String, LaunchError> {
-        match account.account_type {
-            AccountType::Offline => Ok("0".to_string()),
-            AccountType::Microsoft => {
-                let tokens = CredentialStore::get(account.uuid)
-                    .await
-                    .map_err(|err| err.to_i18n())?;
-                // Return directly if the token has not expired
-                if !tokens.is_expired() {
-                    return Ok(tokens.access_token);
-                }
-
-                let Some(client_id) = client_id else {
-                    return Err(t!("launch-error-client-id-empty", "Client ID not set").into());
-                };
-
-                let res = MicrosoftAuth::refresh(client, client_id, &tokens.refresh_token)
-                    .await
-                    .map_err(|err| match err {
-                        craftport_auth::AuthError::RefreshTokenExpired => {
-                            LaunchError::RefreshTokenExpired {
-                                username: account.username.clone(),
-                            }
-                        }
-                        other => LaunchError::Other(other.to_i18n()),
-                    })?;
-
-                if res.uuid.parse::<Uuid>().ok() != Some(account.uuid) {
-                    return Err(t!("launch-error-uuid-mismatch", "UUIDs do not match").into());
-                }
-
-                CredentialStore::set(account.uuid, &res.tokens)
-                    .await
-                    .map_err(|err| err.to_i18n())?;
-
-                // Update username
-                if account.username != res.username {
-                    account.username = res.username;
-                }
-
-                if account.skin_url != res.skin_url {
-                    account.skin_url = res.skin_url;
-                }
-
-                Ok(res.tokens.access_token)
-            }
-        }
-    }
-
     async fn run_launch(
         ctx: LaunchContext,
         out: &relm4::Sender<HomeCmdOutput>,
@@ -345,8 +291,17 @@ impl HomePage {
         let _ = out.send(HomeCmdOutput::StageChanged(LaunchStage::Authenticating));
         let old_username = account.username.clone();
         let old_skin_url = account.skin_url.clone();
-        let access_token =
-            Self::access_token(&mut account, &client, CLIENT_ID.resolve().as_deref()).await?;
+        let access_token = account
+            .access_token(&client, CLIENT_ID.resolve().as_deref())
+            .await
+            .map_err(|e| match e {
+                craftport_auth::AuthError::RefreshTokenExpired => {
+                    LaunchError::RefreshTokenExpired {
+                        username: account.username.clone(),
+                    }
+                }
+                other => LaunchError::Other(other.to_i18n()),
+            })?;
 
         if old_username != account.username || old_skin_url != account.skin_url {
             let _ = out.send(HomeCmdOutput::UpdateProfile {

@@ -245,6 +245,13 @@ impl LocalizeError for craftport_auth::AuthError {
                 "auth-error-credential-not-found",
                 "Failed to find credential"
             ),
+            Self::ClientIdNotSet => {
+                crate::t!("auth-error-client-id-not-set", "Client ID is not set")
+            }
+            Self::UuidMismatch => crate::t!(
+                "auth-error-uuid-mismatch",
+                "Account UUID does not match the refreshed profile"
+            ),
         }
     }
 }

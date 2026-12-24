@@ -2,11 +2,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 pub mod cli;
+pub mod commands;
+pub mod logging;
+pub mod ui;
+
 use std::{ffi::OsString, process::ExitCode};
 
 use clap::{CommandFactory, FromArgMatches};
+
 use craftport_core::{LauncherConfig, LauncherDirs};
-use craftport_i18n::{LocalizeError, apply_language, t};
+use craftport_i18n::{apply_language, t};
+
+use crate::commands::CliContext;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntryMode {
@@ -88,26 +95,43 @@ pub fn try_run_from_env(mode: EntryMode) -> Option<ExitCode> {
     let (dirs, config) = match loaded {
         Ok(v) => v,
         Err(err) => {
-            eprintln!(
-                "Failed to initialize launcher configuration: {}",
-                err.to_i18n()
-            );
+            ui::print_err(&t!(
+                "cli-error-init-config",
+                "Failed to initialize launcher configuration: {err}",
+                err = err
+            ));
             return Some(ExitCode::FAILURE);
         }
     };
 
-    let code = match cli.command {
-        Some(cli::Commands::Launch(args)) => {
-            eprintln!(
-                "TODO: launch {args:?} (config dir: {})",
-                dirs.config_dir().display()
-            );
-            let _ = config;
-            ExitCode::SUCCESS
+    let _log_guard = logging::init_logging(&dirs.logs_dir(), cli.verbose);
+    let rt = match tokio::runtime::Runtime::new() {
+        Ok(rt) => rt,
+        Err(err) => {
+            ui::print_err(&t!(
+                "cli-error-init-runtime",
+                "Failed to initialize Tokio runtime: {err}",
+                err = err
+            ));
+            return Some(ExitCode::FAILURE);
         }
+    };
+
+    let ctx = CliContext::new(dirs, config, cli.non_interactive);
+
+    let result = match cli.command {
+        Some(cli::Commands::Launch(args)) => rt.block_on(commands::launch::run(&ctx, &args)),
         Some(cli::Commands::Interactive) | None => {
             eprintln!("TODO: interactive mode");
-            ExitCode::SUCCESS
+            Ok(())
+        }
+    };
+
+    let code = match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            ui::print_err(&err.to_string());
+            ExitCode::FAILURE
         }
     };
 

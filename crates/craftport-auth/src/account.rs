@@ -3,7 +3,11 @@
 
 use std::str::FromStr;
 
-use crate::error::{AuthError, Result};
+use crate::{
+    CredentialStore,
+    error::{AuthError, Result},
+    microsoft::MicrosoftAuth,
+};
 use md5::{Digest, Md5};
 use serde::{Deserialize, Serialize};
 use tracing::debug;
@@ -89,6 +93,47 @@ impl Account {
         let digest: [u8; 16] = hasher.finalize().into();
 
         uuid::Builder::from_md5_bytes(digest).into_uuid()
+    }
+
+    // Get access_token; refresh if expired and update username and skin_url
+    pub async fn access_token(
+        &mut self,
+        client: &reqwest::Client,
+        client_id: Option<&str>,
+    ) -> Result<String> {
+        match self.account_type {
+            AccountType::Offline => Ok("0".to_string()),
+            AccountType::Microsoft => {
+                let tokens = CredentialStore::get(self.uuid).await?;
+                // Return directly if the token has not expired
+                if !tokens.is_expired() {
+                    return Ok(tokens.access_token);
+                }
+
+                let Some(client_id) = client_id else {
+                    return Err(AuthError::ClientIdNotSet);
+                };
+
+                let res = MicrosoftAuth::refresh(client, client_id, &tokens.refresh_token).await?;
+
+                if res.uuid.parse::<Uuid>().ok() != Some(self.uuid) {
+                    return Err(AuthError::UuidMismatch);
+                }
+
+                CredentialStore::set(self.uuid, &res.tokens).await?;
+
+                // Update username
+                if self.username != res.username {
+                    self.username = res.username;
+                }
+
+                if self.skin_url != res.skin_url {
+                    self.skin_url = res.skin_url;
+                }
+
+                Ok(res.tokens.access_token)
+            }
+        }
     }
 }
 
