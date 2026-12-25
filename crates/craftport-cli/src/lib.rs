@@ -152,3 +152,14 @@ pub fn try_run_from_env(mode: EntryMode) -> Option<ExitCode> {
 pub fn run_standalone() -> ExitCode {
     try_run_from_env(EntryMode::StandaloneCli).unwrap_or(ExitCode::FAILURE)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_entry_mode_bin_name() {
+        assert_eq!(EntryMode::StandaloneCli.bin_name(), "craft-port-cli");
+        assert_eq!(EntryMode::IntegratedGui.bin_name(), "craft-port");
+    }
+}

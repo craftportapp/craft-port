@@ -320,4 +320,33 @@ mod tests {
         let deserialized: Account = serde_json::from_str(&serialized).unwrap();
         assert_eq!(deserialized, with_skin);
     }
+
+    #[tokio::test]
+    async fn test_offline_access_token_and_authenticate_account() {
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("failed to build test HTTP client");
+        let mut account = Account::new_offline("Steve").expect("valid offline account");
+        let original = account.clone();
+
+        let token = account
+            .access_token(&client, None)
+            .await
+            .expect("offline access_token should succeed");
+        assert_eq!(token, "0");
+        assert_eq!(account, original);
+
+        let outcome = authenticate_account(&mut account, &client)
+            .await
+            .expect("offline authenticate_account should succeed");
+        assert_eq!(
+            outcome,
+            AuthOutcome {
+                access_token: "0".to_string(),
+                profile_changed: false,
+            }
+        );
+        assert_eq!(account, original);
+    }
 }

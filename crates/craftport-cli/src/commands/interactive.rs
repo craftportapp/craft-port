@@ -39,3 +39,28 @@ pub async fn run(ctx: &CliContext) -> anyhow::Result<()> {
         Err(err) => Err(err.into()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use craftport_core::{LauncherConfig, LauncherDirs};
+    use std::path::PathBuf;
+
+    #[tokio::test]
+    async fn test_interactive_run_rejects_non_interactive_context() {
+        let dirs = LauncherDirs::with_paths(
+            PathBuf::from("/mock/config"),
+            PathBuf::from("/mock/data"),
+            PathBuf::from("/mock/cache"),
+        );
+        let ctx = CliContext::new(dirs, LauncherConfig::default(), true);
+
+        let err = run(&ctx)
+            .await
+            .expect_err("interactive mode must fail when context is non-interactive");
+        assert!(
+            !err.to_string().is_empty(),
+            "error message should describe why interactive mode failed"
+        );
+    }
+}

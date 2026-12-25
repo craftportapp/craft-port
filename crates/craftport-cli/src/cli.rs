@@ -82,3 +82,99 @@ pub struct LaunchArgs {
     #[arg(long)]
     pub bypass_manual: bool,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_cli_defaults_without_subcommand() {
+        let cli = Cli::try_parse_from(["craft-port-cli"]).expect("empty args should parse");
+        assert!(!cli.verbose);
+        assert!(!cli.non_interactive);
+        assert_eq!(cli.color, ColorChoice::Auto);
+        assert!(!cli.gapplication_service);
+        assert!(cli.command.is_none());
+    }
+
+    #[test]
+    fn test_cli_launch_args_and_global_flags() {
+        let cli = Cli::try_parse_from([
+            "craft-port-cli",
+            "--verbose",
+            "launch",
+            "my-instance",
+            "--account",
+            "Steve",
+            "--allow-java-fallback",
+            "--detach",
+            "--bypass-manual",
+            "--non-interactive",
+            "--color",
+            "never",
+        ])
+        .expect("launch args should parse");
+
+        assert!(cli.verbose);
+        assert!(cli.non_interactive);
+        assert_eq!(cli.color, ColorChoice::Never);
+        match cli.command {
+            Some(Commands::Launch(args)) => {
+                assert_eq!(args.instance.as_deref(), Some("my-instance"));
+                assert_eq!(args.account.as_deref(), Some("Steve"));
+                assert!(args.allow_java_fallback);
+                assert!(args.detach);
+                assert!(args.bypass_manual);
+            }
+            other => panic!("expected Launch command, got {other:?}"),
+        }
+
+        // Short flags should also parse identically.
+        let short = Cli::try_parse_from([
+            "craft-port-cli",
+            "-v",
+            "launch",
+            "inst-1",
+            "-a",
+            "Alex",
+            "-d",
+        ])
+        .expect("short launch args should parse");
+        assert!(short.verbose);
+        match short.command {
+            Some(Commands::Launch(args)) => {
+                assert_eq!(args.instance.as_deref(), Some("inst-1"));
+                assert_eq!(args.account.as_deref(), Some("Alex"));
+                assert!(args.detach);
+                assert!(!args.allow_java_fallback);
+                assert!(!args.bypass_manual);
+            }
+            other => panic!("expected Launch command, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_cli_interactive_subcommand_and_alias() {
+        let full = Cli::try_parse_from(["craft-port-cli", "interactive"])
+            .expect("interactive subcommand should parse");
+        assert!(matches!(full.command, Some(Commands::Interactive)));
+
+        let alias =
+            Cli::try_parse_from(["craft-port-cli", "i"]).expect("interactive alias should parse");
+        assert!(matches!(alias.command, Some(Commands::Interactive)));
+    }
+
+    #[test]
+    fn test_cli_hidden_gapplication_service_flag() {
+        let cli = Cli::try_parse_from(["craft-port", "--gapplication-service"])
+            .expect("hidden D-Bus activation flag should parse");
+        assert!(cli.gapplication_service);
+        assert!(cli.command.is_none());
+    }
+
+    #[test]
+    fn test_cli_invalid_color_choice_fails() {
+        let err = Cli::try_parse_from(["craft-port-cli", "--color", "invalid"]);
+        assert!(err.is_err(), "unknown color choice should fail parsing");
+    }
+}

@@ -52,3 +52,158 @@ pub fn init_logging(logs_dir: &Path, verbose: bool) -> Option<WorkerGuard> {
 
     guard
 }
+
+#[cfg(test)]
+mod tests {
+    use super::init_logging;
+    use craftport_common::fs::TempDirGuard;
+
+    /// Runs a logging test in an isolated single-test subprocess so global
+    /// tracing subscriber initialization cannot interfere across tests.
+    fn run_in_isolated_subprocess(test_name: &str, env_var: &str) -> Option<std::process::Output> {
+        if std::env::var_os(env_var).is_some() {
+            return None;
+        }
+
+        let exe = std::env::current_exe().expect("failed to resolve current test executable");
+        let output = std::process::Command::new(exe)
+            .env(env_var, "1")
+            .env_remove("RUST_LOG")
+            .args(["--exact", test_name, "--test-threads=1", "--nocapture"])
+            .output()
+            .expect("failed to spawn isolated logging test subprocess");
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "isolated logging test subprocess failed (status: {:?}):\nstdout:\n{stdout}\nstderr:\n{stderr}",
+            output.status,
+        );
+        assert!(
+            stdout.contains("1 passed;"),
+            "expected isolated subprocess to execute '{test_name}', got stdout:\n{stdout}"
+        );
+
+        Some(output)
+    }
+
+    #[test]
+    fn test_init_logging_quiet_writes_plain_log_file_without_stderr() {
+        if let Some(output) = run_in_isolated_subprocess(
+            "logging::tests::test_init_logging_quiet_writes_plain_log_file_without_stderr",
+            "CRAFTPORT_CLI_LOGGING_QUIET_TEST_CHILD",
+        ) {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                !stderr.contains("CLI quiet log marker"),
+                "non-verbose logging should not emit info records to stderr, got:\n{stderr}"
+            );
+            return;
+        }
+
+        let temp = TempDirGuard::create_in_temp("cli_init_logging_quiet")
+            .expect("failed to create temp test dir");
+        let logs_dir = temp.path().join("nested").join("logs");
+        assert!(!logs_dir.exists());
+
+        let guard = init_logging(&logs_dir, false);
+        assert!(guard.is_some(), "file logging guard should be returned");
+        assert!(logs_dir.is_dir(), "logs directory should be created");
+
+        tracing::info!("CLI quiet log marker");
+        drop(guard);
+
+        let log_files: Vec<_> = std::fs::read_dir(&logs_dir)
+            .expect("failed to read logs directory")
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("craft-port.") && name.ends_with(".log"))
+            })
+            .collect();
+
+        assert_eq!(
+            log_files.len(),
+            1,
+            "expected exactly one log file in {}, found: {:?}",
+            logs_dir.display(),
+            log_files
+        );
+
+        let content =
+            std::fs::read_to_string(&log_files[0]).expect("failed to read generated log file");
+        assert!(
+            content.contains("CLI quiet log marker"),
+            "expected log message in file, got:\n{content}"
+        );
+        assert!(
+            !content.contains('\x1b'),
+            "log file output should not contain ANSI escape codes, got:\n{content}"
+        );
+    }
+
+    #[test]
+    fn test_init_logging_verbose_writes_stderr_and_allows_reinit() {
+        if let Some(output) = run_in_isolated_subprocess(
+            "logging::tests::test_init_logging_verbose_writes_stderr_and_allows_reinit",
+            "CRAFTPORT_CLI_LOGGING_VERBOSE_TEST_CHILD",
+        ) {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                stderr.contains("CLI verbose log marker"),
+                "verbose logging should emit info records to stderr, got:\n{stderr}"
+            );
+            return;
+        }
+
+        let temp = TempDirGuard::create_in_temp("cli_init_logging_verbose")
+            .expect("failed to create temp test dir");
+        let logs_dir = temp.path().join("logs");
+
+        let guard = init_logging(&logs_dir, true);
+        assert!(guard.is_some());
+
+        // Calling init_logging again must not panic because try_init is used.
+        let second_guard = init_logging(&logs_dir, true);
+        assert!(second_guard.is_some());
+
+        tracing::info!("CLI verbose log marker");
+        drop(second_guard);
+        drop(guard);
+    }
+
+    #[test]
+    fn test_init_logging_falls_back_when_logs_dir_is_blocked() {
+        if let Some(output) = run_in_isolated_subprocess(
+            "logging::tests::test_init_logging_falls_back_when_logs_dir_is_blocked",
+            "CRAFTPORT_CLI_LOGGING_FALLBACK_TEST_CHILD",
+        ) {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                stderr.contains("Failed to initialize file logging:"),
+                "expected fallback error on stderr, got:\n{stderr}"
+            );
+            assert!(
+                stderr.contains("CLI fallback stderr marker"),
+                "verbose stderr logging should remain functional, got:\n{stderr}"
+            );
+            return;
+        }
+
+        let temp = TempDirGuard::create_in_temp("cli_init_logging_fallback")
+            .expect("failed to create temp test dir");
+        let blocking_file = temp.path().join("not_a_dir");
+        std::fs::write(&blocking_file, b"occupied").expect("failed to write blocking file");
+
+        let guard = init_logging(&blocking_file, true);
+        assert!(
+            guard.is_none(),
+            "file logging guard should be None when logs_dir cannot be created"
+        );
+
+        tracing::info!("CLI fallback stderr marker");
+    }
+}

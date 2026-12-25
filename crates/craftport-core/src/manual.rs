@@ -696,4 +696,77 @@ mod tests {
                 .is_empty()
         );
     }
+
+    #[test]
+    fn test_reconcile_required_clears_shrinks_and_preserves_manifest() {
+        let temp = TempDirGuard::create_in_temp("reconcile_required")
+            .expect("failed to create temp test dir");
+        let dir = temp.path();
+        let mods_dir = dir.join("mods");
+        fs::create_dir_all(&mods_dir).expect("create mods dir");
+
+        // 1. Missing manifest reports false.
+        assert!(!reconcile_required(dir).expect("reconcile without manifest"));
+        assert!(!exists(dir));
+
+        let req_a_bytes = b"required mod a";
+        let req_b_bytes = b"required mod b";
+        let opt_bytes = b"optional mod c";
+
+        let req_a = sample_entry(
+            1,
+            101,
+            Some("req_a.jar"),
+            "mods",
+            Some(req_a_bytes.len() as u64),
+            Some(sha1_hex(req_a_bytes)),
+            None,
+        );
+        let req_b = sample_entry(
+            2,
+            102,
+            Some("req_b.jar"),
+            "mods",
+            Some(req_b_bytes.len() as u64),
+            Some(sha1_hex(req_b_bytes)),
+            None,
+        );
+        let mut opt_c = sample_entry(
+            3,
+            103,
+            Some("opt_c.jar"),
+            "mods",
+            Some(opt_bytes.len() as u64),
+            Some(sha1_hex(opt_bytes)),
+            None,
+        );
+        opt_c.required = false;
+
+        // 2. All files missing: returns true and preserves full manifest.
+        let initial = vec![req_a.clone(), req_b.clone(), opt_c.clone()];
+        save(dir, &initial).expect("save initial manifest");
+        assert!(reconcile_required(dir).expect("reconcile all missing"));
+        assert_eq!(load(dir).expect("load unchanged manifest"), initial);
+
+        // 3. One required file satisfied, another still missing: returns true and shrinks manifest.
+        fs::write(mods_dir.join("req_a.jar"), req_a_bytes).expect("write req_a");
+        assert!(reconcile_required(dir).expect("reconcile partial"));
+        assert_eq!(
+            load(dir).expect("load shrunk manifest"),
+            vec![req_b.clone(), opt_c.clone()]
+        );
+
+        // 4. All required files satisfied (only optional file still missing): returns false and clears manifest.
+        fs::write(mods_dir.join("req_b.jar"), req_b_bytes).expect("write req_b");
+        assert!(!reconcile_required(dir).expect("reconcile only optional missing"));
+        assert!(
+            !exists(dir),
+            "manifest should be removed once no required files remain missing"
+        );
+
+        // 5. All required files already present from the start: returns false and removes manifest.
+        save(dir, std::slice::from_ref(&req_a)).expect("save satisfied manifest");
+        assert!(!reconcile_required(dir).expect("reconcile all satisfied"));
+        assert!(!exists(dir));
+    }
 }

@@ -58,3 +58,34 @@ impl CliContext {
         self.intro_shown.load(Ordering::Relaxed)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn mock_dirs() -> LauncherDirs {
+        LauncherDirs::with_paths(
+            PathBuf::from("/mock/config"),
+            PathBuf::from("/mock/data"),
+            PathBuf::from("/mock/cache"),
+        )
+    }
+
+    #[test]
+    fn test_cli_context_non_interactive_and_prompt_state() {
+        let ctx = CliContext::new(mock_dirs(), LauncherConfig::default(), true);
+        assert!(!ctx.interactive);
+        assert!(!ctx.has_intro());
+
+        // Calling outro helpers before any prompt is open should be a no-op.
+        ctx.finish_outro("done")
+            .expect("finish_outro without open prompt should succeed");
+        ctx.cancel_outro("cancelled")
+            .expect("cancel_outro without open prompt should succeed");
+        assert!(!ctx.has_intro());
+
+        ctx.mark_prompt_open();
+        assert!(ctx.has_intro());
+    }
+}

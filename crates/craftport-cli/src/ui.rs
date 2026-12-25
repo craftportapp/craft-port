@@ -77,3 +77,44 @@ pub fn print_warn(msg: &str) {
 pub fn print_err(msg: &str) {
     eprintln!("{}", format_err(msg));
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_format_kv_with_and_without_detail() {
+        let plain = format_kv("Instance", "Survival", None);
+        assert!(plain.contains("Instance:"));
+        assert!(plain.contains("Survival"));
+        assert!(!plain.contains('('));
+
+        let detailed = format_kv("Instance", "Survival", Some("1.21.4 · Fabric"));
+        assert!(detailed.contains("Instance:"));
+        assert!(detailed.contains("Survival"));
+        assert!(detailed.contains("(1.21.4 · Fabric)"));
+    }
+
+    #[test]
+    fn test_format_status_helpers_include_symbols_and_messages() {
+        let ok = format_ok("Minecraft started");
+        assert!(ok.contains('✓') && ok.contains("Minecraft started"));
+
+        let warn = format_warn("Fallback Java");
+        assert!(warn.contains('▲') && warn.contains("Fallback Java"));
+
+        let err = format_err("Launch failed");
+        assert!(err.contains('✗') && err.contains("Launch failed"));
+    }
+
+    #[test]
+    fn test_progress_styles_and_spinner_construct() {
+        let _ = spinner_style();
+        let _ = download_bar_style(true);
+        let _ = download_bar_style(false);
+
+        let pb = new_spinner("Loading...");
+        assert_eq!(pb.message(), "Loading...");
+        pb.finish_and_clear();
+    }
+}

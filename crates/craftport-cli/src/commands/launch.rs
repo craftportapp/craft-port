@@ -554,3 +554,151 @@ pub async fn run(ctx: &CliContext, args: &LaunchArgs) -> anyhow::Result<()> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use craftport_common::fs::TempDirGuard;
+    use craftport_core::{LauncherConfig, LauncherDirs};
+    use std::path::PathBuf;
+
+    fn non_interactive_ctx() -> CliContext {
+        let dirs = LauncherDirs::with_paths(
+            PathBuf::from("/mock/config"),
+            PathBuf::from("/mock/data"),
+            PathBuf::from("/mock/cache"),
+        );
+        CliContext::new(dirs, LauncherConfig::default(), true)
+    }
+
+    fn make_instance(base_dir: &std::path::Path, id: &str, name: &str) -> Instance {
+        Instance::new(id, name, "1.21.4", base_dir).expect("instance should construct")
+    }
+
+    #[test]
+    fn test_resolve_instance_matching_and_errors() {
+        let temp =
+            TempDirGuard::create_in_temp("cli_resolve_instance").expect("failed to create tempdir");
+        let versions_dir = temp.path().join("versions");
+
+        let inst_by_id = make_instance(&versions_dir, "alpha", "First Pack");
+        // Intentionally give a second instance the name "alpha" to verify ID takes precedence.
+        let inst_same_name_as_id = make_instance(&versions_dir, "beta", "alpha");
+        let inst_dup_a = make_instance(&versions_dir, "dup-1", "Shared Name");
+        let inst_dup_b = make_instance(&versions_dir, "dup-2", "shared name");
+
+        let mgr = InstanceManager {
+            versions_dir,
+            instances: vec![inst_by_id, inst_same_name_as_id, inst_dup_a, inst_dup_b],
+            config_dir: temp.path().join("config"),
+            ..Default::default()
+        };
+        let ctx = non_interactive_ctx();
+
+        // Missing query fails in non-interactive mode.
+        assert!(resolve_instance(&mgr, None, &ctx).is_err());
+
+        // Exact ID match takes precedence over another instance's name.
+        let resolved = resolve_instance(&mgr, Some("alpha"), &ctx).expect("should match by ID");
+        assert_eq!(resolved.id(), "alpha");
+
+        // Case-insensitive unique name match succeeds.
+        let by_name =
+            resolve_instance(&mgr, Some("first pack"), &ctx).expect("should match by name");
+        assert_eq!(by_name.id(), "alpha");
+
+        // Ambiguous name returns an error listing all candidate IDs.
+        let ambig_err = resolve_instance(&mgr, Some("SHARED NAME"), &ctx)
+            .expect_err("ambiguous instance name should fail")
+            .to_string();
+        assert!(
+            ambig_err.contains("dup-1") && ambig_err.contains("dup-2"),
+            "ambiguous error should list candidate IDs, got: {ambig_err}"
+        );
+
+        // Unknown query fails with the query string in the error.
+        let missing_err = resolve_instance(&mgr, Some("nonexistent"), &ctx)
+            .expect_err("unknown instance should fail")
+            .to_string();
+        assert!(
+            missing_err.contains("nonexistent"),
+            "not-found error should mention query, got: {missing_err}"
+        );
+    }
+
+    #[test]
+    fn test_resolve_account_matching_active_and_errors() {
+        let ctx = non_interactive_ctx();
+
+        // Empty store fails when no account is specified.
+        let empty_store = AccountStore::new();
+        assert!(resolve_account(&empty_store, None, &ctx).is_err());
+
+        // Store with accounts and an active account returns active account when query is None.
+        let mut store = AccountStore::new();
+        let steve = Account::new_offline("Steve").expect("valid offline account");
+        let alex = Account::new_offline("Alex").expect("valid offline account");
+        let ms_steve =
+            Account::new_microsoft("steve", "550e8400-e29b-41d4-a716-446655440000", None)
+                .expect("valid microsoft account");
+
+        let steve_uuid = steve.uuid;
+        let alex_uuid = alex.uuid;
+        let ms_steve_uuid = ms_steve.uuid;
+
+        store.add_account(steve);
+        store.add_account(alex);
+        store.add_account(ms_steve);
+        store
+            .set_active_account(alex_uuid)
+            .expect("should set active account");
+
+        let active = resolve_account(&store, None, &ctx).expect("should return active account");
+        assert_eq!(active.uuid, alex_uuid);
+
+        // Exact UUID match succeeds even when username is ambiguous.
+        let by_uuid = resolve_account(&store, Some(&ms_steve_uuid.to_string()), &ctx)
+            .expect("should match by UUID");
+        assert_eq!(by_uuid.uuid, ms_steve_uuid);
+
+        // Unique username matches case-insensitively.
+        let by_name = resolve_account(&store, Some("ALEX"), &ctx)
+            .expect("should match unique username case-insensitively");
+        assert_eq!(by_name.uuid, alex_uuid);
+
+        // Ambiguous username returns an error listing both UUIDs.
+        let ambig_err = resolve_account(&store, Some("Steve"), &ctx)
+            .expect_err("ambiguous username should fail")
+            .to_string();
+        assert!(
+            ambig_err.contains(&steve_uuid.to_string())
+                && ambig_err.contains(&ms_steve_uuid.to_string()),
+            "ambiguous error should list candidate UUIDs, got: {ambig_err}"
+        );
+
+        // Unknown query fails with query included.
+        let missing_err = resolve_account(&store, Some("Herobrine"), &ctx)
+            .expect_err("unknown account should fail")
+            .to_string();
+        assert!(
+            missing_err.contains("Herobrine"),
+            "not-found error should mention query, got: {missing_err}"
+        );
+
+        // Store with accounts but no active account fails in non-interactive mode when query is None.
+        let temp = TempDirGuard::create_in_temp("cli_resolve_account_no_active")
+            .expect("failed to create tempdir");
+        let accounts_file = temp.path().join("accounts.json");
+        std::fs::write(
+            &accounts_file,
+            format!(
+                r#"{{"accounts":[{{"uuid":"{alex_uuid}","username":"Alex","account_type":"offline"}}],"active_uuid":null}}"#
+            ),
+        )
+        .expect("should write accounts.json");
+        let no_active_store =
+            AccountStore::load_or_default(&accounts_file).expect("should load accounts.json");
+        assert!(no_active_store.active_account().is_none());
+        assert!(resolve_account(&no_active_store, None, &ctx).is_err());
+    }
+}
