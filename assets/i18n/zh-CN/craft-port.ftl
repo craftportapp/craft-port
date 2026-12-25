@@ -163,6 +163,8 @@ cli-interactive-prompt-action = 选择操作
 cli-launch-cancelled = 已取消启动
 # Source: Instance requires Java { $required }, but only Java { $found } was found. Continue anyway?
 cli-launch-confirm-java-fallback = 实例需要 Java { $required }，但仅找到 Java { $found }。仍要继续吗？
+# Source: This instance has missing required manual downloads. Launch anyway?
+cli-launch-confirm-manual-downloads = 此实例仍有必需的手动下载文件缺失。仍要继续启动吗？
 # Source: Minecraft exited with code { $code } (logs: { $logs })
 cli-launch-crashed-code = Minecraft 异常退出，退出码 { $code }（日志：{ $logs }）
 # Source: Minecraft was terminated by signal { $signal } (logs: { $logs })
@@ -183,6 +185,8 @@ cli-launch-error-instance-not-found = 未找到实例 '{ $query }'
 cli-launch-error-instance-required = 非交互模式下必须提供实例 ID 或名称
 # Source: Instance requires Java { $required }, but only Java { $found } was found (pass --allow-java-fallback to continue anyway)
 cli-launch-error-java-fallback = 实例需要 Java { $required }，但仅找到 Java { $found }（传入 --allow-java-fallback 可强制继续）
+# Source: This instance has missing required manual downloads (pass --bypass-manual to continue anyway)
+cli-launch-error-manual-downloads = 此实例仍有必需的手动下载文件缺失（传入 --bypass-manual 可强制继续）
 # Source: No accounts configured
 cli-launch-error-no-accounts = 尚未配置任何账户
 # Source: No instances found

@@ -76,4 +76,8 @@ pub struct LaunchArgs {
     /// Detach after spawning the game instead of waiting for it to exit
     #[arg(short, long)]
     pub detach: bool,
+
+    /// Launch even if required manual modpack downloads are still missing
+    #[arg(long)]
+    pub bypass_manual: bool,
 }

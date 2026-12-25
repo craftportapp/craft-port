@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 The Craft Port Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pub mod pipeline;
+
 use std::{
     collections::BTreeMap,
     fs::{self},
@@ -673,17 +675,21 @@ impl JavaSelection {
     }
 }
 
+pub fn required_java_major(metadata: &VersionMetadata) -> u32 {
+    let raw_required = metadata
+        .java_version
+        .as_ref()
+        .map_or(8, |j| j.major_version);
+    ManagedJavaVersion::from_required_major(raw_required)
+        .map_or(raw_required, ManagedJavaVersion::major)
+}
+
 pub fn select_java(
     instance: &Instance,
     global_config: &LauncherConfig,
     metadata: &VersionMetadata,
 ) -> Result<JavaSelection> {
-    let raw_required = metadata
-        .java_version
-        .as_ref()
-        .map_or(8, |j| j.major_version);
-    let required_major = ManagedJavaVersion::from_required_major(raw_required)
-        .map_or(raw_required, ManagedJavaVersion::major);
+    let required_major = required_java_major(metadata);
 
     debug!(
         "Resolving Java runtime for required major version: {}",

@@ -6,7 +6,7 @@ use std::str::FromStr;
 use crate::{
     CredentialStore,
     error::{AuthError, Result},
-    microsoft::MicrosoftAuth,
+    microsoft::{CLIENT_ID, MicrosoftAuth},
 };
 use md5::{Digest, Md5};
 use serde::{Deserialize, Serialize};
@@ -134,6 +134,35 @@ impl Account {
                 Ok(res.tokens.access_token)
             }
         }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthOutcome {
+    pub access_token: String,
+    pub profile_changed: bool,
+}
+
+pub async fn authenticate_account(
+    account: &mut Account,
+    client: &reqwest::Client,
+) -> Result<AuthOutcome> {
+    let old_username = account.username.clone();
+    let old_skin_url = account.skin_url.clone();
+    let access_token = account
+        .access_token(client, CLIENT_ID.resolve().as_deref())
+        .await?;
+
+    if old_username != account.username || old_skin_url != account.skin_url {
+        Ok(AuthOutcome {
+            access_token,
+            profile_changed: true,
+        })
+    } else {
+        Ok(AuthOutcome {
+            access_token,
+            profile_changed: false,
+        })
     }
 }
 

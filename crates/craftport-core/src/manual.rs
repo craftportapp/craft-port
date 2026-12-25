@@ -311,6 +311,24 @@ pub fn import_from_dir(
     import_files(instance_dir, pending, &candidates)
 }
 
+pub fn reconcile_required(game_dir: &Path) -> Result<bool> {
+    let files = load(game_dir)?;
+    let missing = find_missing(game_dir, &files)?;
+    let has_required = missing.iter().any(|f| f.required);
+
+    if !has_required {
+        if let Err(err) = clear(game_dir) {
+            warn!("Failed to clear manual downloads list: {err}");
+        }
+    } else if missing.len() < files.len()
+        && let Err(err) = save(game_dir, &missing)
+    {
+        warn!("Failed to update manual downloads list: {err}");
+    }
+
+    Ok(has_required)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

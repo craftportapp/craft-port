@@ -2,17 +2,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use anyhow::bail;
-use craftport_auth::{Account, AccountStore, AccountType, microsoft::CLIENT_ID};
+use craftport_auth::{Account, AccountStore, AccountType, account::authenticate_account};
 use craftport_core::{
     Instance, InstanceManager, ModLoader,
     crash::ExitReason,
-    launch::{self, GameProcess, JavaSelection, LaunchCommand},
-    native_libs::{NativeLibKind, SystemNativeLibs},
+    launch::{
+        self, GameProcess, JavaSelection, LaunchCommand,
+        pipeline::{self, LaunchWarning},
+    },
+    manual,
 };
 use craftport_i18n::{LocalizedResultExt, t};
-use craftport_minecraft::{AssetIndex, VersionMetadata, download, native_patch::NativePatchTable};
+use craftport_minecraft::{AssetIndex, VersionMetadata, download};
 use indicatif::ProgressBar;
-use tracing::{info, warn};
+use tracing::warn;
 use uuid::Uuid;
 
 use crate::{cli::LaunchArgs, commands::CliContext, ui};
@@ -180,40 +183,29 @@ async fn verify_and_download_assets(
     metadata: &VersionMetadata,
     pb: &ProgressBar,
 ) -> anyhow::Result<Option<AssetIndex>> {
-    if instance.config.skip_integrity_check {
-        return Ok(
-            match AssetIndex::load_local(&metadata.asset_index.id, &ctx.dirs.assets_dir()) {
-                Ok(asset_index) => Some(asset_index),
-                Err(err) => {
-                    warn!("Failed to load local asset index: {err}");
-                    None
-                }
-            },
-        );
+    if !instance.config.skip_integrity_check {
+        pb.set_message(t!(
+            "cli-launch-stage-checking-integrity",
+            "Checking file integrity..."
+        ));
     }
 
-    pb.set_message(t!(
-        "cli-launch-stage-checking-integrity",
-        "Checking file integrity..."
-    ));
-
-    let asset_index = AssetIndex::fetch_and_verify(
+    let plan = pipeline::plan_asset_sync(
+        instance,
+        metadata,
         &ctx.client,
-        &metadata.asset_index,
-        &ctx.dirs.assets_dir(),
+        &ctx.dirs,
         ctx.config.download_source,
     )
     .await
     .localize()?;
 
-    let tasks = instance.download_tasks(metadata, &asset_index, &ctx.dirs);
-    let tasks = instance.check_integrity(tasks);
-    if tasks.is_empty() {
-        return Ok(Some(asset_index));
+    if plan.is_empty() {
+        return Ok(plan.asset_index);
     }
 
-    let total_bytes: u64 = tasks.iter().map(|task| task.size).sum();
-    let total_files = tasks.len() as u64;
+    let total_bytes = plan.total_bytes();
+    let total_files = plan.pending_tasks.len() as u64;
     let has_bytes = total_bytes > 0;
 
     pb.reset();
@@ -242,7 +234,7 @@ async fn verify_and_download_assets(
     let download_result = download::download_all(
         &ctx.client,
         &ctx.bulk_client,
-        tasks,
+        plan.pending_tasks,
         ctx.config.download_source,
         ctx.config.max_concurrent_downloads,
         Some(tx),
@@ -258,7 +250,7 @@ async fn verify_and_download_assets(
 
     download_result.localize()?;
 
-    Ok(Some(asset_index))
+    Ok(plan.asset_index)
 }
 
 async fn prepare_and_spawn(
@@ -275,14 +267,11 @@ async fn prepare_and_spawn(
         "Authenticating account..."
     ));
 
-    let old_username = account.username.clone();
-    let old_skin_url = account.skin_url.clone();
-    let access_token = account
-        .access_token(&ctx.client, CLIENT_ID.resolve().as_deref())
+    let auth = authenticate_account(account, &ctx.client)
         .await
         .localize()?;
 
-    if (old_username != account.username || old_skin_url != account.skin_url)
+    if auth.profile_changed
         && let Some(stored) = store.account_mut(account.uuid)
     {
         stored.username = account.username.clone();
@@ -297,14 +286,15 @@ async fn prepare_and_spawn(
         "cli-launch-stage-loading-metadata",
         "Loading version metadata..."
     ));
-    let mut metadata = if instance.config.skip_integrity_check {
-        instance.load_metadata().localize()?
-    } else {
-        instance
-            .refresh_and_load_metadata(&ctx.client, &ctx.dirs, ctx.config.download_source)
-            .await
-            .localize()?
-    };
+
+    let mut metadata = pipeline::load_version_metadata(
+        instance,
+        &ctx.client,
+        &ctx.dirs,
+        ctx.config.download_source,
+    )
+    .await
+    .localize()?;
 
     // Select Java runtime and apply architecture native patches.
     pb.set_message(t!(
@@ -374,20 +364,7 @@ async fn prepare_and_spawn(
         java_detail.as_deref(),
     ));
 
-    if let Some(arch) = java.info.arch {
-        if let Some(table) = NativePatchTable::for_arch(arch).localize()? {
-            info!(
-                "Applying native library patch for {}",
-                arch.linux_platform_id()
-            );
-            metadata.apply_native_patch(table);
-        }
-    } else {
-        warn!(
-            "Failed to detect architecture for Java runtime at {}",
-            java.path.display()
-        );
-    }
+    pipeline::apply_java_native_patch(&mut metadata, &java).localize()?;
 
     // Verify integrity and download missing assets/libraries.
     let asset_index = verify_and_download_assets(ctx, instance, &metadata, pb).await?;
@@ -401,54 +378,31 @@ async fn prepare_and_spawn(
     let inst_clone = instance.clone();
     let dirs_clone = ctx.dirs.clone();
     let metadata_clone = metadata.clone();
-    let language = ctx.config.language;
-    let auto_lang = if instance.config.custom_settings {
-        instance
-            .config
-            .auto_game_language
-            .unwrap_or(ctx.config.auto_game_language)
-    } else {
-        ctx.config.auto_game_language
-    };
+    let config_clone = ctx.config.clone();
     let is_64bit = java.info.is_64bit;
-    let use_system_libs = LaunchCommand::should_use_system_native_libs(instance, &ctx.config);
 
-    let system_libs = tokio::task::spawn_blocking(
-        move || -> craftport_core::Result<Option<SystemNativeLibs>> {
-            inst_clone.prepare_runtime(&metadata_clone, asset_index.as_ref(), &dirs_clone)?;
-            if auto_lang && let Some(asset_index) = asset_index.as_ref() {
-                inst_clone.ensure_language(language, asset_index);
-            }
-
-            let libs = if use_system_libs {
-                let libs = SystemNativeLibs::detect(is_64bit);
-                libs.apply_lwjgl2_overrides(&inst_clone.natives_dir(), is_64bit);
-                Some(libs)
-            } else {
-                None
-            };
-
-            Ok(libs)
-        },
-    )
+    let warnings = tokio::task::spawn_blocking(move || {
+        pipeline::prepare_runtime_sync(
+            &inst_clone,
+            &config_clone,
+            &dirs_clone,
+            &metadata_clone,
+            asset_index.as_ref(),
+            is_64bit,
+        )
+    })
     .await?
     .localize()?;
 
-    let using_system_freetype = system_libs
-        .as_ref()
-        .is_some_and(|libs| libs.get(NativeLibKind::FreeType).is_some());
-    if !instance.config.disable_default_lwjgl
-        && !using_system_freetype
-        && let Some(version) = metadata.vulnerable_freetype_version()
-    {
-        warn!(
-            "Instance '{}' uses unpatched org.lwjgl:lwjgl-freetype ({version}); avoid untrusted server resource packs",
-            instance.id()
-        );
-        pb.println(ui::format_warn(&t!(
-            "launch-warning-vulnerable-freetype",
-            "This version uses an unpatched FreeType library; avoid untrusted server resource packs"
-        )));
+    for warning in warnings {
+        match warning {
+            LaunchWarning::VulnerableFreeType { .. } => {
+                pb.println(ui::format_warn(&t!(
+                    "launch-warning-vulnerable-freetype",
+                    "This version uses an unpatched FreeType library; avoid untrusted server resource packs"
+                )));
+            }
+        }
     }
 
     // Build and spawn the game process.
@@ -459,7 +413,7 @@ async fn prepare_and_spawn(
         &ctx.dirs,
         &metadata,
         account,
-        &access_token,
+        &auth.access_token,
         &java,
     )
     .localize()?;
@@ -470,9 +424,39 @@ async fn prepare_and_spawn(
 pub async fn run(ctx: &CliContext, args: &LaunchArgs) -> anyhow::Result<()> {
     let mgr = InstanceManager::load(ctx.dirs.versions_dir(), ctx.dirs.config_dir().to_path_buf())
         .localize()?;
+
     let mut store = AccountStore::load_or_default(&ctx.dirs.accounts_file()).localize()?;
 
     let mut instance = resolve_instance(&mgr, args.instance.as_deref(), ctx)?;
+
+    if !args.bypass_manual && manual::exists(instance.game_dir()) {
+        let dir = instance.game_dir().to_path_buf();
+        let has_required = tokio::task::spawn_blocking(move || manual::reconcile_required(&dir))
+            .await?
+            .localize()?;
+
+        if has_required {
+            if ctx.interactive {
+                ctx.mark_prompt_open();
+                let confirmed = cliclack::confirm(t!(
+                    "cli-launch-confirm-manual-downloads",
+                    "This instance has missing required manual downloads. Launch anyway?"
+                ))
+                .initial_value(false)
+                .interact()?;
+
+                if !confirmed {
+                    bail!(t!("cli-launch-cancelled", "Launch cancelled"));
+                }
+            } else {
+                bail!(t!(
+                    "cli-launch-error-manual-downloads",
+                    "This instance has missing required manual downloads (pass --bypass-manual to continue anyway)"
+                ));
+            }
+        }
+    }
+
     let mut account = resolve_account(&store, args.account.as_deref(), ctx)?;
 
     ctx.finish_outro(t!("cli-launch-stage-preparing", "Preparing launch..."))?;

@@ -8,18 +8,18 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use adw::prelude::*;
-use craftport_auth::microsoft::CLIENT_ID;
+use craftport_auth::account::authenticate_account;
 use craftport_auth::{Account, AccountStore, AccountType};
 use craftport_core::crash::{CrashContext, ExitReason};
-use craftport_core::java::ManagedJavaVersion;
-use craftport_core::launch::{JavaSelection, LaunchCommand};
+use craftport_core::launch::pipeline::LaunchWarning;
+use craftport_core::launch::{JavaSelection, LaunchCommand, pipeline, required_java_major};
 use craftport_core::manager::InstanceManager;
-use craftport_core::native_libs::{NativeLibKind, SystemNativeLibs};
+
 #[cfg(feature = "update-check")]
 use craftport_core::update::ReleaseInfo;
 use craftport_core::{CoreError, LauncherConfig, LauncherDirs, launch};
-use craftport_minecraft::native_patch::NativePatchTable;
-use craftport_minecraft::{AssetIndex, download};
+
+use craftport_minecraft::download;
 use gtk::prelude::*;
 use parking_lot::Mutex;
 use relm4::tokio::time::MissedTickBehavior;
@@ -289,10 +289,8 @@ impl HomePage {
 
         // Log in to obtain an access token.
         let _ = out.send(HomeCmdOutput::StageChanged(LaunchStage::Authenticating));
-        let old_username = account.username.clone();
-        let old_skin_url = account.skin_url.clone();
-        let access_token = account
-            .access_token(&client, CLIENT_ID.resolve().as_deref())
+
+        let auth = authenticate_account(&mut account, &client)
             .await
             .map_err(|e| match e {
                 craftport_auth::AuthError::RefreshTokenExpired => {
@@ -303,7 +301,7 @@ impl HomePage {
                 other => LaunchError::Other(other.to_i18n()),
             })?;
 
-        if old_username != account.username || old_skin_url != account.skin_url {
+        if auth.profile_changed {
             let _ = out.send(HomeCmdOutput::UpdateProfile {
                 uuid: account.uuid,
                 username: account.username.clone(),
@@ -311,40 +309,27 @@ impl HomePage {
             });
         }
 
-        // Load version metadata, updating the local copy if Mojang's version has changed
-        // Falls back to local cache when offline
-        // Skip refreshing metadata if `skip_integrity_check` is enabled.
         let _ = out.send(HomeCmdOutput::StageChanged(LaunchStage::LoadingMetadata));
-        let mut metadata = if instance.config.skip_integrity_check {
-            instance.load_metadata().map_err(|e| {
-                t!(
-                    "launch-error-metadata",
-                    "Failed to load version metadata: {e}",
-                    e = e
-                )
-            })?
-        } else {
-            instance
-                .refresh_and_load_metadata(&client, &dirs, global_config.download_source)
-                .await
-                .map_err(|e| {
-                    t!(
-                        "launch-error-metadata",
-                        "Failed to load version metadata: {e}",
-                        e = e
-                    )
-                })?
-        };
+
+        let mut metadata = pipeline::load_version_metadata(
+            &instance,
+            &client,
+            &dirs,
+            global_config.download_source,
+        )
+        .await
+        .map_err(|e| {
+            t!(
+                "launch-error-metadata",
+                "Failed to load version metadata: {e}",
+                e = e
+            )
+        })?;
 
         // Validate and select a matching Java runtime.
         let _ = out.send(HomeCmdOutput::StageChanged(LaunchStage::CheckingJava));
 
-        let raw_required = metadata
-            .java_version
-            .as_ref()
-            .map_or(8, |j| j.major_version);
-        let required_major = ManagedJavaVersion::from_required_major(raw_required)
-            .map_or(raw_required, ManagedJavaVersion::major);
+        let required_major = required_java_major(&metadata);
 
         let java = match launch::select_java(&instance, &global_config, &metadata) {
             Ok(JavaSelection::Matched(j)) => j,
@@ -377,58 +362,36 @@ impl HomePage {
             Err(e) => return Err(LaunchError::Other(e.to_i18n())),
         };
 
-        if let Some(arch) = java.info.arch {
-            if let Some(table) =
-                NativePatchTable::for_arch(arch).map_err(|e| LaunchError::Other(e.to_i18n()))?
-            {
-                info!(
-                    "Applying native library patch for {}",
-                    arch.linux_platform_id()
-                );
-                metadata.apply_native_patch(table);
-            }
-        } else {
-            warn!(
-                "Failed to detect architecture for Java runtime at {}",
-                java.path.display()
-            );
-        }
+        pipeline::apply_java_native_patch(&mut metadata, &java)
+            .map_err(|e| LaunchError::Other(e.to_i18n()))?;
 
         // Validate and concurrently compare all files (client.jar, libraries, assets).
         // Skip this stage if `skip_integrity_check` is enabled.
-
-        let asset_index: Option<AssetIndex> = if instance.config.skip_integrity_check {
-            match AssetIndex::load_local(&metadata.asset_index.id, &dirs.assets_dir()) {
-                Ok(asset_index) => Some(asset_index),
-                Err(err) => {
-                    warn!("Failed to load local asset index: {err}");
-                    None
-                }
-            }
-        } else {
+        if !instance.config.skip_integrity_check {
             let _ = out.send(HomeCmdOutput::StageChanged(LaunchStage::CheckingIntegrity));
+        }
 
-            let asset_index = AssetIndex::fetch_and_verify(
-                &client,
-                &metadata.asset_index,
-                &dirs.assets_dir(),
-                global_config.download_source,
+        let asset_sync = pipeline::plan_asset_sync(
+            &instance,
+            &metadata,
+            &client,
+            &dirs,
+            global_config.download_source,
+        )
+        .await
+        .map_err(|e| {
+            t!(
+                "launch-error-asset-index",
+                "Failed to verify asset index: {e}",
+                e = e
             )
-            .await
-            .map_err(|e| {
-                t!(
-                    "launch-error-asset-index",
-                    "Failed to verify asset index: {e}",
-                    e = e
-                )
-            })?;
+        })?;
 
-            let tasks = instance.download_tasks(&metadata, &asset_index, &dirs);
-            let tasks = instance.check_integrity(tasks);
+        if !asset_sync.is_empty() {
             download::download_all(
                 &client,
                 &bulk_client,
-                tasks,
+                asset_sync.pending_tasks,
                 global_config.download_source,
                 global_config.max_concurrent_downloads,
                 None,
@@ -441,83 +404,53 @@ impl HomePage {
                     e = e
                 )
             })?;
+        }
 
-            Some(asset_index)
-        };
+        let asset_index = asset_sync.asset_index;
 
         // Extract native libraries and prepare legacy asset mappings.
         let _ = out.send(HomeCmdOutput::StageChanged(LaunchStage::PreparingRuntime));
         let inst_clone = instance.clone();
         let dirs_clone = dirs.clone();
         let metadata_clone = metadata.clone();
-        let language = global_config.language;
-
-        let auto_lang = if instance.config.custom_settings {
-            instance
-                .config
-                .auto_game_language
-                .unwrap_or(global_config.auto_game_language)
-        } else {
-            global_config.auto_game_language
-        };
-
+        let config_clone = global_config.clone();
         let is_64bit = java.info.is_64bit;
+        let warnings =
+            tokio::task::spawn_blocking(move || -> craftport_core::Result<Vec<LaunchWarning>> {
+                pipeline::prepare_runtime_sync(
+                    &inst_clone,
+                    &config_clone,
+                    &dirs_clone,
+                    &metadata_clone,
+                    asset_index.as_ref(),
+                    is_64bit,
+                )
+            })
+            .await
+            .map_err(|e| {
+                t!(
+                    "launch-error-runtime-execution",
+                    "Runtime task execution error: {e}",
+                    e = e
+                )
+            })?
+            .map_err(|e| {
+                t!(
+                    "launch-error-prepare-runtime",
+                    "Failed to prepare runtime: {e}",
+                    e = e
+                )
+            })?;
 
-        let use_system_libs =
-            LaunchCommand::should_use_system_native_libs(&instance, &global_config);
-
-        let system_libs = tokio::task::spawn_blocking(
-            move || -> craftport_core::Result<Option<SystemNativeLibs>> {
-                inst_clone.prepare_runtime(&metadata_clone, asset_index.as_ref(), &dirs_clone)?;
-                if auto_lang && let Some(asset_index) = asset_index.as_ref() {
-                    inst_clone.ensure_language(language, asset_index);
+        for warning in warnings {
+            match warning {
+                LaunchWarning::VulnerableFreeType { .. } => {
+                    let _ = out.send(HomeCmdOutput::ShowToast(t!(
+                        "launch-warning-vulnerable-freetype",
+                        "This version uses an unpatched FreeType library; avoid untrusted server resource packs"
+                    )));
                 }
-
-                let libs = if use_system_libs {
-                    let libs = SystemNativeLibs::detect(is_64bit);
-                    libs.apply_lwjgl2_overrides(&inst_clone.natives_dir(), is_64bit);
-                    Some(libs)
-                } else {
-                    None
-                };
-
-                Ok(libs)
-            },
-        )
-        .await
-        .map_err(|e| {
-            t!(
-                "launch-error-runtime-execution",
-                "Runtime task execution error: {e}",
-                e = e
-            )
-        })?
-        .map_err(|e| {
-            t!(
-                "launch-error-prepare-runtime",
-                "Failed to prepare runtime: {e}",
-                e = e
-            )
-        })?;
-
-        // Check whether this version is vulnerable to Minecraft2Shell
-        // Check only when system libraries are not used; assume system libraries are safe by default
-        let using_system_freetype = system_libs
-            .as_ref()
-            .is_some_and(|libs| libs.get(NativeLibKind::FreeType).is_some());
-
-        if !instance.config.disable_default_lwjgl
-            && !using_system_freetype
-            && let Some(version) = metadata.vulnerable_freetype_version()
-        {
-            warn!(
-                "Instance '{}' uses unpatched org.lwjgl:lwjgl-freetype ({version}); avoid untrusted server resource packs",
-                instance.id()
-            );
-            let _ = out.send(HomeCmdOutput::ShowToast(t!(
-                "launch-warning-vulnerable-freetype",
-                "This version uses an unpatched FreeType library; avoid untrusted server resource packs"
-            )));
+            }
         }
 
         // Assemble the launch command and start the game process.
@@ -528,7 +461,7 @@ impl HomePage {
             &dirs,
             &metadata,
             &account,
-            &access_token,
+            &auth.access_token,
             &java,
         )
         .map_err(|e| {
@@ -652,22 +585,7 @@ impl HomePage {
 
             sender.oneshot_command(async move {
                 let check_res = tokio::task::spawn_blocking(move || -> Result<bool, String> {
-                    let files = craftport_core::manual::load(&dir).map_err(|e| e.to_i18n())?;
-                    let missing = craftport_core::manual::find_missing(&dir, &files)
-                        .map_err(|e| e.to_i18n())?;
-                    let has_required = missing.iter().any(|f| f.required);
-
-                    if !has_required {
-                        if let Err(err) = craftport_core::manual::clear(&dir) {
-                            warn!("Failed to clear manual downloads list: {err}");
-                        }
-                    } else if missing.len() < files.len()
-                        && let Err(err) = craftport_core::manual::save(&dir, &missing)
-                    {
-                        warn!("Failed to update manual downloads list: {err}");
-                    }
-
-                    Ok(has_required)
+                    craftport_core::manual::reconcile_required(&dir).map_err(|e| e.to_i18n())
                 })
                 .await;
 
