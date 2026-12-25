@@ -85,6 +85,7 @@ pub fn is_compatible_elf_so(path: &Path, arch: Option<Arch>, is_64bit: bool) -> 
 /// Reads the ELF file to determine the exact `PT_INTERP` dynamic linker path.
 pub fn read_elf_interp(reader: &mut (impl Read + Seek)) -> Option<String> {
     let mut header = [0u8; ELF64_EHDR_SIZE];
+    reader.seek(SeekFrom::Start(0)).ok()?;
     reader.read_exact(&mut header[..ELF32_EHDR_SIZE]).ok()?;
     if header[0..4] != ELF_MAGIC {
         return None;

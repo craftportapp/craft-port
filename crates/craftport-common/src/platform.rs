@@ -54,8 +54,14 @@ fn classify_ldd_output(stdout: &str, stderr: &str) -> Option<Libc> {
 }
 
 fn detect_libc_via_ldd() -> Option<Libc> {
-    let output = Command::new("ldd").arg("--version").output().ok()?;
+    let output = Command::new("ldd")
+        .env("LC_ALL", "C")
+        .arg("--version")
+        .output()
+        .ok()?;
     let stdout = String::from_utf8_lossy(&output.stdout);
+
+    // musl's `ldd --version` exits non-zero and prints version info to stderr.
     let stderr = String::from_utf8_lossy(&output.stderr);
     classify_ldd_output(&stdout, &stderr)
 }
