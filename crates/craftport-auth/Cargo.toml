@@ -21,3 +21,8 @@ rand = { workspace = true }
 
 [dev-dependencies]
 craftport-common = { workspace = true, features = ["test-util"] }
+
+[features]
+default = ["tls-native"]
+tls-native = ["craftport-common/tls-native"]
+tls-rustls = ["craftport-common/tls-rustls"]

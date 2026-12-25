@@ -23,4 +23,7 @@ tracing = { workspace = true }
 lru = { workspace = true }
 
 [features]
+default = ["tls-native"]
+tls-native = ["reqwest/native-tls"]
+tls-rustls = ["reqwest/rustls"]
 test-util = []
