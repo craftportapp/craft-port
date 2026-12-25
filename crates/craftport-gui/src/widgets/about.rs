@@ -136,6 +136,7 @@ mod tests {
             return false;
         }
 
+        let _gtk_lock = craftport_common::test_util::GTK_LOCK.lock();
         let exe = std::env::current_exe().expect("failed to resolve current test executable");
         let mut cmd = std::process::Command::new(exe);
         cmd.env(guard_env, "1")

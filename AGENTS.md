@@ -15,7 +15,7 @@ Even if forced to modify production code, modification is not allowed.
 ## 3. Testing Principles
 - **Hermetic & Deterministic:** Unit tests must be strictly isolated. Do not depend on the local environment, external asset files, network, or file systems. Mock external dependencies and use in-memory data instead.
   - If you write tests related to `reqwest::Client`, you must configure `.no_proxy()`.
-  - If you write tests involving `gtk::init`, they must run in a dedicated thread with concurrency disabled.
+  - If you write tests involving `gtk::init`, they must run in a dedicated thread with concurrency disabled and use `GTK_LOCK`.
   - If you write tests involving temporary files, you must use the project's existing `TempDirGuard`.
   - If you write tests involving temporary env, you must use the project's existing `TempEnv`.
   - If you write graphics-related tests, you must run them with `xvfb-run`; cutting corners or bypassing checks is strictly prohibited.

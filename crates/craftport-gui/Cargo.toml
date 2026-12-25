@@ -63,3 +63,6 @@ assets = [
     ["../../data/io.github.craftportapp.CraftPort.metainfo.xml", "usr/share/metainfo/", "644"],
     ["../../assets/icons/launcher.svg", "usr/share/icons/hicolor/scalable/apps/io.github.craftportapp.CraftPort.svg", "644"],
 ]
+
+[dev-dependencies]
+craftport-common = { workspace = true, features = ["test-util"] }

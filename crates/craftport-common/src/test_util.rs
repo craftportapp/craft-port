@@ -1,6 +1,11 @@
 // SPDX-FileCopyrightText: 2026 The Craft Port Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use parking_lot::Mutex;
+
+/// Prevent concurrent multi-threaded connections to the same Xvfb instance during `cargo test`.
+pub static GTK_LOCK: Mutex<()> = Mutex::new(());
+
 static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[must_use]

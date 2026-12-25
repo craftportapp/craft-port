@@ -1108,6 +1108,7 @@ mod tests {
     #[test]
     fn test_manual_page_helpers() {
         if std::env::var_os("CRAFTPORT_MANUAL_GTK_TEST_CHILD").is_none() {
+            let _gtk_lock = craftport_common::test_util::GTK_LOCK.lock();
             let exe = std::env::current_exe().expect("failed to resolve current test executable");
             let output = std::process::Command::new(exe)
                 .env("CRAFTPORT_MANUAL_GTK_TEST_CHILD", "1")
