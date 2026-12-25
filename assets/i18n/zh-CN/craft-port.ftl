@@ -91,6 +91,8 @@ app-toast-asset-download-started = 正在下载 { $name }
 app-toast-view-tasks = 查看任务
 # Source: The account with UUID '{ $uuid }' does not exist
 auth-error-account-not-found = UUID 为 '{ $uuid }' 的账户不存在
+# Source: Client ID is not set
+auth-error-client-id-not-set = 未设置客户端 ID
 # Source: Failed to find credential
 auth-error-credential-not-found = 未找到凭据
 # Source: Username cannot be empty
@@ -125,6 +127,8 @@ auth-error-token-request-failed = Microsoft OAuth 令牌请求失败（{ $status
 auth-error-url-parse = 解析 URL 失败：{ $arg0 }
 # Source: Uuid error: { $arg0 }
 auth-error-uuid = UUID 错误：{ $arg0 }
+# Source: Account UUID does not match the refreshed profile
+auth-error-uuid-mismatch = 账户 UUID 与刷新后的档案不匹配
 # Source: SHA-1 mismatch for '{ $target }': expected { $expected }, actual { $actual }
 cache-error-hash-mismatch = '{ $target }' 的 SHA-1 不匹配：期望 { $expected }，实际 { $actual }
 # Source: HTTP request failed: { $arg0 }
@@ -135,6 +139,86 @@ cache-error-io = 路径 '{ $path }' 处发生 I/O 错误：{ $source }
 cache-error-json = 解析 JSON 失败：{ $arg0 }
 # Source: System clock error: { $arg0 }
 cache-error-system-time = 系统时钟错误：{ $arg0 }
+# Source: Craft Port command-line interface
+cli-about = Craft Port 命令行界面
+# Source: Failed to initialize launcher configuration: { $err }
+cli-error-init-config = 初始化启动器配置失败：{ $err }
+# Source: Failed to initialize Tokio runtime: { $err }
+cli-error-init-runtime = 初始化 Tokio 运行时失败：{ $err }
+# Source: Run without arguments to launch the graphical interface.
+cli-help-integrated = 不带参数运行以启动图形界面。
+# Source: Run without a subcommand to open interactive mode.
+cli-help-standalone = 不带子命令运行以进入交互模式。
+# Source: Exit
+cli-interactive-action-exit = 退出
+# Source: Launch an instance
+cli-interactive-action-launch = 启动实例
+# Source: Interactive mode requires an interactive terminal
+cli-interactive-error-tty-required = 交互模式需要在交互式终端中运行
+# Source: Exited
+cli-interactive-outro = 已退出
+# Source: Select an action
+cli-interactive-prompt-action = 选择操作
+# Source: Launch cancelled
+cli-launch-cancelled = 已取消启动
+# Source: Instance requires Java { $required }, but only Java { $found } was found. Continue anyway?
+cli-launch-confirm-java-fallback = 实例需要 Java { $required }，但仅找到 Java { $found }。仍要继续吗？
+# Source: This instance has missing required manual downloads. Launch anyway?
+cli-launch-confirm-manual-downloads = 此实例仍有必需的手动下载文件缺失。仍要继续启动吗？
+# Source: Minecraft exited with code { $code } (logs: { $logs })
+cli-launch-crashed-code = Minecraft 异常退出，退出码 { $code }（日志：{ $logs }）
+# Source: Minecraft was terminated by signal { $signal } (logs: { $logs })
+cli-launch-crashed-signal = Minecraft 被信号 { $signal } 终止（日志：{ $logs }）
+# Source: Minecraft exited abnormally (logs: { $logs })
+cli-launch-crashed-unknown = Minecraft 异常退出（日志：{ $logs }）
+# Source: Multiple accounts match '{ $query }'; specify one of these UUIDs: { $uuids }
+cli-launch-error-account-ambiguous = 多个账户匹配 '{ $query }'，请指定以下 UUID 之一：{ $uuids }
+# Source: Account '{ $query }' not found
+cli-launch-error-account-not-found = 未找到账户 '{ $query }'
+# Source: No active account is selected; specify --account in non-interactive mode
+cli-launch-error-account-required = 未选择当前账户；非交互模式下请使用 --account 指定
+# Source: Multiple instances match '{ $query }'; specify one of these IDs: { $ids }
+cli-launch-error-instance-ambiguous = 多个实例匹配 '{ $query }'，请指定以下 ID 之一：{ $ids }
+# Source: Instance '{ $query }' not found
+cli-launch-error-instance-not-found = 未找到实例 '{ $query }'
+# Source: Instance ID or name is required in non-interactive mode
+cli-launch-error-instance-required = 非交互模式下必须提供实例 ID 或名称
+# Source: Instance requires Java { $required }, but only Java { $found } was found (pass --allow-java-fallback to continue anyway)
+cli-launch-error-java-fallback = 实例需要 Java { $required }，但仅找到 Java { $found }（传入 --allow-java-fallback 可强制继续）
+# Source: This instance has missing required manual downloads (pass --bypass-manual to continue anyway)
+cli-launch-error-manual-downloads = 此实例仍有必需的手动下载文件缺失（传入 --bypass-manual 可强制继续）
+# Source: No accounts configured
+cli-launch-error-no-accounts = 尚未配置任何账户
+# Source: No instances found
+cli-launch-error-no-instances = 未找到任何实例
+# Source: Minecraft exited cleanly
+cli-launch-exited = Minecraft 已正常退出
+# Source: Account
+cli-launch-label-account = 账户
+# Source: Instance
+cli-launch-label-instance = 实例
+# Source: Select an account
+cli-launch-prompt-account = 选择账户
+# Source: Select an instance
+cli-launch-prompt-instance = 选择实例
+# Source: Authenticating account...
+cli-launch-stage-authenticating = 正在验证账户...
+# Source: Checking file integrity...
+cli-launch-stage-checking-integrity = 正在校验文件完整性...
+# Source: Checking Java runtime...
+cli-launch-stage-checking-java = 正在检查 Java 运行时...
+# Source: Starting Minecraft...
+cli-launch-stage-launching = 正在启动 Minecraft...
+# Source: Loading version metadata...
+cli-launch-stage-loading-metadata = 正在加载版本元数据...
+# Source: Preparing launch...
+cli-launch-stage-preparing = 正在准备启动...
+# Source: Preparing runtime...
+cli-launch-stage-preparing-runtime = 正在准备运行环境...
+# Source: Minecraft started (PID { $pid })
+cli-launch-started = Minecraft 已启动（PID { $pid }）
+# Source: Required Java { $required }, falling back to Java { $found }
+cli-launch-warning-java-fallback = 需要 Java { $required }，已回退使用 Java { $found }
 # Source: Cache error: { $arg0 }
 core-error-cache = 缓存错误：{ $arg0 }
 # Source: Failed to parse configuration file: { $arg0 }
@@ -881,8 +965,6 @@ launch-error-account-not-select = 请先选择一个账户
 launch-error-asset-index = 验证资源索引失败：{ $e }
 # Source: Failed to build launch command: { $e }
 launch-error-build-command = 构建启动命令失败：{ $e }
-# Source: Client ID not set
-launch-error-client-id-empty = 未设置 Client ID
 # Source: Please select an instance first
 launch-error-instance-not-select = 请先选择一个实例
 # Source: Failed to load version metadata: { $e }
@@ -897,8 +979,6 @@ launch-error-runtime-execution = 运行时任务执行错误：{ $e }
 launch-error-save-configuration = 保存配置失败：{ $err }
 # Source: Failed to spawn game process: { $e }
 launch-error-spawn-process = 启动游戏进程失败：{ $e }
-# Source: UUIDs do not match
-launch-error-uuid-mismatch = UUID 不匹配
 # Source: Error waiting for instance "{ $name }": { $err }
 launch-error-wait-instance = 等待实例“{ $name }”时出错：{ $err }
 # Source: Cancel

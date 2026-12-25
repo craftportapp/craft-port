@@ -150,6 +150,16 @@ macro_rules! t {
     }};
 }
 
+pub trait LocalizedResultExt<T> {
+    fn localize(self) -> anyhow::Result<T>;
+}
+
+impl<T, E: LocalizeError> LocalizedResultExt<T> for Result<T, E> {
+    fn localize(self) -> anyhow::Result<T> {
+        self.map_err(|err| anyhow::anyhow!(err.to_i18n()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -404,5 +414,26 @@ mod tests {
         let text = "sample_string";
         let arg2 = (&&&I18nWrapper(&text)).to_i18n_arg();
         assert_eq!(arg2, "sample_string");
+    }
+
+    #[test]
+    fn test_localized_result_ext_localize() {
+        #[derive(Debug)]
+        struct MockLocalizedError(&'static str);
+
+        impl LocalizeError for MockLocalizedError {
+            fn to_i18n(&self) -> String {
+                format!("localized: {}", self.0)
+            }
+        }
+
+        let ok_res: Result<u32, MockLocalizedError> = Ok(42);
+        assert_eq!(ok_res.localize().expect("Ok should pass through"), 42);
+
+        let err_res: Result<u32, MockLocalizedError> = Err(MockLocalizedError("boom"));
+        let err = err_res
+            .localize()
+            .expect_err("Err should convert to anyhow::Error");
+        assert_eq!(err.to_string(), "localized: boom");
     }
 }

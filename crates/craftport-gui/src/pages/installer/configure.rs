@@ -359,6 +359,7 @@ mod tests {
         // Isolate GTK initialization in a single-test subprocess so it does not
         // collide with other tests calling `gtk::init()` on different libtest threads.
         if std::env::var_os("CRAFTPORT_CONFIGURE_GTK_TEST_CHILD").is_none() {
+            let _gtk_lock = craftport_common::test_util::GTK_LOCK.lock();
             let exe = std::env::current_exe().expect("failed to resolve current test executable");
             let output = std::process::Command::new(exe)
                 .env("CRAFTPORT_CONFIGURE_GTK_TEST_CHILD", "1")

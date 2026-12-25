@@ -68,6 +68,12 @@ pub enum AuthError {
 
     #[error("Failed to find credential")]
     CredentialNotFound,
+
+    #[error("Client ID is not set")]
+    ClientIdNotSet,
+
+    #[error("Account UUID does not match the refreshed profile")]
+    UuidMismatch,
 }
 
 pub type Result<T> = std::result::Result<T, AuthError>;

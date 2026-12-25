@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 The Craft Port Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pub mod pipeline;
+
 use std::{
     collections::BTreeMap,
     fs::{self},
@@ -619,6 +621,10 @@ impl LaunchCommand {
                 (tokio::process::Command::new(&self.java_path), None)
             };
 
+        // Prevent the game from exiting upon receiving SIGINT
+        #[cfg(unix)]
+        command.process_group(0);
+
         let child = command
             .current_dir(&self.game_dir)
             .envs(&self.env_vars)
@@ -669,17 +675,21 @@ impl JavaSelection {
     }
 }
 
+pub fn required_java_major(metadata: &VersionMetadata) -> u32 {
+    let raw_required = metadata
+        .java_version
+        .as_ref()
+        .map_or(8, |j| j.major_version);
+    ManagedJavaVersion::from_required_major(raw_required)
+        .map_or(raw_required, ManagedJavaVersion::major)
+}
+
 pub fn select_java(
     instance: &Instance,
     global_config: &LauncherConfig,
     metadata: &VersionMetadata,
 ) -> Result<JavaSelection> {
-    let raw_required = metadata
-        .java_version
-        .as_ref()
-        .map_or(8, |j| j.major_version);
-    let required_major = ManagedJavaVersion::from_required_major(raw_required)
-        .map_or(raw_required, ManagedJavaVersion::major);
+    let required_major = required_java_major(metadata);
 
     debug!(
         "Resolving Java runtime for required major version: {}",
@@ -2935,5 +2945,40 @@ mod tests {
             }
             other => panic!("expected CoreError::ProcessSpawn, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn test_required_java_major_defaults_maps_and_passes_through() {
+        // Missing java_version defaults to Java 8.
+        let no_java = mock_version_metadata("1.12.2", true, None);
+        assert_eq!(required_java_major(&no_java), 8);
+
+        // Managed LTS mappings: <=8 -> 8, 9..=17 -> 17, 18..=21 -> 21, 22..=25 -> 25.
+        assert_eq!(
+            required_java_major(&mock_version_metadata("1.16.5", false, Some(8))),
+            8
+        );
+        assert_eq!(
+            required_java_major(&mock_version_metadata("1.17.1", false, Some(16))),
+            17
+        );
+        assert_eq!(
+            required_java_major(&mock_version_metadata("1.20.4", false, Some(17))),
+            17
+        );
+        assert_eq!(
+            required_java_major(&mock_version_metadata("1.21", false, Some(21))),
+            21
+        );
+        assert_eq!(
+            required_java_major(&mock_version_metadata("1.22", false, Some(22))),
+            25
+        );
+
+        // Unmapped future major version falls back to raw required major.
+        assert_eq!(
+            required_java_major(&mock_version_metadata("2.0", false, Some(29))),
+            29
+        );
     }
 }

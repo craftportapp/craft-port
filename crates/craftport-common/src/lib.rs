@@ -6,6 +6,7 @@ pub mod cache;
 pub mod download;
 pub mod fs;
 pub mod hash;
+pub mod http;
 pub mod keyring;
 pub mod language;
 pub mod lwjgl;

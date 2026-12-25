@@ -108,6 +108,10 @@ fn register_icons() {
 }
 
 fn main() -> ExitCode {
+    if let Some(code) = craftport_cli::try_run_from_env(craftport_cli::EntryMode::IntegratedGui) {
+        return code;
+    }
+
     let dirs = match LauncherDirs::new() {
         Ok(dirs) => dirs,
         Err(err) => {

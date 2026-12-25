@@ -13,3 +13,4 @@ i18n-embed = { workspace = true }
 rust-embed = { workspace = true }
 unic-langid = { workspace = true }
 tracing = { workspace = true }
+anyhow = { workspace = true }

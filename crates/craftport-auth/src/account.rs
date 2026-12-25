@@ -3,7 +3,11 @@
 
 use std::str::FromStr;
 
-use crate::error::{AuthError, Result};
+use crate::{
+    CredentialStore,
+    error::{AuthError, Result},
+    microsoft::{CLIENT_ID, MicrosoftAuth},
+};
 use md5::{Digest, Md5};
 use serde::{Deserialize, Serialize};
 use tracing::debug;
@@ -89,6 +93,76 @@ impl Account {
         let digest: [u8; 16] = hasher.finalize().into();
 
         uuid::Builder::from_md5_bytes(digest).into_uuid()
+    }
+
+    // Get access_token; refresh if expired and update username and skin_url
+    pub async fn access_token(
+        &mut self,
+        client: &reqwest::Client,
+        client_id: Option<&str>,
+    ) -> Result<String> {
+        match self.account_type {
+            AccountType::Offline => Ok("0".to_string()),
+            AccountType::Microsoft => {
+                let tokens = CredentialStore::get(self.uuid).await?;
+                // Return directly if the token has not expired
+                if !tokens.is_expired() {
+                    return Ok(tokens.access_token);
+                }
+
+                let Some(client_id) = client_id else {
+                    return Err(AuthError::ClientIdNotSet);
+                };
+
+                let res = MicrosoftAuth::refresh(client, client_id, &tokens.refresh_token).await?;
+
+                if res.uuid.parse::<Uuid>().ok() != Some(self.uuid) {
+                    return Err(AuthError::UuidMismatch);
+                }
+
+                CredentialStore::set(self.uuid, &res.tokens).await?;
+
+                // Update username
+                if self.username != res.username {
+                    self.username = res.username;
+                }
+
+                if self.skin_url != res.skin_url {
+                    self.skin_url = res.skin_url;
+                }
+
+                Ok(res.tokens.access_token)
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthOutcome {
+    pub access_token: String,
+    pub profile_changed: bool,
+}
+
+pub async fn authenticate_account(
+    account: &mut Account,
+    client: &reqwest::Client,
+) -> Result<AuthOutcome> {
+    let old_username = account.username.clone();
+    let old_skin_url = account.skin_url.clone();
+    let access_token = account
+        .access_token(client, CLIENT_ID.resolve().as_deref())
+        .await?;
+
+    if old_username != account.username || old_skin_url != account.skin_url {
+        Ok(AuthOutcome {
+            access_token,
+            profile_changed: true,
+        })
+    } else {
+        Ok(AuthOutcome {
+            access_token,
+            profile_changed: false,
+        })
     }
 }
 
@@ -245,5 +319,34 @@ mod tests {
         let serialized = serde_json::to_string(&with_skin).unwrap();
         let deserialized: Account = serde_json::from_str(&serialized).unwrap();
         assert_eq!(deserialized, with_skin);
+    }
+
+    #[tokio::test]
+    async fn test_offline_access_token_and_authenticate_account() {
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("failed to build test HTTP client");
+        let mut account = Account::new_offline("Steve").expect("valid offline account");
+        let original = account.clone();
+
+        let token = account
+            .access_token(&client, None)
+            .await
+            .expect("offline access_token should succeed");
+        assert_eq!(token, "0");
+        assert_eq!(account, original);
+
+        let outcome = authenticate_account(&mut account, &client)
+            .await
+            .expect("offline authenticate_account should succeed");
+        assert_eq!(
+            outcome,
+            AuthOutcome {
+                access_token: "0".to_string(),
+                profile_changed: false,
+            }
+        );
+        assert_eq!(account, original);
     }
 }
