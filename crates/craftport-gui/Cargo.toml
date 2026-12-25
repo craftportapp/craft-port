@@ -9,6 +9,9 @@ homepage.workspace = true
 repository.workspace = true
 
 [features]
+default = ["tls-native"]
+tls-native = ["craftport-common/tls-native"]
+tls-rustls = ["craftport-common/tls-rustls"]
 update-check = ["craftport-core/update-check"]
 
 [[bin]]
