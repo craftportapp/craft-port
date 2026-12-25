@@ -4,6 +4,7 @@
 pub mod arch;
 pub mod cache;
 pub mod download;
+pub mod elf;
 pub mod fs;
 pub mod hash;
 pub mod http;

@@ -5,70 +5,15 @@ use std::{
     collections::{BTreeMap, HashSet},
     env,
     ffi::OsStr,
-    fs::{self, File},
-    io::Read,
+    fs,
     path::{Path, PathBuf},
 };
 
-use craftport_common::{arch::Arch, platform::Libc};
+use craftport_common::{arch::Arch, elf::is_compatible_elf_so, platform::Libc};
 use craftport_minecraft::VersionMetadata;
 use tracing::{debug, info, warn};
 
-const ELF_MAGIC: [u8; 4] = *b"\x7fELF";
-const ELFCLASS32: u8 = 1;
-const ELFCLASS64: u8 = 2;
-const ELFDATA2LSB: u8 = 1;
-const ET_DYN: u16 = 3;
-const EM_386: u16 = 3;
-const EM_ARM: u16 = 40;
-const EM_X86_64: u16 = 62;
-const EM_AARCH64: u16 = 183;
-
 const GCOMPAT_CANDIDATES: &[&str] = &["libgcompat.so.0", "libgcompat.so"];
-
-/// Directly inspect the 20-byte ELF header to determine if it is compatible.
-fn is_compatible_elf_so(path: &Path, arch: Option<Arch>, is_64bit: bool) -> bool {
-    let Ok(mut file) = File::open(path) else {
-        return false;
-    };
-
-    let mut header = [0u8; 20];
-    if file.read_exact(&mut header).is_err() {
-        return false;
-    }
-
-    // First 4-byte magic number \x7fELF
-    if header[0..4] != ELF_MAGIC {
-        return false;
-    }
-
-    // Byte 5 (EI_CLASS): 0x02 = 64-bit, 0x01 = 32-bit
-    let expected_class = if is_64bit { ELFCLASS64 } else { ELFCLASS32 };
-    if header[4] != expected_class {
-        return false;
-    }
-
-    // Byte 6 (EI_DATA): x86_64 & aarch64 = little-endian (0x01)
-    if header[5] != ELFDATA2LSB {
-        return false;
-    }
-
-    // Must be a shared object (ET_DYN) and match the target architecture
-    let e_type = u16::from_le_bytes([header[16], header[17]]);
-    if e_type != ET_DYN {
-        return false;
-    }
-
-    let e_machine = u16::from_le_bytes([header[18], header[19]]);
-    match (arch, is_64bit) {
-        (Some(Arch::X64), true) => e_machine == EM_X86_64,
-        (Some(Arch::X64), false) => e_machine == EM_386,
-        (Some(Arch::Aarch64), true) => e_machine == EM_AARCH64,
-        (Some(Arch::Aarch64), false) => e_machine == EM_ARM,
-
-        (None, _) => false,
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum NativeLibKind {
@@ -378,9 +323,17 @@ mod tests {
 
     use super::*;
 
+    const ELFCLASS32: u8 = 1;
+    const ELFCLASS64: u8 = 2;
+    const ELFDATA2LSB: u8 = 1;
+    const ET_DYN: u16 = 3;
+    const EM_386: u16 = 3;
+    const EM_X86_64: u16 = 62;
+    const EM_AARCH64: u16 = 183;
+
     fn make_elf_header(class: u8, data: u8, e_type: u16, e_machine: u16) -> [u8; 20] {
         let mut header = [0u8; 20];
-        header[0..4].copy_from_slice(&ELF_MAGIC);
+        header[0..4].copy_from_slice(b"\x7fELF");
         header[4] = class;
         header[5] = data;
         header[16..18].copy_from_slice(&e_type.to_le_bytes());
@@ -491,83 +444,6 @@ mod tests {
             &["libSDL3.so.0", "libSDL3.so"]
         );
         assert_eq!(NativeLibKind::Sdl3.maven_prefix(), "org.lwjgl:lwjgl-sdl:");
-    }
-
-    #[test]
-    fn test_is_compatible_elf_so() {
-        let temp = TempDirGuard::create_in_temp("native-libs-elf").expect("create temp dir");
-
-        let x86_64 = temp.path().join("x86_64.so");
-        let i386 = temp.path().join("i386.so");
-        let aarch64 = temp.path().join("aarch64.so");
-        let arm = temp.path().join("arm.so");
-
-        write_bytes(
-            &x86_64,
-            &make_elf_header(ELFCLASS64, ELFDATA2LSB, ET_DYN, EM_X86_64),
-        );
-        write_bytes(
-            &i386,
-            &make_elf_header(ELFCLASS32, ELFDATA2LSB, ET_DYN, EM_386),
-        );
-        write_bytes(
-            &aarch64,
-            &make_elf_header(ELFCLASS64, ELFDATA2LSB, ET_DYN, EM_AARCH64),
-        );
-        write_bytes(
-            &arm,
-            &make_elf_header(ELFCLASS32, ELFDATA2LSB, ET_DYN, EM_ARM),
-        );
-
-        // Matching architecture and bitness succeed
-        assert!(is_compatible_elf_so(&x86_64, Some(Arch::X64), true));
-        assert!(is_compatible_elf_so(&i386, Some(Arch::X64), false));
-        assert!(is_compatible_elf_so(&aarch64, Some(Arch::Aarch64), true));
-        assert!(is_compatible_elf_so(&arm, Some(Arch::Aarch64), false));
-
-        // Cross-architecture, bitness mismatch, and unknown arch fail
-        assert!(!is_compatible_elf_so(&x86_64, Some(Arch::X64), false));
-        assert!(!is_compatible_elf_so(&x86_64, Some(Arch::Aarch64), true));
-        assert!(!is_compatible_elf_so(&x86_64, None, true));
-        assert!(!is_compatible_elf_so(&i386, Some(Arch::X64), true));
-        assert!(!is_compatible_elf_so(&aarch64, Some(Arch::X64), true));
-        assert!(!is_compatible_elf_so(&arm, Some(Arch::Aarch64), true));
-
-        // Bad magic, big-endian, non-ET_DYN, truncated, and missing files fail
-        let bad_magic = temp.path().join("bad_magic.so");
-        write_bytes(&bad_magic, b"NOT_AN_ELF_BINARY_00");
-        assert!(!is_compatible_elf_so(&bad_magic, Some(Arch::X64), true));
-
-        let big_endian = temp.path().join("big_endian.so");
-        write_bytes(
-            &big_endian,
-            &make_elf_header(ELFCLASS64, 2, ET_DYN, EM_X86_64),
-        );
-        assert!(!is_compatible_elf_so(&big_endian, Some(Arch::X64), true));
-
-        let executable = temp.path().join("et_exec.so");
-        write_bytes(
-            &executable,
-            &make_elf_header(ELFCLASS64, ELFDATA2LSB, 2, EM_X86_64),
-        );
-        assert!(!is_compatible_elf_so(&executable, Some(Arch::X64), true));
-
-        let truncated = temp.path().join("truncated.so");
-        write_bytes(&truncated, b"\x7fELF\x02\x01");
-        assert!(!is_compatible_elf_so(&truncated, Some(Arch::X64), true));
-
-        let missing = temp.path().join("does_not_exist.so");
-        assert!(!is_compatible_elf_so(&missing, Some(Arch::X64), true));
-
-        // Symlink to valid ELF succeeds; broken symlink fails
-        let valid_link = temp.path().join("link_x86_64.so");
-        std::os::unix::fs::symlink(&x86_64, &valid_link).expect("create valid symlink");
-        assert!(is_compatible_elf_so(&valid_link, Some(Arch::X64), true));
-
-        let broken_link = temp.path().join("broken_link.so");
-        std::os::unix::fs::symlink(temp.path().join("gone.so"), &broken_link)
-            .expect("create broken symlink");
-        assert!(!is_compatible_elf_so(&broken_link, Some(Arch::X64), true));
     }
 
     #[test]
