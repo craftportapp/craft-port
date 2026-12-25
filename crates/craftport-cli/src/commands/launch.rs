@@ -119,6 +119,7 @@ fn resolve_account(
             ));
         }
 
+        // This cliclack::select might not be needed; keeping it here for now.
         ctx.mark_prompt_open();
         let mut prompt = cliclack::select(t!("cli-launch-prompt-account", "Select an account"))
             .filter_mode()
@@ -211,6 +212,7 @@ async fn verify_and_download_assets(
     pb.reset();
     pb.set_length(if has_bytes { total_bytes } else { total_files });
     pb.set_style(ui::download_bar_style(has_bytes));
+    pb.set_message(format!("0/{total_files}"));
 
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<download::DownloadProgress>();
 
@@ -322,13 +324,13 @@ async fn prepare_and_spawn(
         }) if ctx.interactive => {
             let confirmed = pb.suspend(|| {
                 cliclack::confirm(t!(
-    			"cli-launch-confirm-java-fallback",
-    			"Instance requires Java {required}, but only Java {found} was found. Continue anyway?",
-    			required = required_major,
-    			found = java.info.major_version
-                    ))
-                    .initial_value(false)
-                    .interact()
+                    "cli-launch-confirm-java-fallback",
+                    "Instance requires Java {required}, but only Java {found} was found. Continue anyway?",
+                    required = required_major,
+                    found = java.info.major_version
+                ))
+                .initial_value(false)
+                .interact()
             })?;
 
             if !confirmed {

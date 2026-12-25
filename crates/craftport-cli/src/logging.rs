@@ -44,11 +44,11 @@ pub fn init_logging(logs_dir: &Path, verbose: bool) -> Option<WorkerGuard> {
         }
     };
 
-    tracing_subscriber::registry()
+    let _ = tracing_subscriber::registry()
         .with(filter)
         .with(stderr_layer)
         .with(file_layer)
-        .init();
+        .try_init();
 
     guard
 }

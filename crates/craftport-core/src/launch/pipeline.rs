@@ -61,7 +61,9 @@ pub struct AssetSyncPlan {
 
 impl AssetSyncPlan {
     pub fn total_bytes(&self) -> u64 {
-        self.pending_tasks.iter().map(|task| task.size).sum()
+        self.pending_tasks
+            .iter()
+            .fold(0u64, |acc, task| acc.saturating_add(task.size))
     }
 
     pub fn is_empty(&self) -> bool {

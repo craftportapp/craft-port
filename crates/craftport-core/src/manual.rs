@@ -311,6 +311,8 @@ pub fn import_from_dir(
     import_files(instance_dir, pending, &candidates)
 }
 
+/// Computes and updates `manual_downloads.json` on disk
+/// removes the file if no manual downloads are required.
 pub fn reconcile_required(game_dir: &Path) -> Result<bool> {
     let files = load(game_dir)?;
     let missing = find_missing(game_dir, &files)?;
