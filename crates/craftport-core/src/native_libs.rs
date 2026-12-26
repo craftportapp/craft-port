@@ -316,10 +316,9 @@ mod tests {
     use std::ffi::OsString;
 
     use craftport_common::fs::TempDirGuard;
-    use craftport_minecraft::{
-        AssetIndexInfo, DownloadFile, Library, OsRule, Rule, RuleAction, VersionDownloads,
-        VersionMetadata, VersionType,
-    };
+    use craftport_common::test_util::write_bytes;
+    use craftport_minecraft::test_util::make_test_metadata;
+    use craftport_minecraft::{Library, OsRule, Rule, RuleAction, VersionMetadata};
 
     use super::*;
 
@@ -341,13 +340,6 @@ mod tests {
         header
     }
 
-    fn write_bytes(path: &Path, bytes: &[u8]) {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).expect("failed to create parent directory");
-        }
-        fs::write(path, bytes).expect("failed to write test file");
-    }
-
     fn mock_library(name: &str, rules: Option<Vec<Rule>>) -> Library {
         Library {
             name: name.to_string(),
@@ -362,31 +354,7 @@ mod tests {
     }
 
     fn mock_metadata(libraries: Vec<Library>) -> VersionMetadata {
-        VersionMetadata {
-            id: "1.21.4".to_string(),
-            version_type: VersionType::Release,
-            main_class: "net.minecraft.client.main.Main".to_string(),
-            minecraft_arguments: None,
-            arguments: None,
-            assets: Some("19".to_string()),
-            asset_index: AssetIndexInfo {
-                id: "19".to_string(),
-                sha1: "abc123".to_string(),
-                size: 100,
-                total_size: 200,
-                url: "https://example.com/assets.json".to_string(),
-            },
-            downloads: VersionDownloads {
-                client: DownloadFile {
-                    sha1: "def456".to_string(),
-                    size: 1000,
-                    url: "https://example.com/client.jar".to_string(),
-                },
-                server: None,
-            },
-            java_version: None,
-            libraries,
-        }
+        make_test_metadata(libraries)
     }
 
     #[test]

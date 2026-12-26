@@ -408,22 +408,7 @@ mod tests {
     use craftport_common::{fs::TempDirGuard, hash::sha1_hex};
 
     use super::*;
-
-    fn sample_info(host: ProjectHost, project_id: &str, title: &str) -> ModRemoteInfo {
-        ModRemoteInfo {
-            host,
-            project_id: project_id.to_string(),
-            version_id: format!("ver-{project_id}"),
-            title: title.to_string(),
-            description: Some(format!("Description for {title}")),
-            version_number: Some("1.0.0".to_string()),
-            icon_url: Some("https://example.com/icon.png".to_string()),
-            website_url: Some(format!("https://example.com/{project_id}")),
-            release_type: ReleaseType::Release,
-            date_published: "0".to_string(),
-            sha1: "13123".to_string(),
-        }
-    }
+    use crate::test_util::sample_mod_remote_info as sample_info;
 
     fn write_expired_cache(cache_dir: &Path, sha1: &str, data: Option<ModRemoteInfo>) {
         let entry = DiskCached {

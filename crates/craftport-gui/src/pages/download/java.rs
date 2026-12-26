@@ -350,20 +350,10 @@ impl SimpleComponent for JavaPage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use craftport_core::java::JavaInfo;
+    use craftport_core::test_util::mock_java_entry;
 
     fn mock_java(path: &str, major: u32, source: JavaSource) -> JavaInstallation {
-        JavaInstallation {
-            path: PathBuf::from(path),
-            info: JavaInfo {
-                version: format!("{major}.0.1"),
-                major_version: major,
-                vendor: Some("MockVendor".to_string()),
-                is_64bit: true,
-                arch: None,
-            },
-            source,
-        }
+        mock_java_entry(path, major, &format!("{major}.0.1"), source)
     }
 
     #[test]

@@ -269,16 +269,10 @@ where
 mod tests {
     use super::*;
     use craftport_common::fs::TempDirGuard;
+    use craftport_common::hash::sha1_hex;
     use craftport_common::test_util::test_http_client;
-    use sha1::{Digest, Sha1};
     use wiremock::matchers::{header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
-
-    fn calculate_sha1(bytes: &[u8]) -> String {
-        let mut hasher = Sha1::new();
-        hasher.update(bytes);
-        hex::encode(hasher.finalize())
-    }
 
     #[tokio::test]
     async fn test_download_all_empty_tasks() {
@@ -317,7 +311,7 @@ mod tests {
         let content = b"reused local content";
         std::fs::write(&dest, content).expect("failed to write test file");
 
-        let sha1 = calculate_sha1(content);
+        let sha1 = sha1_hex(content);
         let task = DownloadTask {
             name: "existing.txt".to_string(),
             url: "http://127.0.0.1:9/unused".to_string(),
@@ -337,7 +331,7 @@ mod tests {
             .expect("failed to create temp test dir");
         let dest = temp.path().join("sub").join("downloaded.bin");
         let payload = b"downloadable content for minecraft".to_vec();
-        let sha1 = calculate_sha1(&payload);
+        let sha1 = sha1_hex(&payload);
 
         let server = MockServer::start().await;
         Mock::given(method("GET"))
@@ -409,7 +403,7 @@ mod tests {
         let temp =
             TempDirGuard::create_in_temp("download_all").expect("failed to create temp test dir");
         let payload = b"shared payload".to_vec();
-        let sha1 = calculate_sha1(&payload);
+        let sha1 = sha1_hex(&payload);
 
         let server = MockServer::start().await;
         Mock::given(method("GET"))
@@ -479,7 +473,7 @@ mod tests {
             TempDirGuard::create_in_temp("retry_success").expect("failed to create temp test dir");
         let dest = temp.path().join("retry.bin");
         let payload = b"retry payload content".to_vec();
-        let sha1 = calculate_sha1(&payload);
+        let sha1 = sha1_hex(&payload);
 
         let server = MockServer::start().await;
         Mock::given(method("GET"))
@@ -519,7 +513,7 @@ mod tests {
             .expect("failed to create temp test dir");
         let dest = temp.path().join("exhausted.bin");
         let payload = b"unreachable content".to_vec();
-        let sha1 = calculate_sha1(&payload);
+        let sha1 = sha1_hex(&payload);
 
         // Always fail with HTTP 500 (exceeding MAX_RETRIES)
         let server = MockServer::start().await;
@@ -549,7 +543,7 @@ mod tests {
         let temp = TempDirGuard::create_in_temp("progress_download")
             .expect("failed to create temp test dir");
         let payload = vec![b'a'; 32 * 1024];
-        let sha1 = calculate_sha1(&payload);
+        let sha1 = sha1_hex(&payload);
 
         let server = MockServer::start().await;
         Mock::given(method("GET"))
@@ -619,7 +613,7 @@ mod tests {
         let temp =
             TempDirGuard::create_in_temp("route_by_size").expect("failed to create temp test dir");
         let payload = b"routing payload".to_vec();
-        let sha1 = calculate_sha1(&payload);
+        let sha1 = sha1_hex(&payload);
 
         let server = MockServer::start().await;
         let server_url = server.uri();
@@ -692,7 +686,7 @@ mod tests {
         let temp =
             TempDirGuard::create_in_temp("priority_order").expect("failed to create temp test dir");
         let payload = b"ordered payload".to_vec();
-        let sha1 = calculate_sha1(&payload);
+        let sha1 = sha1_hex(&payload);
 
         let server = MockServer::start().await;
         Mock::given(method("GET"))

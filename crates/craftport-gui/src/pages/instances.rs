@@ -317,8 +317,12 @@ mod tests {
     use super::*;
 
     fn make_instance(mod_loader: ModLoader, version_type: Option<VersionType>) -> Instance {
-        let mut instance = Instance::new("test-inst", "Test", "1.21.1", Path::new("/versions"))
-            .expect("should create in-memory instance");
+        let mut instance = craftport_core::test_util::make_test_instance(
+            "test-inst",
+            "Test",
+            "1.21.1",
+            Path::new("/versions"),
+        );
         instance.config.mod_loader = mod_loader;
         instance.config.version_type = version_type;
         instance

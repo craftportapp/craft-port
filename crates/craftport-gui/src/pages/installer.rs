@@ -786,10 +786,6 @@ mod tests {
             project_id: "12345".to_string(),
             name: "Sample 1.0.0".to_string(),
             version_number: "1.0.0".to_string(),
-            release_type: ReleaseType::Release,
-            game_versions: vec!["1.21.1".to_string()],
-            loaders: vec!["fabric".to_string()],
-            date_published: "2026-01-01T00:00:00Z".to_string(),
             downloads: 42,
             primary_file: with_file.then(|| AssetFile {
                 url: "https://example.com/sample.jar".to_string(),
@@ -798,7 +794,12 @@ mod tests {
                 sha1: None,
                 sha512: None,
             }),
-            dependencies: Vec::new(),
+            ..craftport_minecraft::test_util::sample_version(
+                "54321",
+                ReleaseType::Release,
+                &["1.21.1"],
+                &["fabric"],
+            )
         }
     }
 

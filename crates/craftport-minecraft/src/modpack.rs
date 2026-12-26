@@ -436,29 +436,8 @@ pub fn normalize_relative_path(raw: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::create_test_zip;
     use craftport_common::{fs::TempDirGuard, test_util::TempEnv};
-    use zip::ZipWriter;
-    use zip::write::SimpleFileOptions;
-
-    fn create_test_zip(path: &Path, entries: &[(&str, &[u8])]) {
-        let file = File::create(path).expect("failed to create zip file");
-        let mut zip = ZipWriter::new(file);
-        let options = SimpleFileOptions::default();
-
-        for (name, content) in entries {
-            if name.ends_with('/') {
-                zip.add_directory(*name, options)
-                    .expect("failed to add directory to zip");
-            } else {
-                zip.start_file(*name, options)
-                    .expect("failed to start zip file");
-                zip.write_all(content)
-                    .expect("failed to write zip file content");
-            }
-        }
-
-        zip.finish().expect("failed to finish zip");
-    }
 
     fn sample_index_json() -> &'static [u8] {
         br#"{

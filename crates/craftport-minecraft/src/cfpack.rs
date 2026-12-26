@@ -328,9 +328,8 @@ pub(crate) async fn resolve_files_with_base_url(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::{sample_mod_file, sample_mod_info};
     use craftport_common::test_util::TempEnv;
-
-    use crate::curseforge::FileHash;
 
     #[derive(Serialize, Deserialize)]
     struct TestDataResponse<T> {
@@ -351,60 +350,6 @@ mod tests {
             author: Some("  PackAuthor  ".to_string()),
             files,
             overrides: CFPACK_DEFAULT_OVERRIDES.to_string(),
-        }
-    }
-
-    fn sample_mod_info(id: u64, class_id: Option<u32>, name: &str) -> ModInfo {
-        ModInfo {
-            id,
-            class_id,
-            name: name.to_string(),
-            slug: name.to_ascii_lowercase().replace(' ', "-"),
-            summary: String::new(),
-            download_count: 100,
-            logo: None,
-            authors: Vec::new(),
-            categories: Vec::new(),
-            latest_files_indexes: Vec::new(),
-            allow_mod_distribution: Some(true),
-            links: None,
-        }
-    }
-
-    fn sample_mod_file(
-        id: u64,
-        mod_id: u64,
-        file_name: &str,
-        download_url: Option<&str>,
-        sha1: Option<&str>,
-    ) -> ModFile {
-        ModFile {
-            id,
-            mod_id,
-            display_name: file_name.to_string(),
-            file_name: file_name.to_string(),
-            release_type: 1,
-            file_date: "2026-01-01T00:00:00Z".to_string(),
-            file_length: 4096,
-            download_count: 50,
-            download_url: download_url.map(str::to_string),
-            game_versions: vec!["1.20.1".to_string()],
-            hashes: sha1
-                .map(|v| {
-                    vec![
-                        FileHash {
-                            value: "md5ignored".to_string(),
-                            algo: 2,
-                        },
-                        FileHash {
-                            value: v.to_string(),
-                            algo: 1,
-                        },
-                    ]
-                })
-                .unwrap_or_default(),
-            dependencies: Vec::new(),
-            file_fingerprint: 0,
         }
     }
 

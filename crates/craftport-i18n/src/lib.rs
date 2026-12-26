@@ -359,16 +359,17 @@ mod tests {
         assert!(multi_arg.contains("failed"));
     }
 
+    struct MockError(&'static str);
+
+    impl LocalizeError for MockError {
+        fn to_i18n(&self) -> String {
+            self.0.to_string()
+        }
+    }
+
     #[test]
     fn test_localize_error_ref_blanket_impl() {
-        struct MockError;
-        impl LocalizeError for MockError {
-            fn to_i18n(&self) -> String {
-                "Mocked in-memory error".to_string()
-            }
-        }
-
-        let err = MockError;
+        let err = MockError("Mocked in-memory error");
         let ref_err = &err;
         assert_eq!(ref_err.to_i18n(), "Mocked in-memory error");
         let ref_ref_err = &&err;
@@ -400,14 +401,7 @@ mod tests {
         #[allow(unused_imports)]
         use super::{I18nDisplayKind as _, I18nErrorKind as _, I18nPathKind as _};
 
-        struct MockError;
-        impl LocalizeError for MockError {
-            fn to_i18n(&self) -> String {
-                "Mocked error message".to_string()
-            }
-        }
-
-        let err = MockError;
+        let err = MockError("Mocked error message");
         let arg1 = (&&&I18nWrapper(&err)).to_i18n_arg();
         assert_eq!(arg1, "Mocked error message");
 

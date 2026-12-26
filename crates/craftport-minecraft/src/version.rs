@@ -641,6 +641,9 @@ impl VersionMetadata {
 mod tests {
     use super::*;
     use crate::rule::{OsRule, RuleAction};
+    use crate::test_util::{
+        create_test_zip, make_legacy_linux_native, make_modern_linux_native, make_test_metadata,
+    };
 
     #[test]
     fn test_string_or_vec_to_vec() {
@@ -747,28 +750,8 @@ mod tests {
 
         let metadata = VersionMetadata {
             id: "1.21".to_string(),
-            version_type: VersionType::Release,
-            main_class: "net.minecraft.client.main.Main".to_string(),
-            minecraft_arguments: None,
-            arguments: None,
             assets: Some("17".to_string()),
-            asset_index: AssetIndexInfo {
-                id: "17".to_string(),
-                sha1: "abc".to_string(),
-                size: 100,
-                total_size: 200,
-                url: "https://example.com/assets.json".to_string(),
-            },
-            downloads: VersionDownloads {
-                client: DownloadFile {
-                    sha1: "client_sha1".to_string(),
-                    size: 1000,
-                    url: "https://example.com/client.jar".to_string(),
-                },
-                server: None,
-            },
-            java_version: None,
-            libraries: vec![linux_lib.clone(), windows_lib, common_lib.clone()],
+            ..make_test_metadata(vec![linux_lib.clone(), windows_lib, common_lib.clone()])
         };
 
         let active = metadata.active_libraries();
@@ -781,9 +764,6 @@ mod tests {
     fn test_resolve_game_and_jvm_arguments() {
         let metadata_modern = VersionMetadata {
             id: "1.21".to_string(),
-            version_type: VersionType::Release,
-            main_class: "net.minecraft.client.main.Main".to_string(),
-            minecraft_arguments: None,
             arguments: Some(Arguments {
                 game: vec![
                     ArgumentEntry::Simple("--username".to_string()),
@@ -804,24 +784,7 @@ mod tests {
                     },
                 ],
             }),
-            assets: None,
-            asset_index: AssetIndexInfo {
-                id: "17".to_string(),
-                sha1: "abc".to_string(),
-                size: 100,
-                total_size: 200,
-                url: "https://example.com".to_string(),
-            },
-            downloads: VersionDownloads {
-                client: DownloadFile {
-                    sha1: "sha".to_string(),
-                    size: 10,
-                    url: "url".to_string(),
-                },
-                server: None,
-            },
-            java_version: None,
-            libraries: Vec::new(),
+            ..make_test_metadata(Vec::new())
         };
 
         assert_eq!(
@@ -832,30 +795,10 @@ mod tests {
 
         let metadata_legacy = VersionMetadata {
             id: "1.12.2".to_string(),
-            version_type: VersionType::Release,
-            main_class: "net.minecraft.client.main.Main".to_string(),
             minecraft_arguments: Some(
                 "--username ${auth_player_name} --version ${version_name}".to_string(),
             ),
-            arguments: None,
-            assets: None,
-            asset_index: AssetIndexInfo {
-                id: "1.12".to_string(),
-                sha1: "def".to_string(),
-                size: 50,
-                total_size: 100,
-                url: "https://example.com".to_string(),
-            },
-            downloads: VersionDownloads {
-                client: DownloadFile {
-                    sha1: "sha".to_string(),
-                    size: 10,
-                    url: "url".to_string(),
-                },
-                server: None,
-            },
-            java_version: None,
-            libraries: Vec::new(),
+            ..make_test_metadata(Vec::new())
         };
 
         assert_eq!(
@@ -939,19 +882,6 @@ mod tests {
     #[test]
     fn test_client_download_task() {
         let metadata = VersionMetadata {
-            id: "1.21.1".to_string(),
-            version_type: VersionType::Release,
-            main_class: "net.minecraft.client.main.Main".to_string(),
-            arguments: None,
-            minecraft_arguments: None,
-            assets: None,
-            asset_index: AssetIndexInfo {
-                id: "17".to_string(),
-                sha1: "abc".to_string(),
-                size: 10,
-                total_size: 20,
-                url: "https://example.com/asset".to_string(),
-            },
             downloads: VersionDownloads {
                 client: DownloadFile {
                     sha1: "abcdef0123456789".to_string(),
@@ -960,8 +890,7 @@ mod tests {
                 },
                 server: None,
             },
-            java_version: None,
-            libraries: Vec::new(),
+            ..make_test_metadata(Vec::new())
         };
 
         let versions_dir = Path::new("/mock/versions");
@@ -1095,37 +1024,13 @@ mod tests {
             extract: None,
         };
 
-        let metadata = VersionMetadata {
-            id: "1.21.1".to_string(),
-            version_type: VersionType::Release,
-            main_class: "net.minecraft.client.main.Main".to_string(),
-            arguments: None,
-            minecraft_arguments: None,
-            assets: None,
-            asset_index: AssetIndexInfo {
-                id: "17".to_string(),
-                sha1: "abc".to_string(),
-                size: 10,
-                total_size: 20,
-                url: "https://example.com/asset".to_string(),
-            },
-            downloads: VersionDownloads {
-                client: DownloadFile {
-                    sha1: "client_sha1".to_string(),
-                    size: 100,
-                    url: "https://example.com/client.jar".to_string(),
-                },
-                server: None,
-            },
-            java_version: None,
-            libraries: vec![
-                lib_standard,
-                lib_maven_fallback,
-                lib_native,
-                lib_duplicate,
-                lib_windows_only,
-            ],
-        };
+        let metadata = make_test_metadata(vec![
+            lib_standard,
+            lib_maven_fallback,
+            lib_native,
+            lib_duplicate,
+            lib_windows_only,
+        ]);
 
         let tasks = metadata.library_download_tasks(libraries_dir);
 
@@ -1389,37 +1294,13 @@ mod tests {
         // 5. Duplicate of lib_modern (should be deduplicated)
         let lib_modern_dup = lib_modern.clone();
 
-        let metadata = VersionMetadata {
-            id: "1.21.1".to_string(),
-            version_type: VersionType::Release,
-            main_class: "net.minecraft.client.main.Main".to_string(),
-            arguments: None,
-            minecraft_arguments: None,
-            assets: None,
-            asset_index: AssetIndexInfo {
-                id: "17".to_string(),
-                sha1: "abc".to_string(),
-                size: 10,
-                total_size: 20,
-                url: "https://example.com".to_string(),
-            },
-            downloads: VersionDownloads {
-                client: DownloadFile {
-                    sha1: "sha_client".to_string(),
-                    size: 1000,
-                    url: "https://example.com/client.jar".to_string(),
-                },
-                server: None,
-            },
-            java_version: None,
-            libraries: vec![
-                lib_legacy,
-                lib_modern,
-                lib_modern_fallback,
-                lib_windows,
-                lib_modern_dup,
-            ],
-        };
+        let metadata = make_test_metadata(vec![
+            lib_legacy,
+            lib_modern,
+            lib_modern_fallback,
+            lib_windows,
+            lib_modern_dup,
+        ]);
 
         let archives = metadata.native_archives(libraries_dir);
         assert_eq!(archives.len(), 3);
@@ -1544,31 +1425,7 @@ mod tests {
             size: None,
         };
 
-        let metadata = VersionMetadata {
-            id: "1.21.1".to_string(),
-            version_type: VersionType::Release,
-            main_class: "net.minecraft.client.main.Main".to_string(),
-            arguments: None,
-            minecraft_arguments: None,
-            assets: None,
-            asset_index: AssetIndexInfo {
-                id: "17".to_string(),
-                sha1: "abc".to_string(),
-                size: 10,
-                total_size: 20,
-                url: "https://example.com".to_string(),
-            },
-            downloads: VersionDownloads {
-                client: DownloadFile {
-                    sha1: "sha_client".to_string(),
-                    size: 1000,
-                    url: "https://example.com/client.jar".to_string(),
-                },
-                server: None,
-            },
-            java_version: None,
-            libraries: vec![lib1, lib2, lib_windows, lib_dup],
-        };
+        let metadata = make_test_metadata(vec![lib1, lib2, lib_windows, lib_dup]);
 
         let cp = metadata.classpath_entries(libraries_dir, "1.21.1", versions_dir, false);
         assert_eq!(
@@ -1584,8 +1441,6 @@ mod tests {
     #[test]
     fn test_extract_natives() {
         use craftport_common::fs::TempDirGuard;
-        use std::{fs::File, io::Write};
-        use zip::{ZipWriter, write::SimpleFileOptions};
 
         let temp = TempDirGuard::create_in_temp("extract_natives")
             .expect("failed to create temp test dir");
@@ -1600,59 +1455,12 @@ mod tests {
         std::fs::create_dir_all(&natives_dir).expect("failed to create natives dir");
 
         // Create a mock native jar
-        let file = File::create(&jar_path).expect("failed to create jar file");
-        let mut zip = ZipWriter::new(file);
-        let options = SimpleFileOptions::default();
-        zip.start_file("liblwjgl.so", options)
-            .expect("failed to add file to zip");
-        zip.write_all(b"ELF_NATIVE_CONTENT")
-            .expect("failed to write zip content");
-        zip.finish().expect("failed to finish zip");
+        create_test_zip(&jar_path, &[("liblwjgl.so", b"ELF_NATIVE_CONTENT")]);
 
-        let lib_native = Library {
-            name: "org.lwjgl:lwjgl:3.3.3:natives-linux".to_string(),
-            downloads: Some(LibraryDownloads {
-                artifact: Some(LibraryArtifact {
-                    path: Some(rel_jar_path.to_string()),
-                    sha1: "sha_native".to_string(),
-                    size: 100,
-                    url: "https://example.com".to_string(),
-                }),
-                classifiers: None,
-            }),
-            natives: None,
-            rules: None,
-            extract: None,
-            url: None,
-            sha1: None,
-            size: None,
-        };
+        let lib_native =
+            make_modern_linux_native("org.lwjgl:lwjgl:3.3.3:natives-linux", rel_jar_path);
 
-        let metadata = VersionMetadata {
-            id: "1.21.1".to_string(),
-            version_type: VersionType::Release,
-            main_class: "net.minecraft.client.main.Main".to_string(),
-            arguments: None,
-            minecraft_arguments: None,
-            assets: None,
-            asset_index: AssetIndexInfo {
-                id: "17".to_string(),
-                sha1: "abc".to_string(),
-                size: 10,
-                total_size: 20,
-                url: "https://example.com".to_string(),
-            },
-            downloads: VersionDownloads {
-                client: DownloadFile {
-                    sha1: "sha_client".to_string(),
-                    size: 1000,
-                    url: "https://example.com/client.jar".to_string(),
-                },
-                server: None,
-            },
-            java_version: None,
-            libraries: vec![lib_native],
-        };
+        let metadata = make_test_metadata(vec![lib_native]);
 
         metadata
             .extract_natives(&libraries_dir, &natives_dir, false)
@@ -1689,52 +1497,28 @@ mod tests {
             size: None,
         };
 
-        let metadata = VersionMetadata {
-            id: "1.21.1".to_string(),
-            version_type: VersionType::Release,
-            main_class: "net.minecraft.client.main.Main".to_string(),
-            arguments: None,
-            minecraft_arguments: None,
-            assets: None,
-            asset_index: AssetIndexInfo {
-                id: "17".to_string(),
-                sha1: "abc".to_string(),
-                size: 10,
-                total_size: 20,
-                url: "https://example.com".to_string(),
-            },
-            downloads: VersionDownloads {
-                client: DownloadFile {
-                    sha1: "sha_client".to_string(),
-                    size: 1000,
-                    url: "https://example.com/client.jar".to_string(),
-                },
-                server: None,
-            },
-            java_version: None,
-            libraries: vec![
-                make_lib(
-                    "com.mojang:authlib:6.0.55",
-                    "com/mojang/authlib/6.0.55/authlib-6.0.55.jar",
-                ),
-                make_lib(
-                    "org.lwjgl:lwjgl:3.3.3",
-                    "org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3.jar",
-                ),
-                make_lib(
-                    "org.lwjgl:lwjgl-glfw:3.3.3:natives-linux",
-                    "org/lwjgl/lwjgl-glfw/3.3.3/lwjgl-glfw-3.3.3-natives-linux.jar",
-                ),
-                make_lib(
-                    "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209",
-                    "org/lwjgl/lwjgl/lwjgl/2.9.4-nightly-20150209/lwjgl-2.9.4-nightly-20150209.jar",
-                ),
-                make_lib(
-                    "org.lwjgl.lwjgl:lwjgl_util:2.9.4-nightly-20150209",
-                    "org/lwjgl/lwjgl/lwjgl_util/2.9.4-nightly-20150209/lwjgl_util-2.9.4-nightly-20150209.jar",
-                ),
-            ],
-        };
+        let metadata = make_test_metadata(vec![
+            make_lib(
+                "com.mojang:authlib:6.0.55",
+                "com/mojang/authlib/6.0.55/authlib-6.0.55.jar",
+            ),
+            make_lib(
+                "org.lwjgl:lwjgl:3.3.3",
+                "org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3.jar",
+            ),
+            make_lib(
+                "org.lwjgl:lwjgl-glfw:3.3.3:natives-linux",
+                "org/lwjgl/lwjgl-glfw/3.3.3/lwjgl-glfw-3.3.3-natives-linux.jar",
+            ),
+            make_lib(
+                "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209",
+                "org/lwjgl/lwjgl/lwjgl/2.9.4-nightly-20150209/lwjgl-2.9.4-nightly-20150209.jar",
+            ),
+            make_lib(
+                "org.lwjgl.lwjgl:lwjgl_util:2.9.4-nightly-20150209",
+                "org/lwjgl/lwjgl/lwjgl_util/2.9.4-nightly-20150209/lwjgl_util-2.9.4-nightly-20150209.jar",
+            ),
+        ]);
 
         let cp_included = metadata.classpath_entries(libraries_dir, "1.21.1", versions_dir, false);
         assert_eq!(cp_included.len(), 6);
@@ -1752,8 +1536,6 @@ mod tests {
     #[test]
     fn test_extract_natives_exclude_lwjgl() {
         use craftport_common::fs::TempDirGuard;
-        use std::{fs::File, io::Write};
-        use zip::{ZipWriter, write::SimpleFileOptions};
 
         let temp = TempDirGuard::create_in_temp("extract_natives_exclude_lwjgl")
             .expect("failed to create temp test dir");
@@ -1764,12 +1546,7 @@ mod tests {
             if let Some(parent) = jar_path.parent() {
                 std::fs::create_dir_all(parent).expect("failed to create library parent dir");
             }
-            let file = File::create(&jar_path).expect("failed to create jar file");
-            let mut zip = ZipWriter::new(file);
-            zip.start_file(entry_name, SimpleFileOptions::default())
-                .expect("failed to start zip entry");
-            zip.write_all(content).expect("failed to write zip entry");
-            zip.finish().expect("failed to finish zip");
+            create_test_zip(&jar_path, &[(entry_name, content)]);
         };
 
         let lwjgl3_rel = "org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-linux.jar";
@@ -1826,35 +1603,11 @@ mod tests {
             size: None,
         };
 
-        let metadata = VersionMetadata {
-            id: "1.21.1".to_string(),
-            version_type: VersionType::Release,
-            main_class: "net.minecraft.client.main.Main".to_string(),
-            arguments: None,
-            minecraft_arguments: None,
-            assets: None,
-            asset_index: AssetIndexInfo {
-                id: "17".to_string(),
-                sha1: "abc".to_string(),
-                size: 10,
-                total_size: 20,
-                url: "https://example.com".to_string(),
-            },
-            downloads: VersionDownloads {
-                client: DownloadFile {
-                    sha1: "sha_client".to_string(),
-                    size: 1000,
-                    url: "https://example.com/client.jar".to_string(),
-                },
-                server: None,
-            },
-            java_version: None,
-            libraries: vec![
-                lib_lwjgl3,
-                make_classifier_lib("org.lwjgl.lwjgl:lwjgl-platform:2.9.4", lwjgl2_rel),
-                make_classifier_lib("net.java.jinput:jinput-platform:2.0.5", jinput_rel),
-            ],
-        };
+        let metadata = make_test_metadata(vec![
+            lib_lwjgl3,
+            make_classifier_lib("org.lwjgl.lwjgl:lwjgl-platform:2.9.4", lwjgl2_rel),
+            make_classifier_lib("net.java.jinput:jinput-platform:2.0.5", jinput_rel),
+        ]);
 
         // Excluding LWJGL skips both LWJGL 2 and LWJGL 3 natives while keeping non-LWJGL natives
         let excluded_dir = temp.path().join("natives_excluded");
@@ -1984,32 +1737,11 @@ mod tests {
     #[test]
     fn test_version_metadata_apply_patch() {
         let mut base_metadata = VersionMetadata {
-            id: "1.21.1".to_string(),
-            version_type: VersionType::Release,
-            main_class: "net.minecraft.client.main.Main".to_string(),
             arguments: Some(Arguments {
                 game: vec![ArgumentEntry::Simple("--username".to_string())],
                 jvm: vec![ArgumentEntry::Simple("-Xmx2G".to_string())],
             }),
-            minecraft_arguments: None,
-            assets: None,
-            asset_index: AssetIndexInfo {
-                id: "17".to_string(),
-                sha1: "abc".to_string(),
-                size: 10,
-                total_size: 20,
-                url: "https://example.com".to_string(),
-            },
-            downloads: VersionDownloads {
-                client: DownloadFile {
-                    sha1: "sha_client".to_string(),
-                    size: 1000,
-                    url: "https://example.com/client.jar".to_string(),
-                },
-                server: None,
-            },
-            java_version: None,
-            libraries: vec![Library {
+            ..make_test_metadata(vec![Library {
                 name: "com.mojang:authlib:6.0.55".to_string(),
                 downloads: None,
                 natives: None,
@@ -2018,7 +1750,7 @@ mod tests {
                 url: None,
                 sha1: None,
                 size: None,
-            }],
+            }])
         };
 
         let patch = VersionPatch {
@@ -2079,28 +1811,7 @@ mod tests {
         // Test apply patch when base has None arguments
         let mut base_no_args = VersionMetadata {
             id: "1.12.2".to_string(),
-            version_type: VersionType::Release,
-            main_class: "net.minecraft.client.main.Main".to_string(),
-            arguments: None,
-            minecraft_arguments: None,
-            assets: None,
-            asset_index: AssetIndexInfo {
-                id: "17".to_string(),
-                sha1: "abc".to_string(),
-                size: 10,
-                total_size: 20,
-                url: "https://example.com".to_string(),
-            },
-            downloads: VersionDownloads {
-                client: DownloadFile {
-                    sha1: "sha_client".to_string(),
-                    size: 1000,
-                    url: "https://example.com/client.jar".to_string(),
-                },
-                server: None,
-            },
-            java_version: None,
-            libraries: vec![],
+            ..make_test_metadata(vec![])
         };
         let patch_args = VersionPatch {
             id: "loader".to_string(),
@@ -2150,31 +1861,7 @@ mod tests {
             size: None,
         };
 
-        let metadata = VersionMetadata {
-            id: "1.21.1".to_string(),
-            version_type: VersionType::Release,
-            main_class: "net.minecraft.client.main.Main".to_string(),
-            arguments: None,
-            minecraft_arguments: None,
-            assets: None,
-            asset_index: AssetIndexInfo {
-                id: "17".to_string(),
-                sha1: "abc".to_string(),
-                size: 10,
-                total_size: 20,
-                url: "https://example.com".to_string(),
-            },
-            downloads: VersionDownloads {
-                client: DownloadFile {
-                    sha1: "sha_client".to_string(),
-                    size: 1000,
-                    url: "https://example.com/client.jar".to_string(),
-                },
-                server: None,
-            },
-            java_version: None,
-            libraries: vec![lib_old, lib_new],
-        };
+        let metadata = make_test_metadata(vec![lib_old, lib_new]);
 
         let cp = metadata.classpath_entries(libraries_dir, "1.21.1", versions_dir, false);
         assert_eq!(
@@ -2184,85 +1871,6 @@ mod tests {
                 versions_dir.join("1.21.1").join("1.21.1.jar"),
             ]
         );
-    }
-
-    fn make_test_metadata(libraries: Vec<Library>) -> VersionMetadata {
-        VersionMetadata {
-            id: "1.21.1".to_string(),
-            version_type: VersionType::Release,
-            main_class: "net.minecraft.client.main.Main".to_string(),
-            arguments: None,
-            minecraft_arguments: None,
-            assets: None,
-            asset_index: AssetIndexInfo {
-                id: "17".to_string(),
-                sha1: "abc".to_string(),
-                size: 10,
-                total_size: 20,
-                url: "https://example.com".to_string(),
-            },
-            downloads: VersionDownloads {
-                client: DownloadFile {
-                    sha1: "sha_client".to_string(),
-                    size: 1000,
-                    url: "https://example.com/client.jar".to_string(),
-                },
-                server: None,
-            },
-            java_version: None,
-            libraries,
-        }
-    }
-
-    fn make_modern_linux_native(name: &str, path: &str) -> Library {
-        Library {
-            name: name.to_string(),
-            downloads: Some(LibraryDownloads {
-                artifact: Some(LibraryArtifact {
-                    path: Some(path.to_string()),
-                    sha1: "sha_dummy".to_string(),
-                    size: 100,
-                    url: "https://example.com/native.jar".to_string(),
-                }),
-                classifiers: None,
-            }),
-            natives: None,
-            rules: None,
-            extract: None,
-            url: None,
-            sha1: None,
-            size: None,
-        }
-    }
-
-    fn make_legacy_linux_native(name: &str, path: &str) -> Library {
-        let mut natives = HashMap::new();
-        natives.insert("linux".to_string(), "natives-linux".to_string());
-
-        let mut classifiers = HashMap::new();
-        classifiers.insert(
-            "natives-linux".to_string(),
-            LibraryArtifact {
-                path: Some(path.to_string()),
-                sha1: "sha_dummy".to_string(),
-                size: 100,
-                url: "https://example.com/native.jar".to_string(),
-            },
-        );
-
-        Library {
-            name: name.to_string(),
-            downloads: Some(LibraryDownloads {
-                artifact: None,
-                classifiers: Some(classifiers),
-            }),
-            natives: Some(natives),
-            rules: None,
-            extract: None,
-            url: None,
-            sha1: None,
-            size: None,
-        }
     }
 
     #[test]

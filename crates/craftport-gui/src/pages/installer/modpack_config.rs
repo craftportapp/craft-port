@@ -648,15 +648,9 @@ mod tests {
 
     fn sample_asset_version(release_type: ReleaseType, with_file: bool) -> AssetVersion {
         AssetVersion {
-            host: ProjectHost::Modrinth,
-            id: "ver-1".to_string(),
             project_id: "pack-1".to_string(),
             name: "Pack 1.0.0".to_string(),
             version_number: "1.0.0".to_string(),
-            release_type,
-            game_versions: vec!["1.20.1".to_string(), "1.20.2".to_string()],
-            loaders: vec!["fabric".to_string(), "quilt".to_string()],
-            date_published: "2026-01-01T00:00:00Z".to_string(),
             downloads: 50,
             primary_file: with_file.then(|| AssetFile {
                 url: "https://cdn.modrinth.com/pack.mrpack".to_string(),
@@ -665,7 +659,12 @@ mod tests {
                 sha1: Some("abc".to_string()),
                 sha512: None,
             }),
-            dependencies: Vec::new(),
+            ..craftport_minecraft::test_util::sample_version(
+                "ver-1",
+                release_type,
+                &["1.20.1", "1.20.2"],
+                &["fabric", "quilt"],
+            )
         }
     }
 
@@ -695,33 +694,10 @@ mod tests {
 
     #[test]
     fn test_modpack_page_logic() {
-        // Isolate GTK initialization in a single-test subprocess so it does not
-        // collide with other tests calling `gtk::init()` on different libtest threads.
-        if std::env::var_os("CRAFTPORT_MODPACK_GTK_TEST_CHILD").is_none() {
-            let _gtk_lock = craftport_common::test_util::GTK_LOCK.lock();
-            let exe = std::env::current_exe().expect("failed to resolve current test executable");
-            let output = std::process::Command::new(exe)
-                .env("CRAFTPORT_MODPACK_GTK_TEST_CHILD", "1")
-                .args([
-                    "--exact",
-                    "pages::installer::modpack_config::tests::test_modpack_page_logic",
-                    "--test-threads=1",
-                    "--nocapture",
-                ])
-                .output()
-                .expect("failed to spawn isolated GTK test subprocess");
-
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            assert!(
-                output.status.success(),
-                "isolated GTK test subprocess failed (status: {:?}):\nstdout:\n{stdout}\nstderr:\n{stderr}",
-                output.status,
-            );
-            assert!(
-                stdout.contains("1 passed;"),
-                "expected isolated subprocess to execute test_modpack_page_logic, got stdout:\n{stdout}",
-            );
+        if craftport_common::test_util::run_in_gtk_subprocess(
+            "pages::installer::modpack_config::tests::test_modpack_page_logic",
+            "CRAFTPORT_MODPACK_GTK_TEST_CHILD",
+        ) {
             return;
         }
 

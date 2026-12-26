@@ -2283,14 +2283,10 @@ impl Component for ModsPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use craftport_common::test_util::strip_bidi_isolates;
     use craftport_core::CoreError;
-    use craftport_minecraft::{ProjectHost, ReleaseType};
-
-    fn strip_bidi_isolates(text: &str) -> String {
-        text.chars()
-            .filter(|&c| c != '\u{2068}' && c != '\u{2069}')
-            .collect()
-    }
+    use craftport_core::test_util::sample_mod_remote_info;
+    use craftport_minecraft::ProjectHost;
 
     fn sample_entry(file_name: &str, display_name: &str, enabled: bool) -> ModEntry {
         let jar_name = if file_name.to_ascii_lowercase().ends_with(".disabled") {
@@ -2310,17 +2306,10 @@ mod tests {
 
     fn sample_remote_info(title: &str) -> ModRemoteInfo {
         ModRemoteInfo {
-            host: ProjectHost::Modrinth,
-            project_id: "proj-1".to_string(),
             version_id: "ver-1".to_string(),
-            title: title.to_string(),
             description: Some("Sample description".to_string()),
-            version_number: Some("1.0.0".to_string()),
-            icon_url: Some("https://example.com/icon.png".to_string()),
             website_url: Some("https://example.com/mod".to_string()),
-            release_type: ReleaseType::Release,
-            date_published: "0".to_string(),
-            sha1: "13123".to_string(),
+            ..sample_mod_remote_info(ProjectHost::Modrinth, "proj-1", title)
         }
     }
 

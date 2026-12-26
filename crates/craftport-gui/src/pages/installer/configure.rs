@@ -356,33 +356,10 @@ mod tests {
 
     #[test]
     fn test_configure_page_logic() {
-        // Isolate GTK initialization in a single-test subprocess so it does not
-        // collide with other tests calling `gtk::init()` on different libtest threads.
-        if std::env::var_os("CRAFTPORT_CONFIGURE_GTK_TEST_CHILD").is_none() {
-            let _gtk_lock = craftport_common::test_util::GTK_LOCK.lock();
-            let exe = std::env::current_exe().expect("failed to resolve current test executable");
-            let output = std::process::Command::new(exe)
-                .env("CRAFTPORT_CONFIGURE_GTK_TEST_CHILD", "1")
-                .args([
-                    "--exact",
-                    "pages::installer::configure::tests::test_configure_page_logic",
-                    "--test-threads=1",
-                    "--nocapture",
-                ])
-                .output()
-                .expect("failed to spawn isolated GTK test subprocess");
-
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            assert!(
-                output.status.success(),
-                "isolated GTK test subprocess failed (status: {:?}):\nstdout:\n{stdout}\nstderr:\n{stderr}",
-                output.status,
-            );
-            assert!(
-                stdout.contains("1 passed;"),
-                "expected isolated subprocess to execute test_configure_page_logic, got stdout:\n{stdout}",
-            );
+        if craftport_common::test_util::run_in_gtk_subprocess(
+            "pages::installer::configure::tests::test_configure_page_logic",
+            "CRAFTPORT_CONFIGURE_GTK_TEST_CHILD",
+        ) {
             return;
         }
 

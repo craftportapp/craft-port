@@ -108,14 +108,12 @@ fn build_debug_info(dirs: &LauncherDirs) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
+    use craftport_common::test_util::run_in_gtk_subprocess_with_env;
+    use craftport_core::test_util::mock_dirs_in;
+    use std::path::Path;
 
     fn mock_dirs() -> LauncherDirs {
-        LauncherDirs::with_paths(
-            PathBuf::from("/virtual/config"),
-            PathBuf::from("/virtual/data"),
-            PathBuf::from("/virtual/cache"),
-        )
+        mock_dirs_in(Path::new("/virtual"))
     }
 
     enum SessionEnv<'a> {
@@ -132,43 +130,18 @@ mod tests {
         guard_env: &str,
         session_env: SessionEnv<'_>,
     ) -> bool {
-        if std::env::var_os(guard_env).is_some() {
-            return false;
-        }
-
-        let _gtk_lock = craftport_common::test_util::GTK_LOCK.lock();
-        let exe = std::env::current_exe().expect("failed to resolve current test executable");
-        let mut cmd = std::process::Command::new(exe);
-        cmd.env(guard_env, "1")
-            .args(["--exact", test_name, "--test-threads=1", "--nocapture"]);
-
         match session_env {
-            SessionEnv::Inherit => {}
-            SessionEnv::Set(value) => {
-                cmd.env("XDG_SESSION_TYPE", value);
-            }
+            SessionEnv::Inherit => run_in_gtk_subprocess_with_env(test_name, guard_env, &[], &[]),
+            SessionEnv::Set(value) => run_in_gtk_subprocess_with_env(
+                test_name,
+                guard_env,
+                &[("XDG_SESSION_TYPE", value)],
+                &[],
+            ),
             SessionEnv::Unset => {
-                cmd.env_remove("XDG_SESSION_TYPE");
+                run_in_gtk_subprocess_with_env(test_name, guard_env, &[], &["XDG_SESSION_TYPE"])
             }
         }
-
-        let output = cmd
-            .output()
-            .expect("failed to spawn isolated about debug info test subprocess");
-
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            output.status.success(),
-            "isolated test subprocess failed (status: {:?}):\nstdout:\n{stdout}\nstderr:\n{stderr}",
-            output.status,
-        );
-        assert!(
-            stdout.contains("1 passed;"),
-            "expected isolated subprocess to execute '{test_name}', got stdout:\n{stdout}",
-        );
-
-        true
     }
 
     #[test]

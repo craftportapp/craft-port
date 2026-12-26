@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 The Craft Port Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use std::{io::Write, path::Path, time::SystemTime};
+
 use parking_lot::Mutex;
 
 /// Prevent concurrent multi-threaded connections to the same Xvfb instance during `cargo test`.
@@ -74,6 +76,93 @@ pub fn test_tokio_runtime() -> tokio::runtime::Runtime {
         .enable_all()
         .build()
         .expect("failed to build test tokio runtime")
+}
+
+pub fn run_in_isolated_subprocess_with_env(
+    test_name: &str,
+    guard_env: &str,
+    set_env: &[(&str, &str)],
+    remove_env: &[&str],
+) -> Option<std::process::Output> {
+    if std::env::var_os(guard_env).is_some() {
+        return None;
+    }
+
+    let exe = std::env::current_exe().expect("failed to resolve current test executable");
+    let mut cmd = std::process::Command::new(exe);
+
+    for &key in remove_env {
+        cmd.env_remove(key);
+    }
+    cmd.env(guard_env, "1");
+    for &(key, val) in set_env {
+        cmd.env(key, val);
+    }
+
+    let output = cmd
+        .args(["--exact", test_name, "--test-threads=1", "--nocapture"])
+        .output()
+        .expect("failed to spawn isolated test subprocess");
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "isolated test subprocess failed (status: {:?}):\nstdout:\n{stdout}\nstderr:\n{stderr}",
+        output.status,
+    );
+    assert!(
+        stdout.contains("1 passed;"),
+        "expected isolated subprocess to execute '{test_name}', got stdout:\n{stdout}",
+    );
+
+    Some(output)
+}
+
+pub fn run_in_gtk_subprocess_with_env(
+    test_name: &str,
+    guard_env: &str,
+    set_env: &[(&str, &str)],
+    remove_env: &[&str],
+) -> bool {
+    if std::env::var_os(guard_env).is_some() {
+        return false;
+    }
+    let _gtk_lock = GTK_LOCK.lock();
+
+    run_in_isolated_subprocess_with_env(test_name, guard_env, set_env, remove_env).is_some()
+}
+pub fn run_in_gtk_subprocess(test_name: &str, guard_env: &str) -> bool {
+    run_in_gtk_subprocess_with_env(test_name, guard_env, &[], &[])
+}
+
+pub fn run_in_isolated_subprocess(
+    test_name: &str,
+    guard_env: &str,
+) -> Option<std::process::Output> {
+    run_in_isolated_subprocess_with_env(test_name, guard_env, &[], &[])
+}
+
+pub fn write_bytes(path: &Path, bytes: &[u8]) {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).expect("failed to create parent directory");
+    }
+    std::fs::write(path, bytes).expect("failed to write test file");
+}
+
+pub fn write_file_with_mtime(path: &Path, content: &[u8], mtime: SystemTime) {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).expect("failed to create parent directory");
+    }
+    let mut file = std::fs::File::create(path).expect("failed to create test file");
+    file.write_all(content).expect("failed to write test file");
+    file.set_modified(mtime).expect("failed to set file mtime");
+}
+
+pub fn strip_bidi_isolates(s: &str) -> String {
+    s.chars()
+        .filter(|&c| c != '\u{2068}' && c != '\u{2069}')
+        .collect()
 }
 
 #[cfg(test)]

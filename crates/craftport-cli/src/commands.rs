@@ -62,15 +62,7 @@ impl CliContext {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
-
-    fn mock_dirs() -> LauncherDirs {
-        LauncherDirs::with_paths(
-            PathBuf::from("/mock/config"),
-            PathBuf::from("/mock/data"),
-            PathBuf::from("/mock/cache"),
-        )
-    }
+    use craftport_core::test_util::mock_dirs;
 
     #[test]
     fn test_cli_context_non_interactive_and_prompt_state() {

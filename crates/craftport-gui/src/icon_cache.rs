@@ -305,8 +305,11 @@ impl IconCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::sample_png_bytes;
     use craftport_common::fs::TempDirGuard;
-    use craftport_common::test_util::{test_http_client, test_tokio_runtime};
+    use craftport_common::test_util::{
+        test_http_client, test_tokio_runtime, write_file_with_mtime,
+    };
     use gtk::gdk::prelude::TextureExt;
     use relm4::tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
@@ -314,24 +317,6 @@ mod tests {
     };
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
-
-    fn sample_png_bytes(width: u32, height: u32, rgba: [u8; 4]) -> Vec<u8> {
-        let img = image::RgbaImage::from_pixel(width, height, image::Rgba(rgba));
-        let mut out = Vec::new();
-        let mut cursor = std::io::Cursor::new(&mut out);
-        img.write_to(&mut cursor, image::ImageFormat::Png)
-            .expect("failed to encode sample PNG");
-        out
-    }
-
-    fn write_file_with_mtime(path: &Path, bytes: &[u8], mtime: SystemTime) {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).expect("failed to create parent dir");
-        }
-        let mut file = fs::File::create(path).expect("failed to create file");
-        std::io::Write::write_all(&mut file, bytes).expect("failed to write file");
-        file.set_modified(mtime).expect("failed to set file mtime");
-    }
 
     fn create_sparse_file_with_mtime(path: &Path, len: u64, mtime: SystemTime) {
         if let Some(parent) = path.parent() {

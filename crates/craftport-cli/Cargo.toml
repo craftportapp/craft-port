@@ -37,6 +37,7 @@ anyhow = { workspace = true }
 
 [dev-dependencies]
 craftport-common = { workspace = true, features = ["test-util"] }
+craftport-core = { workspace = true, features = ["test-util"] }
 
 [features]
 default = ["tls-native"]

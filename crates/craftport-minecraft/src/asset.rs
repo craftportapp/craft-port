@@ -275,8 +275,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_asset_index_fetch_and_verify_from_cache() {
-        use sha1::{Digest, Sha1};
-
         let temp = TempDirGuard::create_in_temp("fetch_and_verify")
             .expect("failed to create temp test dir");
         let indexes_dir = temp.path().join("indexes");
@@ -286,9 +284,7 @@ mod tests {
         let json_data = r#"{"objects":{}}"#;
         std::fs::write(&index_path, json_data).expect("failed to write index json");
 
-        let mut hasher = Sha1::new();
-        hasher.update(json_data.as_bytes());
-        let sha1 = hex::encode(hasher.finalize());
+        let sha1 = craftport_common::hash::sha1_hex(json_data.as_bytes());
 
         let info = AssetIndexInfo {
             id: "test_index".to_string(),

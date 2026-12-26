@@ -265,6 +265,7 @@ impl LauncherConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::mock_java_entry;
     use craftport_common::fs::TempDirGuard;
     use std::path::PathBuf;
 
@@ -297,17 +298,7 @@ mod tests {
 
     #[test]
     fn test_toml_serialization_roundtrip() {
-        let java = JavaInstallation {
-            path: PathBuf::from("/usr/bin/java"),
-            info: crate::java::JavaInfo {
-                version: "21.0.2".to_string(),
-                major_version: 21,
-                vendor: Some("Eclipse Adoptium".to_string()),
-                is_64bit: true,
-                arch: None,
-            },
-            source: java::JavaSource::Discovered,
-        };
+        let java = mock_java_entry("/usr/bin/java", 21, "21.0.2", java::JavaSource::Discovered);
         let env_vars = BTreeMap::from([
             ("FOO".to_string(), "bar baz".to_string()),
             ("MESA_GL_VERSION_OVERRIDE".to_string(), "4.6".to_string()),
@@ -620,17 +611,7 @@ mod tests {
         let fake_java = temp.path().join("java");
         fs::write(&fake_java, b"").expect("failed to create mock java file");
 
-        let mock_java = JavaInstallation {
-            path: fake_java.clone(),
-            info: crate::java::JavaInfo {
-                version: "17.0.1".to_string(),
-                major_version: 17,
-                vendor: Some("CustomVendor".to_string()),
-                is_64bit: true,
-                arch: None,
-            },
-            source: java::JavaSource::Imported,
-        };
+        let mock_java = mock_java_entry(&fake_java, 17, "17.0.1", java::JavaSource::Imported);
         let mut config = LauncherConfig {
             java_list: vec![mock_java.clone()],
             default_java: Some(fake_java.clone()),
@@ -651,25 +632,6 @@ mod tests {
 
         config.search_java(None);
         assert_eq!(config.default_java, None);
-    }
-
-    fn mock_java_entry(
-        path: PathBuf,
-        major: u32,
-        version: &str,
-        source: java::JavaSource,
-    ) -> JavaInstallation {
-        JavaInstallation {
-            path,
-            info: crate::java::JavaInfo {
-                version: version.to_string(),
-                major_version: major,
-                vendor: Some("MockVendor".to_string()),
-                is_64bit: true,
-                arch: None,
-            },
-            source,
-        }
     }
 
     #[test]

@@ -460,41 +460,13 @@ impl CrashContext {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::mock_crash_context as mock_context;
     use craftport_common::fs::TempDirGuard;
+    use craftport_common::test_util::write_file_with_mtime;
     use std::collections::BTreeMap;
     use std::io::Read;
     use std::time::UNIX_EPOCH;
     use zip::ZipArchive;
-
-    fn write_file_with_mtime(path: &Path, content: &[u8], mtime: SystemTime) {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).expect("failed to create parent directory");
-        }
-        let mut file = fs::File::create(path).expect("failed to create test file");
-        file.write_all(content).expect("failed to write test file");
-        file.set_modified(mtime).expect("failed to set file mtime");
-    }
-
-    fn mock_context(
-        game_dir: PathBuf,
-        launcher_logs_dir: PathBuf,
-        spawn_time: SystemTime,
-    ) -> CrashContext {
-        CrashContext {
-            instance_id: "fabric-1-21".to_string(),
-            instance_name: "Fabric 1.21".to_string(),
-            game_version: "1.21.1".to_string(),
-            mod_loader: ModLoader::Fabric,
-            mod_loader_version: Some("0.16.5".to_string()),
-            game_dir,
-            launcher_logs_dir,
-            spawn_time,
-            pid: Some(4242),
-            java_version: "21.0.4".to_string(),
-            max_memory_mb: 4096,
-            exit_reason: ExitReason::Code(1),
-        }
-    }
 
     fn read_zip_entries(zip_path: &Path) -> BTreeMap<String, Vec<u8>> {
         let file = fs::File::open(zip_path).expect("failed to open exported zip");

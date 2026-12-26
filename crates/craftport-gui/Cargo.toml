@@ -70,4 +70,6 @@ assets = [
 
 [dev-dependencies]
 craftport-common = { workspace = true, features = ["test-util"] }
+craftport-minecraft = { workspace = true, features = ["test-util"] }
+craftport-core = { workspace = true, features = ["test-util"] }
 wiremock = { workspace = true }

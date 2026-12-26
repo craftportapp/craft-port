@@ -884,10 +884,6 @@ mod tests {
 
     fn sample_mod_info(id: u64, name: &str) -> ModInfo {
         ModInfo {
-            id,
-            class_id: Some(6),
-            name: name.to_string(),
-            slug: name.to_ascii_lowercase().replace(' ', "-"),
             summary: format!("Summary for {name}"),
             download_count: 1000,
             logo: Some(ModLogo {
@@ -909,29 +905,23 @@ mod tests {
                 release_type: 1,
                 mod_loader: Some(4),
             }],
-            allow_mod_distribution: Some(true),
-            links: None,
+            ..crate::test_util::sample_mod_info(id, Some(6), name)
         }
     }
 
     fn sample_mod_file(id: u64, mod_id: u64) -> ModFile {
+        let file_name = format!("mod-{id}.jar");
+        let download_url = format!("https://edge.forgecdn.net/files/{id}/{file_name}");
         ModFile {
-            id,
-            mod_id,
             display_name: format!("Mod File {id}"),
-            file_name: format!("mod-{id}.jar"),
-            release_type: 1,
-            file_date: "2026-01-01T00:00:00Z".to_string(),
             file_length: 2048,
             download_count: 500,
-            download_url: Some(format!("https://edge.forgecdn.net/files/{id}/mod-{id}.jar")),
             game_versions: vec!["1.21.1".to_string(), "Fabric".to_string()],
             hashes: vec![FileHash {
                 value: "abcdef0123456789".to_string(),
                 algo: 1,
             }],
-            dependencies: Vec::new(),
-            file_fingerprint: 0,
+            ..crate::test_util::sample_mod_file(id, mod_id, &file_name, Some(&download_url), None)
         }
     }
 

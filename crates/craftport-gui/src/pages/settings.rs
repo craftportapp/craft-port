@@ -1117,20 +1117,16 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use craftport_core::java::{self, JavaInfo, JavaInstallation};
+    use craftport_core::java::{self, JavaInstallation};
+    use craftport_core::test_util::mock_java_entry;
 
     fn make_mock_java(path: &str, major_version: u32) -> JavaInstallation {
-        JavaInstallation {
-            path: PathBuf::from(path),
-            info: JavaInfo {
-                version: format!("{major_version}.0.1"),
-                major_version,
-                vendor: Some("MockVendor".to_string()),
-                is_64bit: true,
-                arch: None,
-            },
-            source: java::JavaSource::Discovered,
-        }
+        mock_java_entry(
+            path,
+            major_version,
+            &format!("{major_version}.0.1"),
+            java::JavaSource::Discovered,
+        )
     }
 
     #[test]

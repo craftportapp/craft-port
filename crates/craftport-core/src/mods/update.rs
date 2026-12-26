@@ -608,13 +608,15 @@ mod tests {
 
     use craftport_common::{fs::TempDirGuard, hash::sha1_hex, test_util::test_http_client};
     use craftport_minecraft::{
-        curseforge::{FileHash, ModFile},
+        curseforge::ModFile,
         modrinth::{FileHashes, ProjectVersion, VersionFile},
+        test_util::sample_mod_file,
     };
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
+    use crate::test_util::sample_mod_remote_info;
 
     fn sample_entry(mods_dir: &Path, file_name: &str, content: &[u8]) -> ModEntry {
         let parsed = crate::mods::ModName::parse(file_name).expect("valid mod file name");
@@ -632,17 +634,13 @@ mod tests {
 
     fn sample_remote_info(host: ProjectHost, project_id: &str) -> ModRemoteInfo {
         ModRemoteInfo {
-            host,
-            project_id: project_id.to_string(),
             version_id: "ver-1".to_string(),
-            title: "Sample Mod".to_string(),
             description: None,
-            version_number: Some("1.0.0".to_string()),
             icon_url: None,
             website_url: Some("https://www.curseforge.com/minecraft/mc-mods/sample/".to_string()),
-            release_type: ReleaseType::Release,
             date_published: "2026-01-01T00:00:00Z".to_string(),
             sha1: "0000000000000000000000000000000000000000".to_string(),
+            ..sample_mod_remote_info(host, project_id, "Sample Mod")
         }
     }
 
@@ -675,22 +673,13 @@ mod tests {
 
     fn sample_cf_file(id: u64, file_name: &str, download_url: Option<&str>) -> ModFile {
         ModFile {
-            id,
-            mod_id: 42,
             display_name: "2.0.0".to_string(),
-            file_name: file_name.to_string(),
             release_type: 2,
             file_date: "2026-02-01T00:00:00Z".to_string(),
             file_length: 456,
             download_count: 10,
-            download_url: download_url.map(str::to_string),
             game_versions: vec!["1.21.1".to_string()],
-            hashes: vec![FileHash {
-                value: "deadbeef".to_string(),
-                algo: 1,
-            }],
-            dependencies: Vec::new(),
-            file_fingerprint: 0,
+            ..sample_mod_file(id, 42, file_name, download_url, Some("deadbeef"))
         }
     }
 
