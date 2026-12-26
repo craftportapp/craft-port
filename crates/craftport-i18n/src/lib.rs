@@ -126,6 +126,21 @@ impl<T: std::fmt::Display> I18nDisplayKind for I18nWrapper<T> {
     }
 }
 
+#[doc(hidden)]
+pub trait I18nAnyhowKind {
+    fn to_i18n_arg(&self) -> String;
+}
+impl I18nAnyhowKind for &I18nWrapper<&anyhow::Error> {
+    fn to_i18n_arg(&self) -> String {
+        format!("{:#}", self.0)
+    }
+}
+impl I18nAnyhowKind for &I18nWrapper<&&anyhow::Error> {
+    fn to_i18n_arg(&self) -> String {
+        format!("{:#}", self.0)
+    }
+}
+
 #[macro_export]
 macro_rules! t {
     // Garbage syntax
@@ -137,7 +152,7 @@ macro_rules! t {
     ($message_id:literal, $default_en:literal, $($key:ident = $value:expr),+$(,)?) => {{
         let mut args = std::collections::HashMap::new();
         #[allow(unused_imports)]
-        use $crate::{I18nDisplayKind as _, I18nErrorKind as _, I18nPathKind as _};
+        use $crate::{I18nDisplayKind as _, I18nErrorKind as _, I18nPathKind as _, I18nAnyhowKind as _};
         $(
             args.insert(
                 stringify!($key),
@@ -435,5 +450,45 @@ mod tests {
             .localize()
             .expect_err("Err should convert to anyhow::Error");
         assert_eq!(err.to_string(), "localized: boom");
+    }
+
+    #[test]
+    #[allow(clippy::needless_borrow)]
+    fn test_i18n_wrapper_anyhow_kind_dispatch() {
+        #[allow(unused_imports)]
+        use super::{
+            I18nAnyhowKind as _, I18nDisplayKind as _, I18nErrorKind as _, I18nPathKind as _,
+        };
+
+        let err = anyhow::anyhow!("root cause").context("outer context");
+
+        let arg1 = (&&&I18nWrapper(&err)).to_i18n_arg();
+        assert_eq!(arg1, "outer context: root cause");
+
+        let ref_err = &err;
+        let arg2 = (&&&I18nWrapper(&ref_err)).to_i18n_arg();
+        assert_eq!(arg2, "outer context: root cause");
+
+        // Verify the `t!` macro itself dispatches `anyhow::Error` (both owned and borrowed)
+        // through `I18nAnyhowKind` and preserves the full error chain.
+        let by_ref = t!(
+            "download-browser-error-search-projects",
+            "Failed to search projects: {err}",
+            err = &err
+        );
+        assert!(
+            by_ref.contains("outer context: root cause"),
+            "expected full error chain in formatted message, got: {by_ref}"
+        );
+
+        let by_value = t!(
+            "download-browser-error-search-projects",
+            "Failed to search projects: {err}",
+            err = err
+        );
+        assert!(
+            by_value.contains("outer context: root cause"),
+            "expected full error chain in formatted message, got: {by_value}"
+        );
     }
 }

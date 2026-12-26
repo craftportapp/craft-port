@@ -1103,4 +1103,70 @@ mod tests {
         tokio::task::yield_now().await;
         assert_eq!(cancel_attempts.load(Ordering::SeqCst), 1);
     }
+
+    #[tokio::test]
+    async fn test_submit_and_submit_once_format_generic_display_errors_with_alternate() {
+        struct ChainedDisplayError {
+            context: &'static str,
+            cause: &'static str,
+        }
+
+        impl std::fmt::Display for ChainedDisplayError {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                if f.alternate() {
+                    write!(f, "{}: {}", self.context, self.cause)
+                } else {
+                    f.write_str(self.context)
+                }
+            }
+        }
+
+        let tm = TaskManager::new();
+        let mut sub = tm.subscribe();
+
+        let retryable_fail_id = tm.submit("Generic submit fail", vec![], |_, _| async {
+            Err(ChainedDisplayError {
+                context: "outer context",
+                cause: "root cause",
+            })
+        });
+
+        let once_fail_id = tm.submit_once("Generic submit_once fail", vec![], |_, _| async {
+            Err(ChainedDisplayError {
+                context: "update failed",
+                cause: "connection reset",
+            })
+        });
+
+        let ok_id = tm.submit("Generic submit ok", vec![], |_, _| async {
+            Ok::<(), ChainedDisplayError>(())
+        });
+
+        let mut seen_retryable_fail = false;
+        let mut seen_once_fail = false;
+        let mut seen_ok = false;
+
+        while !(seen_retryable_fail && seen_once_fail && seen_ok) {
+            if let TaskEvent::Upsert(snap) = next_event(&mut sub).await {
+                if snap.id == retryable_fail_id && snap.state.is_finished() {
+                    assert_eq!(
+                        snap.state,
+                        TaskState::Failed("outer context: root cause".to_string())
+                    );
+                    assert!(snap.retryable);
+                    seen_retryable_fail = true;
+                } else if snap.id == once_fail_id && snap.state.is_finished() {
+                    assert_eq!(
+                        snap.state,
+                        TaskState::Failed("update failed: connection reset".to_string())
+                    );
+                    assert!(!snap.retryable);
+                    seen_once_fail = true;
+                } else if snap.id == ok_id && snap.state.is_finished() {
+                    assert_eq!(snap.state, TaskState::Succeeded);
+                    seen_ok = true;
+                }
+            }
+        }
+    }
 }
