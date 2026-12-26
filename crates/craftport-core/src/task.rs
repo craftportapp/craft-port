@@ -234,7 +234,7 @@ impl TaskManager {
         }
     }
 
-    fn submit_with_retryable<F, Fut>(
+    fn submit_with_retryable<F, Fut, E>(
         self: &Arc<Self>,
         title: impl Into<String>,
         stage_labels: Vec<String>,
@@ -243,7 +243,8 @@ impl TaskManager {
     ) -> TaskId
     where
         F: Fn(TaskId, Arc<Self>) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = Result<(), String>> + Send + 'static,
+        Fut: Future<Output = Result<(), E>> + Send + 'static,
+        E: std::fmt::Display,
     {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
 
@@ -278,7 +279,7 @@ impl TaskManager {
                     return;
                 };
                 let result = run(id, Arc::clone(&tm)).await;
-                tm.finish(id, result);
+                tm.finish(id, result.map_err(|e| format!("{e:#}")));
             })
             .abort_handle()
         });
@@ -300,7 +301,7 @@ impl TaskManager {
         id
     }
 
-    pub fn submit<F, Fut>(
+    pub fn submit<F, Fut, E>(
         self: &Arc<Self>,
         title: impl Into<String>,
         stage_labels: Vec<String>,
@@ -310,12 +311,13 @@ impl TaskManager {
         // Stereotyped writing
         // It is no match for concept
         F: Fn(TaskId, Arc<Self>) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = Result<(), String>> + Send + 'static,
+        Fut: Future<Output = Result<(), E>> + Send + 'static,
+        E: std::fmt::Display,
     {
         self.submit_with_retryable(title, stage_labels, true, run)
     }
 
-    pub fn submit_once<F, Fut>(
+    pub fn submit_once<F, Fut, E>(
         self: &Arc<Self>,
         title: impl Into<String>,
         stage_labels: Vec<String>,
@@ -325,7 +327,8 @@ impl TaskManager {
         // Stereotyped writing
         // It is no match for concept
         F: Fn(TaskId, Arc<Self>) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = Result<(), String>> + Send + 'static,
+        Fut: Future<Output = Result<(), E>> + Send + 'static,
+        E: std::fmt::Display,
     {
         self.submit_with_retryable(title, stage_labels, false, run)
     }
@@ -612,12 +615,12 @@ mod tests {
                     if let Some(rx) = rx {
                         let _ = rx.await;
                     }
-                    Ok(())
+                    Ok::<(), String>(())
                 }
             },
         );
 
-        let second_id = tm.submit("No-op", vec![], |_, _| async { Ok(()) });
+        let second_id = tm.submit("No-op", vec![], |_, _| async { Ok::<(), String>(()) });
         assert!(second_id > task_id);
 
         // Drain events until task_id reaches Running stage 1, then release completion.
@@ -753,7 +756,7 @@ mod tests {
                         mgr.start_stage(id, 0);
                         started.notify_one();
                         std::future::pending::<()>().await;
-                        Ok(())
+                        Ok::<(), String>(())
                     }
                 }
             },
@@ -815,7 +818,7 @@ mod tests {
                     mgr.update_stage(id, 0, 3, 10, Some(2048));
                     running_started.notify_one();
                     running_release.notified().await;
-                    Ok(())
+                    Ok::<(), String>(())
                 }
             }
         });
@@ -841,7 +844,7 @@ mod tests {
         tm.remove(running_id);
         assert!(tm.tasks.lock().contains_key(&running_id));
 
-        let done_id_1 = tm.submit("Done 1", vec![], |_, _| async { Ok(()) });
+        let done_id_1 = tm.submit("Done 1", vec![], |_, _| async { Ok::<(), String>(()) });
         let done_id_2 = tm.submit("Done 2", vec![], |_, _| async { Err("fail".to_string()) });
 
         let mut seen_done_1 = false;
@@ -894,7 +897,7 @@ mod tests {
     async fn test_subscribe_replays_existing_tasks() {
         let tm = TaskManager::new();
         let existing_id = tm.submit("Existing", vec!["Only".to_string()], |_, _| async {
-            Ok(())
+            Ok::<(), String>(())
         });
 
         // Wait until the pre-existing task completes before subscribing.
@@ -942,7 +945,7 @@ mod tests {
                     mgr.set_stage_unit(id, 99, ProgressUnit::Bytes);
                     started.notify_one();
                     release.notified().await;
-                    Ok(())
+                    Ok::<(), String>(())
                 }
             }
         });
@@ -1010,7 +1013,7 @@ mod tests {
                     reporter.report(2048, 8192);
                     reported.notify_one();
                     release.notified().await;
-                    Ok(())
+                    Ok::<(), String>(())
                 }
             }
         });

@@ -68,7 +68,7 @@ pub enum ModpackOutput {
 pub enum ModpackCmdOutput {
     VersionsLoaded {
         request_id: u64,
-        result: Result<Vec<AssetVersion>, String>,
+        result: anyhow::Result<Vec<AssetVersion>>,
     },
 }
 
@@ -615,8 +615,8 @@ impl Component for ModpackPage {
                         self.all_versions = versions;
                     }
                     Err(err) => {
-                        error!("Failed to fetch modpack versions: {err}");
-                        let _ = sender.output(ModpackOutput::ShowToast(err));
+                        error!("Failed to fetch modpack versions: {err:#}");
+                        let _ = sender.output(ModpackOutput::ShowToast(format!("{err:#}")));
                     }
                 }
             }

@@ -4,6 +4,7 @@
 use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc};
 
 use craftport_core::LauncherConfig;
+use craftport_i18n::LocalizedResultExt;
 use craftport_minecraft::{VERSION_MANIFEST_URL, VersionEntry, VersionManifest, VersionType};
 use gtk::{
     glib::{self, BoxedAnyObject},
@@ -17,7 +18,7 @@ use relm4::{
 };
 use tracing::error;
 
-use crate::{i18n::LocalizeError, pages::LoadState, t};
+use crate::{pages::LoadState, t};
 
 /// A single Minecraft version shown in the virtualized version list.
 #[derive(Debug, Clone)]
@@ -260,7 +261,7 @@ pub enum GameOutput {
 
 #[derive(Debug)]
 pub enum GameCmdOutput {
-    ManifestLoaded(Result<VersionManifest, String>),
+    ManifestLoaded(anyhow::Result<VersionManifest>),
 }
 
 impl GamePage {
@@ -293,7 +294,7 @@ impl GamePage {
                 force_refresh,
             )
             .await
-            .map_err(|err| err.to_i18n());
+            .localize();
 
             GameCmdOutput::ManifestLoaded(result)
         });

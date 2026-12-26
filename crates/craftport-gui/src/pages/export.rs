@@ -8,6 +8,7 @@ use craftport_common::string::format_bytes;
 use craftport_core::ModLoader;
 use craftport_core::export::scan_instance_files;
 use craftport_core::{Instance, InstanceManager, LauncherConfig, export::ExportEntry};
+use craftport_i18n::LocalizedResultExt;
 use gtk::prelude::*;
 use libadwaita::prelude::*;
 use relm4::{ComponentParts, tokio};
@@ -15,7 +16,6 @@ use relm4::{SharedState, prelude::*};
 use tracing::error;
 
 use crate::export::ExportRequest;
-use crate::i18n::LocalizeError;
 use crate::t;
 
 pub struct ExportInit {
@@ -49,7 +49,7 @@ pub enum ExportOutput {
 pub enum ExportCmdOutput {
     ScanFinished {
         request_id: u64,
-        result: Result<Vec<ExportEntry>, String>,
+        result: anyhow::Result<Vec<ExportEntry>>,
     },
 }
 
@@ -491,8 +491,8 @@ impl Component for ExportPage {
                     let result =
                         tokio::task::spawn_blocking(move || scan_instance_files(&instance))
                             .await
-                            .map_err(|e| e.to_string())
-                            .and_then(|res| res.map_err(|e| e.to_i18n()));
+                            .map_err(anyhow::Error::from)
+                            .and_then(LocalizedResultExt::localize);
 
                     ExportCmdOutput::ScanFinished { request_id, result }
                 });
@@ -609,8 +609,8 @@ impl Component for ExportPage {
                         self.rebuild_file_rows(&sender);
                     }
                     Err(err) => {
-                        error!("Failed to scan instance files for export: {err}");
-                        let _ = sender.output(ExportOutput::ShowToast(err));
+                        error!("Failed to scan instance files for export: {err:#}");
+                        let _ = sender.output(ExportOutput::ShowToast(format!("{err:#}")));
                     }
                 }
             }

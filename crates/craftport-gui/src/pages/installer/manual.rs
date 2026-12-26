@@ -6,6 +6,7 @@
 use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
 use craftport_core::{LauncherConfig, manager::InstanceManager};
+use craftport_i18n::LocalizedResultExt;
 use craftport_minecraft::ManualModpackFile;
 use gtk::prelude::*;
 use libadwaita::prelude::*;
@@ -65,12 +66,12 @@ pub enum ManualOutput {
 pub enum ManualCmdOutput {
     Checked {
         request_id: u64,
-        result: Result<Vec<ManualModpackFile>, String>,
+        result: anyhow::Result<Vec<ManualModpackFile>>,
     },
     Imported {
         request_id: u64,
         imported: u32,
-        missing: Result<Vec<ManualModpackFile>, String>,
+        missing: anyhow::Result<Vec<ManualModpackFile>>,
     },
 }
 
@@ -265,13 +266,13 @@ impl ManualPage {
 
         sender.oneshot_command(async move {
             let result = relm4::tokio::task::spawn_blocking(move || {
-                craftport_core::manual::find_missing(&dir, &files).map_err(|e| e.to_i18n())
+                craftport_core::manual::find_missing(&dir, &files).localize()
             })
             .await;
 
             let result = match result {
                 Ok(res) => res,
-                Err(err) => Err(err.to_string()),
+                Err(err) => Err(err.into()),
             };
 
             ManualCmdOutput::Checked { request_id, result }
@@ -288,11 +289,10 @@ impl ManualPage {
 
         sender.oneshot_command(async move {
             let result = relm4::tokio::task::spawn_blocking(move || {
-                let imported = craftport_core::manual::import_files(&dir, &files, &paths)
-                    .map_err(|e| e.to_i18n())?;
-                let missing =
-                    craftport_core::manual::find_missing(&dir, &files).map_err(|e| e.to_i18n())?;
-                Ok::<(u32, Vec<ManualModpackFile>), String>((imported, missing))
+                let imported =
+                    craftport_core::manual::import_files(&dir, &files, &paths).localize()?;
+                let missing = craftport_core::manual::find_missing(&dir, &files).localize()?;
+                anyhow::Ok((imported, missing))
             })
             .await;
 
@@ -310,7 +310,7 @@ impl ManualPage {
                 Err(err) => ManualCmdOutput::Imported {
                     request_id,
                     imported: 0,
-                    missing: Err(err.to_string()),
+                    missing: Err(err.into()),
                 },
             }
         });
@@ -326,11 +326,10 @@ impl ManualPage {
 
         sender.oneshot_command(async move {
             let result = relm4::tokio::task::spawn_blocking(move || {
-                let imported = craftport_core::manual::import_from_dir(&dir, &files, &scan_dir)
-                    .map_err(|e| e.to_i18n())?;
-                let missing =
-                    craftport_core::manual::find_missing(&dir, &files).map_err(|e| e.to_i18n())?;
-                Ok::<(u32, Vec<ManualModpackFile>), String>((imported, missing))
+                let imported =
+                    craftport_core::manual::import_from_dir(&dir, &files, &scan_dir).localize()?;
+                let missing = craftport_core::manual::find_missing(&dir, &files).localize()?;
+                anyhow::Ok((imported, missing))
             })
             .await;
 
@@ -348,7 +347,7 @@ impl ManualPage {
                 Err(err) => ManualCmdOutput::Imported {
                     request_id,
                     imported: 0,
-                    missing: Err(err.to_string()),
+                    missing: Err(err.into()),
                 },
             }
         });
@@ -1032,14 +1031,14 @@ impl Component for ManualPage {
                             && let Err(err) =
                                 craftport_core::manual::save(&self.instance_dir, &missing)
                         {
-                            error!("Failed to update manual downloads list: {err}");
+                            error!("Failed to update manual downloads list: {err:#}");
                         }
 
                         self.files = missing;
                         self.rebuild_rows(&sender);
                     }
                     Err(err) => {
-                        let _ = sender.output(ManualOutput::ShowToast(err));
+                        let _ = sender.output(ManualOutput::ShowToast(format!("{err:#}")));
                     }
                 }
             }
@@ -1059,7 +1058,7 @@ impl Component for ManualPage {
                             && let Err(err) =
                                 craftport_core::manual::save(&self.instance_dir, &missing)
                         {
-                            error!("Failed to update manual downloads list: {err}");
+                            error!("Failed to update manual downloads list: {err:#}");
                         }
                         self.files = missing;
                         self.rebuild_rows(&sender);
@@ -1076,7 +1075,7 @@ impl Component for ManualPage {
                         let _ = sender.output(ManualOutput::ShowToast(toast));
                     }
                     Err(err) => {
-                        let _ = sender.output(ManualOutput::ShowToast(err));
+                        let _ = sender.output(ManualOutput::ShowToast(format!("{err:#}")));
                     }
                 }
             }

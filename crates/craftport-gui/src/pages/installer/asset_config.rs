@@ -89,12 +89,12 @@ pub enum AssetConfigOutput {
 pub enum AssetConfigCmdOutput {
     VersionsLoaded {
         request_id: u64,
-        result: Result<Vec<AssetVersion>, String>,
+        result: anyhow::Result<Vec<AssetVersion>>,
     },
     /// Callback after batch pulling of pre-project information is completed
     DepsLoaded {
         request_id: u64,
-        deps: Result<Vec<ResolvedDep>, String>,
+        deps: anyhow::Result<Vec<ResolvedDep>>,
     },
 }
 
@@ -867,8 +867,8 @@ impl Component for AssetConfigPage {
                         self.recompute_auto_version(&sender);
                     }
                     Err(err) => {
-                        error!("Failed to fetch asset versions: {err}");
-                        let _ = sender.output(AssetConfigOutput::ShowToast(err));
+                        error!("Failed to fetch asset versions: {err:#}");
+                        let _ = sender.output(AssetConfigOutput::ShowToast(format!("{err:#}")));
                     }
                 }
             }
@@ -880,9 +880,10 @@ impl Component for AssetConfigPage {
                 match deps {
                     Ok(resolved) => self.render_dependencies(&resolved, &sender),
                     Err(err) => {
-                        error!("Failed to fetch asset dependencies: {err}");
-                        let _ = sender.output(AssetConfigOutput::ShowToast(err.clone()));
-                        self.render_dependencies_error(&err);
+                        error!("Failed to fetch asset dependencies: {err:#}");
+                        let msg = format!("{err:#}");
+                        let _ = sender.output(AssetConfigOutput::ShowToast(msg.clone()));
+                        self.render_dependencies_error(&msg);
                     }
                 }
             }

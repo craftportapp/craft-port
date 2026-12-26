@@ -625,6 +625,7 @@ dependencies = [
 name = "craftport-gui"
 version = "0.5.0"
 dependencies = [
+ "anyhow",
  "craftport-auth",
  "craftport-cli",
  "craftport-common",

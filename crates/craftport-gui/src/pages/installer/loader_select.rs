@@ -5,7 +5,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use anyhow::bail;
 use craftport_common::maven;
+use craftport_i18n::LocalizedResultExt;
 use craftport_minecraft::MetaLoaderEntry;
 use craftport_minecraft::fabric::MetaLoader;
 use craftport_minecraft::forge::{ForgeManifest, ForgePromos, NeoForgeManifest};
@@ -19,7 +21,6 @@ use relm4::{
 };
 use tracing::error;
 
-use crate::i18n::LocalizeError;
 use crate::pages::LoadState;
 use crate::t;
 
@@ -124,11 +125,11 @@ pub enum LoaderSelectOutput {
     ShowToast(String),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub enum LoaderSelectCmdOutput {
     Finish {
         request_id: u64,
-        result: Result<Vec<LoaderVersionItem>, String>,
+        result: anyhow::Result<Vec<LoaderVersionItem>>,
     },
 }
 
@@ -187,7 +188,7 @@ impl LoaderSelectPage {
         let out = sender.command_sender().clone();
 
         let join_handle = relm4::spawn(async move {
-            let result: Result<Vec<LoaderVersionItem>, String> = async {
+            let result = async {
                 match loader {
                     ModLoader::Fabric | ModLoader::Quilt => {
                         let meta_loader = match loader {
@@ -204,7 +205,7 @@ impl LoaderSelectPage {
                             force_refresh,
                         )
                         .await
-                        .map_err(|err| err.to_i18n())?;
+                        .localize()?;
 
                         loaders.sort_by(|a, b| {
                             maven::compare_maven_rules(&b.loader.version, &a.loader.version)
@@ -237,7 +238,7 @@ impl LoaderSelectPage {
                             force_refresh,
                         )
                         .await
-                        .map_err(|err| err.to_i18n())?;
+                        .localize()?;
 
                         let promos = ForgePromos::fetch_with_cache(
                             &client,
@@ -246,7 +247,7 @@ impl LoaderSelectPage {
                             force_refresh,
                         )
                         .await
-                        .map_err(|err| err.to_i18n())?;
+                        .localize()?;
 
                         let Some(loader_versions) = list.mc_to_forge.get(&game_version) else {
                             return Ok(Vec::new());
@@ -301,7 +302,7 @@ impl LoaderSelectPage {
                             force_refresh,
                         )
                         .await
-                        .map_err(|e| e.to_i18n())?
+                        .localize()?
                         .versions_for_mc(&game_version);
 
                         versions.sort_by(|a, b| {
@@ -331,9 +332,9 @@ impl LoaderSelectPage {
                             })
                             .collect();
 
-                        Ok(items)
+                        anyhow::Ok(items)
                     }
-                    _ => Err(t!(
+                    _ => bail!(t!(
                         "instances-create-error-unsupported-loader",
                         "Not implemented or unsupported loader"
                     )),
@@ -656,9 +657,10 @@ impl Component for LoaderSelectPage {
                         self.version_list.extend_from_iter(items);
                     }
                     Err(err) => {
-                        error!("Failed to fetch loader entries: {err}");
-                        self.state = LoadState::Error(err.clone());
-                        let _ = sender.output(LoaderSelectOutput::ShowToast(err));
+                        error!("Failed to fetch loader entries: {err:#}");
+                        let msg = format!("{err:#}");
+                        self.state = LoadState::Error(msg.clone());
+                        let _ = sender.output(LoaderSelectOutput::ShowToast(msg));
                     }
                 }
             }

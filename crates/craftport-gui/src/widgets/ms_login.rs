@@ -6,6 +6,7 @@ use std::{path::PathBuf, sync::Arc};
 use craftport_auth::microsoft::session::MicrosoftLoginSession;
 use craftport_auth::microsoft::{CLIENT_ID, MicrosoftAuth};
 use craftport_auth::{Account, AccountStore, CredentialStore};
+use craftport_i18n::LocalizedResultExt;
 use gtk::prelude::*;
 use libadwaita::prelude::*;
 use relm4::ComponentParts;
@@ -13,7 +14,6 @@ use relm4::tokio::task::AbortHandle;
 use relm4::{SharedState, prelude::*};
 use tracing::{error, info};
 
-use crate::i18n::LocalizeError;
 use crate::t;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -74,7 +74,7 @@ pub enum MsLoginInput {
 #[derive(Debug)]
 pub enum MsLoginCmdOutput {
     OpenBrowser(String),
-    LoginFinished(Result<Account, String>),
+    LoginFinished(anyhow::Result<Account>),
 }
 
 #[derive(Debug)]
@@ -113,26 +113,30 @@ impl MsLoginDialog {
         let out = sender.command_sender().clone();
 
         let join_handle = relm4::spawn(async move {
-            let res: Result<Account, String> = async {
+            let res: anyhow::Result<Account> = async {
                 let session = MicrosoftLoginSession::start(&client_id)
                     .await
                     .map_err(|err| {
-                        t!(
+                        anyhow::anyhow!(t!(
                             "ms-login-error-start-session",
                             "Failed to start login session: {err}",
                             err = err
-                        )
+                        ))
                     })?;
 
                 let _ = out.send(MsLoginCmdOutput::OpenBrowser(session.auth_url.to_string()));
 
-                let login_res = MicrosoftAuth::login(session, &client)
-                    .await
-                    .map_err(|e| t!("ms-login-error-auth", "Authentication failed: {e}", e = e))?;
+                let login_res = MicrosoftAuth::login(session, &client).await.map_err(|e| {
+                    anyhow::anyhow!(t!(
+                        "ms-login-error-auth",
+                        "Authentication failed: {e}",
+                        e = e
+                    ))
+                })?;
 
                 CredentialStore::set(login_res.account.uuid, &login_res.tokens)
                     .await
-                    .map_err(|err| err.to_i18n())?;
+                    .localize()?;
 
                 Ok(login_res.account)
             }
@@ -358,8 +362,8 @@ impl Component for MsLoginDialog {
                         )));
                     }
                     Err(err) => {
-                        error!("{err}");
-                        self.login_state = MsLoginState::Failed(err);
+                        error!("{err:#}");
+                        self.login_state = MsLoginState::Failed(format!("{err:#}"));
                     }
                 }
             }

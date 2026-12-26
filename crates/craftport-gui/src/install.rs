@@ -6,6 +6,7 @@ use std::{
     sync::Arc,
 };
 
+use anyhow::{Context, bail};
 use craftport_common::{
     arch::Arch,
     download::{Checksum, download_file},
@@ -22,6 +23,7 @@ use craftport_core::{
     manager::InstanceManager,
     task::{ProgressUnit, TaskId, TaskManager},
 };
+use craftport_i18n::LocalizedResultExt;
 use craftport_minecraft::{
     AssetFile, AssetIndex, AssetItemData, AssetVersion, MetaLoader, MetaLoaderEntry,
     MinecraftError, ModpackLoader, ModpackManifest, VERSION_MANIFEST_URL, VersionEntry,
@@ -92,7 +94,7 @@ async fn install_fabric(
     instance: &Instance,
     metadata: &mut VersionMetadata,
     loader_json_path: &Path,
-) -> Result<(), String> {
+) -> anyhow::Result<()> {
     let mod_loader = instance.config.mod_loader;
     let meta_loader = match mod_loader {
         ModLoader::Quilt => MetaLoader::Quilt,
@@ -109,7 +111,7 @@ async fn install_fabric(
             env.global_config.download_source,
         )
         .await
-        .map_err(|e| e.to_i18n())?;
+        .localize()?;
 
         metadata.apply_patch(patch);
     } else {
@@ -130,7 +132,7 @@ async fn install_forge(
     metadata: &mut VersionMetadata,
     loader_json_path: &Path,
     installer_context: &mut Option<InstallerPostContext>,
-) -> Result<(), String> {
+) -> anyhow::Result<()> {
     let loader = instance.config.mod_loader;
     if let Some(loader_ver) = &instance.config.mod_loader_version {
         let raw_url = match loader {
@@ -148,24 +150,21 @@ async fn install_forge(
 
         tokio::fs::create_dir_all(&temp_dir)
             .await
-            .map_err(|e| format!("Failed to create temp dir: {e}"))?;
+            .context("Failed to create temp dir")?;
 
         let installer_path = temp_dir.join("installer.jar");
 
         forge::download_installer(&env.bulk_client, &url, &installer_path)
             .await
-            .map_err(|e| e.to_i18n())?;
+            .localize()?;
 
         let installer =
             forge::extract_installer(&installer_path, &env.dirs.libraries_dir(), &temp_dir)
-                .map_err(|e| e.to_i18n())?;
+                .localize()?;
 
         // Save as loader.json
-        let patch_json =
-            serde_json::to_string_pretty(&installer.patch).map_err(|e| e.to_string())?;
-        tokio::fs::write(loader_json_path, patch_json)
-            .await
-            .map_err(|e| e.to_string())?;
+        let patch_json = serde_json::to_string_pretty(&installer.patch)?;
+        tokio::fs::write(loader_json_path, patch_json).await?;
 
         metadata.apply_patch(installer.patch);
 
@@ -202,25 +201,27 @@ impl InstallGuard {
     fn acquire(
         active_install: &Arc<Mutex<Option<String>>>,
         instance: &Instance,
-    ) -> Result<Self, String> {
+    ) -> anyhow::Result<Self> {
         let mut active = active_install.lock();
         if active.is_some() {
-            return Err(t!(
+            bail!(t!(
                 "install-error-already-in-progress",
                 "Another installation is already in progress"
             ));
         }
 
         if instance.dir.exists() {
-            return Err(CoreError::InstanceAlreadyExists {
-                id: instance.id().to_owned(),
-            }
-            .to_i18n());
+            bail!(
+                CoreError::InstanceAlreadyExists {
+                    id: instance.id().to_owned(),
+                }
+                .to_i18n()
+            );
         }
-        std::fs::create_dir_all(&instance.dir).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&instance.dir)?;
         if let Err(err) = instance.mark_installing() {
             let _ = instance.delete();
-            return Err(err.to_i18n());
+            bail!(err.to_i18n());
         }
         *active = Some(instance.id().to_owned());
         Ok(Self {
@@ -255,7 +256,7 @@ async fn download_tasks_with_progress(
     env: &CoreInstallEnv,
     tasks: Vec<DownloadTask>,
     stage_idx: usize,
-) -> Result<(), String> {
+) -> anyhow::Result<()> {
     env.task_mgr.start_stage(env.task_id, stage_idx);
     // Create a channel to obtain and asynchronously send download progress.
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<DownloadProgress>();
@@ -280,7 +281,7 @@ async fn download_tasks_with_progress(
         Some(tx),
     )
     .await
-    .map_err(|e| e.to_i18n());
+    .localize();
     // Ownership of tx has already been moved; tx will be dropped once the download completes.
     let _ = forward_handle.await;
 
@@ -292,7 +293,7 @@ async fn apply_mod_loader(
     instance: &Instance,
     metadata: &mut VersionMetadata,
     loader_json_path: &Path,
-) -> Result<Option<InstallerPostContext>, String> {
+) -> anyhow::Result<Option<InstallerPostContext>> {
     let mut installer_context = None;
 
     // Handle mod loader
@@ -321,14 +322,14 @@ fn apply_native_patch(
     instance: &Instance,
     global_config: &LauncherConfig,
     metadata: &mut VersionMetadata,
-) -> Result<(), String> {
+) -> anyhow::Result<()> {
     let target_arch = launch::select_java(instance, global_config, metadata)
         .ok()
         .and_then(|selection| selection.into_java().info.arch)
         .or_else(Arch::current);
 
     if let Some(arch) = target_arch
-        && let Some(table) = NativePatchTable::for_arch(arch).map_err(|e| e.to_i18n())?
+        && let Some(table) = NativePatchTable::for_arch(arch).localize()?
     {
         info!(
             "Applying native library patch for {}",
@@ -346,12 +347,12 @@ async fn run_forge_processors(
     metadata: &VersionMetadata,
     client_jar: &Path,
     installer_context: Option<InstallerPostContext>,
-) -> Result<(), String> {
+) -> anyhow::Result<()> {
     if let Some(ctx) = installer_context
         && let Some(modern) = &ctx.modern
     {
         let java = launch::select_java(instance, &env.global_config, metadata)
-            .map_err(|e| e.to_i18n())?
+            .localize()?
             .into_java();
 
         modern
@@ -363,7 +364,7 @@ async fn run_forge_processors(
                 &ctx.temp_dir,
             )
             .await
-            .map_err(|e| e.to_i18n())?;
+            .localize()?;
     }
 
     Ok(())
@@ -376,7 +377,7 @@ async fn install_game_core(
     instance: &Instance,
     entry: &VersionEntry,
     stages: CoreInstallStages,
-) -> Result<(), String> {
+) -> anyhow::Result<()> {
     let download_source = env.global_config.download_source;
 
     // Fetch metadata
@@ -385,7 +386,7 @@ async fn install_game_core(
     let mut metadata = instance
         .fetch_metadata(&env.client, entry, &env.dirs, download_source)
         .await
-        .map_err(|e| e.to_i18n())?;
+        .localize()?;
 
     let installer_context =
         apply_mod_loader(env, instance, &mut metadata, &instance.loader_json()).await?;
@@ -402,7 +403,7 @@ async fn install_game_core(
         download_source,
     )
     .await
-    .map_err(|e| e.to_i18n())?;
+    .localize()?;
 
     // Collect download tasks
     let tasks = instance.download_tasks(&metadata, &asset_index, &env.dirs);
@@ -420,7 +421,7 @@ async fn install_game_core(
     // Don't put it in spawn_blocking, otherwise InstallGuard::drop and prepare_runtime will race.
     inst_c
         .prepare_runtime(&metadata_c, Some(&asset_index), &dirs_c)
-        .map_err(|e| e.to_i18n())?;
+        .localize()?;
 
     // handle.abort() will only take effect in the next .await
     // If click Cancel in Prepare runtime, without this line,
@@ -445,17 +446,14 @@ fn finalize_install(
     mut guard: InstallGuard,
     instance: &Instance,
     instance_mgr: &Arc<SharedState<InstanceManager>>,
-) -> Result<(), String> {
+) -> anyhow::Result<()> {
     // Successfully installed, write craftport.toml and refresh the list
-    instance.save_config().map_err(|e| e.to_i18n())?;
-    instance.clear_installing().map_err(|e| e.to_i18n())?;
+    instance.save_config().localize()?;
+    instance.clear_installing().localize()?;
     guard.completed = true;
     // Release immediately installing = false (completed, directory will not be deleted)
     drop(guard);
-    instance_mgr
-        .write()
-        .refresh(false)
-        .map_err(|e| e.to_i18n())?;
+    instance_mgr.write().refresh(false).localize()?;
     Ok(())
 }
 
@@ -514,10 +512,10 @@ async fn prepare_modpack_source(
     env: &CoreInstallEnv,
     source: &ModpackInstallSource,
     instance_id: &str,
-) -> Result<(PathBuf, ModpackManifest, Option<TempDirGuard>), String> {
+) -> anyhow::Result<(PathBuf, ModpackManifest, Option<TempDirGuard>)> {
     match source {
         ModpackInstallSource::Local(path) => {
-            let manifest = ModpackManifest::parse_from_zip(path).map_err(|e| e.to_i18n())?;
+            let manifest = ModpackManifest::parse_from_zip(path).localize()?;
             Ok((path.clone(), manifest, None))
         }
         ModpackInstallSource::Online(file) => {
@@ -530,25 +528,22 @@ async fn prepare_modpack_source(
 
             // Wrap immediately so any subsequent download/parse failure or cancellation cleans up temp_dir.
             let prefix = format!("craft-port-modpack-{instance_id}");
-            let guard = TempDirGuard::create_in_temp(&prefix).map_err(|source| {
-                craftport_minecraft::MinecraftError::Io {
+            let guard = TempDirGuard::create_in_temp(&prefix)
+                .map_err(|source| craftport_minecraft::MinecraftError::Io {
                     path: PathBuf::from(prefix),
                     source,
-                }
-                .to_i18n()
-            })?;
+                })
+                .localize()?;
 
             let temp_dir = guard.path();
 
             tokio::fs::create_dir_all(temp_dir)
                 .await
-                .map_err(|source| {
-                    craftport_minecraft::MinecraftError::Io {
-                        path: temp_dir.to_path_buf(),
-                        source,
-                    }
-                    .to_i18n()
-                })?;
+                .map_err(|source| craftport_minecraft::MinecraftError::Io {
+                    path: temp_dir.to_path_buf(),
+                    source,
+                })
+                .localize()?;
 
             let archive_path = temp_dir.join("pack.zip");
             let task = DownloadTask {
@@ -574,10 +569,9 @@ async fn prepare_modpack_source(
                 },
             )
             .await
-            .map_err(|e| e.to_i18n())?;
+            .localize()?;
 
-            let manifest =
-                ModpackManifest::parse_from_zip(&archive_path).map_err(|e| e.to_i18n())?;
+            let manifest = ModpackManifest::parse_from_zip(&archive_path).localize()?;
 
             Ok((archive_path, manifest, Some(guard)))
         }
@@ -589,7 +583,7 @@ async fn resolve_modpack_metadata(
     manifest: &ModpackManifest,
     instance: &mut Instance,
     metadata_stage: usize,
-) -> Result<VersionEntry, String> {
+) -> anyhow::Result<VersionEntry> {
     env.task_mgr.start_stage(env.task_id, metadata_stage);
     let download_source = env.global_config.download_source;
     let version_manifest = VersionManifest::fetch_with_cache(
@@ -600,16 +594,14 @@ async fn resolve_modpack_metadata(
         false,
     )
     .await
-    .map_err(|e| e.to_i18n())?;
+    .localize()?;
 
     let entry = version_manifest
         .find_version(&manifest.game_version)
-        .ok_or(
-            MinecraftError::VersionNotFound {
-                version_id: manifest.game_version.clone(),
-            }
-            .to_i18n(),
-        )?;
+        .ok_or(MinecraftError::VersionNotFound {
+            version_id: manifest.game_version.clone(),
+        })
+        .localize()?;
 
     instance.config.game_version = manifest.game_version.clone();
 
@@ -625,11 +617,11 @@ async fn resolve_modpack_metadata(
                 false,
             )
             .await
-            .map_err(|e| e.to_i18n())?;
+            .localize()?;
 
             let v = forge_manifest
                 .resolve_version(&manifest.game_version, raw)
-                .ok_or_else(|| {
+                .with_context(|| {
                     t!(
                         "install-error-resolve-forge-version",
                         "Failed to resolve forge version {raw}",
@@ -648,11 +640,11 @@ async fn resolve_modpack_metadata(
                 false,
             )
             .await
-            .map_err(|e| e.to_i18n())?;
+            .localize()?;
 
             let v = neoforge_manifest
                 .resolve_version(&manifest.game_version, raw)
-                .ok_or_else(|| {
+                .with_context(|| {
                     t!(
                         "install-error-resolve-neoforge-version",
                         "Failed to resolve neoforge version {raw}",
@@ -753,7 +745,7 @@ pub fn spawn_modpack_install(
             async move {
                 let mut instance =
                     Instance::new(&instance_id, &instance_name, "", &env.dirs.versions_dir())
-                        .map_err(|e| e.to_i18n())?;
+                        .localize()?;
 
                 instance.config.is_modpack = true;
 
@@ -770,10 +762,7 @@ pub fn spawn_modpack_install(
 
                 env.task_mgr.start_stage(env.task_id, stage_resolve_modpack);
 
-                let resolution = manifest
-                    .resolve_files(&env.client, true)
-                    .await
-                    .map_err(|e| e.to_i18n())?;
+                let resolution = manifest.resolve_files(&env.client, true).await.localize()?;
 
                 // Per CurseForge API guidelines, third-party automated downloads are disabled
                 // for these files. Yielding to manual browser redirection to ensure users
@@ -809,7 +798,7 @@ pub fn spawn_modpack_install(
                 env.task_mgr.start_stage(env.task_id, stage_overrides);
                 manifest
                     .extract_overrides(&modpack_path, instance.game_dir())
-                    .map_err(|e| e.to_i18n())?;
+                    .localize()?;
 
                 // Ensure cancellation takes effect before persisting config and marking complete.
                 tokio::task::yield_now().await;
@@ -819,14 +808,12 @@ pub fn spawn_modpack_install(
                     let game_dir = instance.game_dir().to_path_buf();
                     let missing = relm4::tokio::task::spawn_blocking(move || {
                         craftport_core::manual::find_missing(&game_dir, &resolution.manual_files)
-                            .map_err(|e| e.to_i18n())
+                            .localize()
                     })
-                    .await
-                    .map_err(|e| e.to_string())??;
+                    .await??;
 
                     if !missing.is_empty() {
-                        craftport_core::manual::save(instance.game_dir(), &missing)
-                            .map_err(|e| e.to_i18n())?;
+                        craftport_core::manual::save(instance.game_dir(), &missing).localize()?;
                     }
                     missing
                 } else {
@@ -842,7 +829,7 @@ pub fn spawn_modpack_install(
                     });
                 }
 
-                Ok(())
+                anyhow::Ok(())
             }
         },
     );
@@ -903,8 +890,8 @@ pub fn spawn_asset_download(
                     },
                 )
                 .await
-                .map_err(|e| e.to_i18n())?;
-                Ok(())
+                .localize()?;
+                anyhow::Ok(())
             }
         },
     );
@@ -951,9 +938,7 @@ pub fn spawn_java_install(
 
         async move {
             task_mgr.start_stage(task_id, STAGE_METADATA);
-            let pkg = fetch_package(&client, version, provider)
-                .await
-                .map_err(|e| e.to_i18n())?;
+            let pkg = fetch_package(&client, version, provider).await.localize()?;
 
             let target_dir = dirs
                 .runtimes_dir()
@@ -962,8 +947,7 @@ pub fn spawn_java_install(
 
             task_mgr.start_stage(task_id, STAGE_DOWNLOAD);
             let temp =
-                TempDirGuard::create_in_temp(&format!("craft-port-java-{}", version.major()))
-                    .map_err(|e| e.to_string())?;
+                TempDirGuard::create_in_temp(&format!("craft-port-java-{}", version.major()))?;
             let archive_path = temp.path().join("runtime.tar.gz");
             let reporter = task_mgr.stage_reporter(task_id, STAGE_DOWNLOAD);
 
@@ -976,7 +960,7 @@ pub fn spawn_java_install(
                 Some(&reporter),
             )
             .await
-            .map_err(|e| e.to_i18n())?;
+            .localize()?;
 
             task_mgr.start_stage(task_id, STAGE_EXTRACT);
             let java =
@@ -986,9 +970,8 @@ pub fn spawn_java_install(
                     let java_bin = std::fs::canonicalize(&java_bin).unwrap_or(java_bin);
                     probe_java_with_source(&java_bin, JavaSource::Managed)
                 })
-                .await
-                .map_err(|e| e.to_string())?
-                .map_err(|e| e.to_i18n())?;
+                .await?
+                .localize()?;
 
             let mut cfg = config.write();
             cfg.add_java(java);
@@ -1003,7 +986,7 @@ pub fn spawn_java_install(
                 major = version.major()
             )));
 
-            Ok(())
+            anyhow::Ok(())
         }
     });
 }
@@ -1019,41 +1002,41 @@ impl ModifyGuard {
     fn acquire(
         active_install: &Arc<Mutex<Option<String>>>,
         instance: &Instance,
-    ) -> Result<Self, String> {
+    ) -> anyhow::Result<Self> {
         let mut active = active_install.lock();
         if active.is_some() {
-            return Err(t!(
+            bail!(t!(
                 "install-error-already-in-progress",
                 "Another installation is already in progress"
             ));
         }
 
         if !instance.dir.exists() {
-            return Err(CoreError::InstanceNotFound {
-                id: instance.id().to_owned(),
-            }
-            .to_i18n());
+            bail!(
+                CoreError::InstanceNotFound {
+                    id: instance.id().to_owned(),
+                }
+                .to_i18n()
+            );
         }
 
         let staging = instance.modify_staging_dir();
 
         if staging.exists() {
-            std::fs::remove_dir_all(&staging).map_err(|source| {
-                CoreError::Io {
+            std::fs::remove_dir_all(&staging)
+                .map_err(|source| CoreError::Io {
                     path: staging.clone(),
                     source,
-                }
-                .to_i18n()
-            })?;
+                })
+                .localize()?;
         }
 
-        std::fs::create_dir_all(&staging).map_err(|source| {
-            CoreError::Io {
+        std::fs::create_dir_all(&staging)
+            .map_err(|source| CoreError::Io {
                 path: staging,
                 source,
-            }
-            .to_i18n()
-        })?;
+            })
+            .localize()?;
 
         *active = Some(instance.id().to_owned());
         Ok(Self {
@@ -1089,15 +1072,15 @@ pub struct ModifyInstanceRequest {
     pub mod_loader_version: Option<String>,
 }
 
-fn remove_file_if_exists(path: &Path) -> Result<(), String> {
+fn remove_file_if_exists(path: &Path) -> anyhow::Result<()> {
     match std::fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(source) => Err(CoreError::Io {
             path: path.to_path_buf(),
             source,
-        }
-        .to_i18n()),
+        })
+        .localize(),
     }
 }
 
@@ -1164,12 +1147,10 @@ pub fn spawn_modify_instance(
                     .read()
                     .instance(&req.instance_id)
                     .cloned()
-                    .ok_or_else(|| {
-                        CoreError::InstanceNotFound {
-                            id: req.instance_id.clone(),
-                        }
-                        .to_i18n()
-                    })?;
+                    .ok_or_else(|| CoreError::InstanceNotFound {
+                        id: req.instance_id.clone(),
+                    })
+                    .localize()?;
 
                 let new_entry = req.game_version.as_ref().filter(|_| version_changed);
                 if let Some(entry) = new_entry {
@@ -1217,9 +1198,9 @@ pub fn spawn_modify_instance(
                             &staged_version_json,
                         )
                         .await
-                        .map_err(|e| e.to_i18n())?
+                        .localize()?
                     } else {
-                        target.load_vanilla_metadata().map_err(|e| e.to_i18n())?
+                        target.load_vanilla_metadata().localize()?
                     };
 
                     let installer_context =
@@ -1239,7 +1220,7 @@ pub fn spawn_modify_instance(
                                 env.global_config.download_source,
                             )
                             .await
-                            .map_err(|e| e.to_i18n())?,
+                            .localize()?,
                         )
                     } else {
                         None
@@ -1283,24 +1264,20 @@ pub fn spawn_modify_instance(
 
                     if version_changed {
                         let version_json = target.version_json();
-                        std::fs::rename(&staged_version_json, &version_json).map_err(|source| {
-                            CoreError::Io {
+                        std::fs::rename(&staged_version_json, &version_json)
+                            .map_err(|source| CoreError::Io {
                                 path: version_json,
                                 source,
-                            }
-                            .to_i18n()
-                        })?;
+                            })
+                            .localize()?;
 
                         let target_client_jar = target.client_jar();
-                        std::fs::rename(&staged_client_jar, &target_client_jar).map_err(
-                            |source| {
-                                CoreError::Io {
-                                    path: target_client_jar,
-                                    source,
-                                }
-                                .to_i18n()
-                            },
-                        )?;
+                        std::fs::rename(&staged_client_jar, &target_client_jar)
+                            .map_err(|source| CoreError::Io {
+                                path: target_client_jar,
+                                source,
+                            })
+                            .localize()?;
                     }
 
                     let loader_json = target.loader_json();
@@ -1308,13 +1285,12 @@ pub fn spawn_modify_instance(
                     if target.config.mod_loader == ModLoader::Vanilla {
                         remove_file_if_exists(&loader_json)?;
                     } else {
-                        std::fs::rename(&staged_loader_json, &loader_json).map_err(|source| {
-                            CoreError::Io {
+                        std::fs::rename(&staged_loader_json, &loader_json)
+                            .map_err(|source| CoreError::Io {
                                 path: loader_json,
                                 source,
-                            }
-                            .to_i18n()
-                        })?;
+                            })
+                            .localize()?;
                     }
 
                     version_changed.then_some((metadata, asset_index))
@@ -1323,19 +1299,19 @@ pub fn spawn_modify_instance(
                 // Save the config to the latest instance in memory so we don't overwrite other changes made at the same time.
                 let updated = {
                     let mut mgr = instance_mgr.write();
-                    let inst = mgr.instance_mut(&req.instance_id).ok_or_else(|| {
-                        CoreError::InstanceNotFound {
+                    let inst = mgr
+                        .instance_mut(&req.instance_id)
+                        .ok_or_else(|| CoreError::InstanceNotFound {
                             id: req.instance_id.clone(),
-                        }
-                        .to_i18n()
-                    })?;
+                        })
+                        .localize()?;
                     // Persist the instance config to disk before updating it in memory.
                     let mut updated = inst.clone();
                     updated.config.game_version = target.config.game_version;
                     updated.config.version_type = target.config.version_type;
                     updated.config.mod_loader = target.config.mod_loader;
                     updated.config.mod_loader_version = target.config.mod_loader_version;
-                    updated.save_config().map_err(|e| e.to_i18n())?;
+                    updated.save_config().localize()?;
                     inst.config = updated.config.clone();
                     updated
                 };
@@ -1343,11 +1319,11 @@ pub fn spawn_modify_instance(
                 if let Some((metadata, asset_index)) = runtime_refresh {
                     updated
                         .prepare_runtime(&metadata, asset_index.as_ref(), &env.dirs)
-                        .map_err(|e| e.to_i18n())?;
+                        .localize()?;
                 }
 
                 drop(guard);
-                Ok(())
+                anyhow::Ok(())
             }
         },
     );

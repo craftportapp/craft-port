@@ -12,6 +12,7 @@ use craftport_common::string::{
 };
 use craftport_core::java::{self, JavaInstallation, JavaSource};
 use craftport_core::{LauncherConfig, LauncherDirs};
+use craftport_i18n::LocalizedResultExt;
 use craftport_minecraft::DownloadSource;
 use craftport_minecraft::curseforge::CF_API_KEY;
 use libadwaita::prelude::*;
@@ -19,7 +20,7 @@ use relm4::{ComponentParts, SimpleComponent};
 use relm4::{SharedState, prelude::*};
 use tracing::{error, warn};
 
-use crate::i18n::{LocalizeError, apply_language};
+use crate::i18n::apply_language;
 use crate::t;
 use crate::widgets::java_selector::{
     JavaSelectorInit, JavaSelectorInput, JavaSelectorOutput, JavaSelectorRow,
@@ -80,20 +81,20 @@ pub enum SettingsInput {
     #[cfg(feature = "update-check")]
     SetAutoCheckUpdates(bool),
     ImportJava,
-    JavaImported(Result<JavaInstallation, String>),
+    JavaImported(anyhow::Result<JavaInstallation>),
     JavaScanned(Vec<JavaInstallation>),
     RequestRemoveJava(JavaInstallation),
     ConfirmRemoveJava(JavaInstallation),
     JavaRemoved {
         path: PathBuf,
-        result: Result<(), String>,
+        result: anyhow::Result<()>,
     },
     CurseForgeKeyLoaded(Option<String>),
     ClientIdLoaded(Option<String>),
     SetCurseForgeKey(String),
     SetClientId(String),
-    CurseForgeKeySaved(Result<String, String>),
-    ClientIdSaved(Result<String, String>),
+    CurseForgeKeySaved(anyhow::Result<String>),
+    ClientIdSaved(anyhow::Result<String>),
     SetWrapperCommand(String),
     Refresh,
 }
@@ -867,8 +868,7 @@ impl SimpleComponent for SettingsPage {
 
                     let sender_bg = sender_c.clone();
                     relm4::tokio::task::spawn_blocking(move || {
-                        let result =
-                            craftport_core::java::import_java(&path).map_err(|e| e.to_i18n());
+                        let result = craftport_core::java::import_java(&path).localize();
                         sender_bg.input(SettingsInput::JavaImported(result));
                     });
                 });
@@ -893,7 +893,7 @@ impl SimpleComponent for SettingsPage {
                     }
                 }
                 Err(err) => {
-                    let _ = sender.output(SettingsOutput::ShowToast(err));
+                    let _ = sender.output(SettingsOutput::ShowToast(format!("{err:#}")));
                 }
             },
             SettingsInput::RequestRemoveJava(java) => {
@@ -966,8 +966,7 @@ impl SimpleComponent for SettingsPage {
                     let path = java.path.clone();
                     let sender_c = sender.clone();
                     relm4::tokio::task::spawn_blocking(move || {
-                        let result = java::remove_managed_java_dir(&path, &runtimes_dir)
-                            .map_err(|e| e.to_i18n());
+                        let result = java::remove_managed_java_dir(&path, &runtimes_dir).localize();
                         sender_c.input(SettingsInput::JavaRemoved { path, result });
                     });
                 }
@@ -986,7 +985,7 @@ impl SimpleComponent for SettingsPage {
                     )));
                 }
                 Err(err) => {
-                    let _ = sender.output(SettingsOutput::ShowToast(err));
+                    let _ = sender.output(SettingsOutput::ShowToast(format!("{err:#}")));
                 }
             },
             SettingsInput::CurseForgeKeyLoaded(key) => {
@@ -1017,7 +1016,7 @@ impl SimpleComponent for SettingsPage {
                         let _ = sender.output(SettingsOutput::ShowToast(msg));
                     }
                     Err(err) => {
-                        let _ = sender.output(SettingsOutput::ShowToast(err));
+                        let _ = sender.output(SettingsOutput::ShowToast(format!("{err:#}")));
                     }
                 }
             }
@@ -1038,7 +1037,7 @@ impl SimpleComponent for SettingsPage {
                         let _ = sender.output(SettingsOutput::ClientIdChanged);
                     }
                     Err(err) => {
-                        let _ = sender.output(SettingsOutput::ShowToast(err));
+                        let _ = sender.output(SettingsOutput::ShowToast(format!("{err:#}")));
                     }
                 }
             }
@@ -1058,11 +1057,11 @@ impl SimpleComponent for SettingsPage {
                 let sender_bg = sender.clone();
                 relm4::tokio::spawn(async move {
                     let result = CF_API_KEY.save(&raw).await.map(|()| trimmed).map_err(|e| {
-                        t!(
+                        anyhow::anyhow!(t!(
                             "settings-error-save-credential",
                             "Failed to save credential: {err}",
                             err = e
-                        )
+                        ))
                     });
                     sender_bg.input(SettingsInput::CurseForgeKeySaved(result));
                 });
@@ -1083,11 +1082,11 @@ impl SimpleComponent for SettingsPage {
                 let sender_bg = sender.clone();
                 relm4::tokio::spawn(async move {
                     let result = CLIENT_ID.save(&raw).await.map(|()| trimmed).map_err(|e| {
-                        t!(
+                        anyhow::anyhow!(t!(
                             "settings-error-save-credential",
                             "Failed to save credential: {err}",
                             err = e
-                        )
+                        ))
                     });
                     sender_bg.input(SettingsInput::ClientIdSaved(result));
                 });
