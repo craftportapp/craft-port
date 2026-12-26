@@ -590,7 +590,7 @@ impl Component for GamePage {
                 }
 
                 Err(err) => {
-                    error!("Failed to load version manifest: {err}");
+                    error!("Failed to load version manifest: {err:#}");
                     let msg = t!(
                         "download-game-error-load-version-manifest",
                         "Failed to load version manifest: {err}",

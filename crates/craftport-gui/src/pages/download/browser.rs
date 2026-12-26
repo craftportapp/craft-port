@@ -871,7 +871,7 @@ impl Component for BrowserPage {
                         self.apply_results(items, total_hits);
                     }
                     Err(err) => {
-                        error!("Failed to search projects: {err}");
+                        error!("Failed to search projects: {err:#}");
                         let msg = t!(
                             "download-browser-error-search-projects",
                             "Failed to search projects: {err}",
