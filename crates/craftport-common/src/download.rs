@@ -185,9 +185,10 @@ async fn download_to_part(
 mod tests {
     use super::*;
     use crate::fs::TempDirGuard;
+    use crate::test_util::test_http_client;
     use std::sync::Mutex;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::TcpListener;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
 
     struct RecordingReporter {
         events: Mutex<Vec<(u64, u64)>>,
@@ -212,46 +213,6 @@ mod tests {
                 .expect("reporter mutex poisoned")
                 .push((done, total));
         }
-    }
-
-    async fn spawn_mock_server(status_line: &'static str, body: Vec<u8>) -> String {
-        let listener = TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("failed to bind local mock listener");
-        let addr = listener.local_addr().expect("failed to read local addr");
-
-        tokio::spawn(async move {
-            if let Ok((mut stream, _)) = listener.accept().await {
-                let mut buf = [0_u8; 1024];
-                let mut req = Vec::new();
-                while let Ok(n) = stream.read(&mut buf).await {
-                    if n == 0 {
-                        break;
-                    }
-                    req.extend_from_slice(&buf[..n]);
-                    if req.windows(4).any(|w| w == b"\r\n\r\n") {
-                        break;
-                    }
-                }
-
-                let header = format!(
-                    "HTTP/1.1 {status_line}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    body.len()
-                );
-                let _ = stream.write_all(header.as_bytes()).await;
-                let _ = stream.write_all(&body).await;
-                let _ = stream.shutdown().await;
-            }
-        });
-
-        format!("http://{addr}/file.bin")
-    }
-
-    fn test_client() -> reqwest::Client {
-        reqwest::Client::builder()
-            .no_proxy()
-            .build()
-            .expect("failed to build test reqwest client")
     }
 
     #[test]
@@ -291,15 +252,29 @@ mod tests {
     #[tokio::test]
     async fn test_download_file_success_and_progress() {
         let payload = b"hello craft port common downloader".to_vec();
-        let url = spawn_mock_server("200 OK", payload.clone()).await;
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/file.bin"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(payload.clone()))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let url = format!("{}/file.bin", server.uri());
 
         let temp = TempDirGuard::create_in_temp("dl_ok").expect("failed to create temp dir");
         let dest = temp.path().join("nested").join("output.tar.gz");
         let reporter = RecordingReporter::new();
 
-        download_file(&test_client(), &url, &dest, None, None, Some(&reporter))
-            .await
-            .expect("download should succeed");
+        download_file(
+            &test_http_client(),
+            &url,
+            &dest,
+            None,
+            None,
+            Some(&reporter),
+        )
+        .await
+        .expect("download should succeed");
 
         assert_eq!(
             std::fs::read(&dest).expect("failed to read downloaded file"),
@@ -323,12 +298,21 @@ mod tests {
         let expected_sha256 = crate::hash::sha256_hex(&payload);
         let temp = TempDirGuard::create_in_temp("dl_checksum_ok").expect("failed to create temp");
 
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/file.bin"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(payload.clone()))
+            .expect(2)
+            .mount(&server)
+            .await;
+        let url = format!("{}/file.bin", server.uri());
+        let client = test_http_client();
+
         // SHA-1 with uppercase and surrounding whitespace should still match.
-        let url1 = spawn_mock_server("200 OK", payload.clone()).await;
         let dest1 = temp.path().join("sha1.bin");
         download_file(
-            &test_client(),
-            &url1,
+            &client,
+            &url,
             &dest1,
             Some(payload.len() as u64),
             Some(Checksum::Sha1(format!(
@@ -342,11 +326,10 @@ mod tests {
         assert_eq!(std::fs::read(&dest1).expect("read sha1"), payload);
 
         // SHA-256 verification.
-        let url2 = spawn_mock_server("200 OK", payload.clone()).await;
         let dest2 = temp.path().join("sha256.bin");
         download_file(
-            &test_client(),
-            &url2,
+            &client,
+            &url,
             &dest2,
             Some(payload.len() as u64),
             Some(Checksum::Sha256(expected_sha256)),
@@ -362,12 +345,21 @@ mod tests {
         let payload = b"corrupted payload".to_vec();
         let temp = TempDirGuard::create_in_temp("dl_checksum_bad").expect("failed to create temp");
 
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/file.bin"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(payload))
+            .expect(2)
+            .mount(&server)
+            .await;
+        let url = format!("{}/file.bin", server.uri());
+        let client = test_http_client();
+
         // SHA-1 mismatch.
-        let url1 = spawn_mock_server("200 OK", payload.clone()).await;
         let dest1 = temp.path().join("bad_sha1.bin");
         let err1 = download_file(
-            &test_client(),
-            &url1,
+            &client,
+            &url,
             &dest1,
             None,
             Some(Checksum::Sha1(
@@ -382,11 +374,10 @@ mod tests {
         assert!(!part_path(&dest1).exists());
 
         // SHA-256 mismatch.
-        let url2 = spawn_mock_server("200 OK", payload).await;
         let dest2 = temp.path().join("bad_sha256.bin");
         let err2 = download_file(
-            &test_client(),
-            &url2,
+            &client,
+            &url,
             &dest2,
             None,
             Some(Checksum::Sha256("deadbeef".to_string())),
@@ -401,11 +392,18 @@ mod tests {
 
     #[tokio::test]
     async fn test_download_file_http_error_cleans_up() {
-        let url = spawn_mock_server("404 Not Found", b"not found".to_vec()).await;
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/file.bin"))
+            .respond_with(ResponseTemplate::new(404).set_body_bytes(b"not found".to_vec()))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let url = format!("{}/file.bin", server.uri());
         let temp = TempDirGuard::create_in_temp("dl_404").expect("failed to create temp dir");
         let dest = temp.path().join("missing.bin");
 
-        let err = download_file(&test_client(), &url, &dest, None, None, None)
+        let err = download_file(&test_http_client(), &url, &dest, None, None, None)
             .await
             .expect_err("404 response should fail");
 

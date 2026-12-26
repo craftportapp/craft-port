@@ -256,10 +256,7 @@ mod tests {
             .save_to_file(&cache_path)
             .expect("failed to save cache");
 
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .build()
-            .expect("create test client");
+        let client = craftport_common::test_util::test_http_client();
         let loaded = VersionManifest::fetch_with_cache(
             &client,
             dummy_url,
@@ -302,10 +299,7 @@ mod tests {
             .save_to_file(&bmclapi_cache_path)
             .expect("failed to save bmclapi cache");
 
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .build()
-            .expect("create test client");
+        let client = craftport_common::test_util::test_http_client();
         let loaded_official = VersionManifest::fetch_with_cache(
             &client,
             official_url,

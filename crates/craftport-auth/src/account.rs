@@ -323,10 +323,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_offline_access_token_and_authenticate_account() {
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .build()
-            .expect("failed to build test HTTP client");
+        let client = craftport_common::test_util::test_http_client();
         let mut account = Account::new_offline("Steve").expect("valid offline account");
         let original = account.clone();
 

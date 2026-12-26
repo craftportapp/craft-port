@@ -347,7 +347,7 @@ mod tests {
 
         fs::write(&loader_json_path, patch_json).expect("failed to write mock profile");
 
-        let client = reqwest::Client::new();
+        let client = craftport_common::test_util::test_http_client();
         let patch = MetaLoaderEntry::fetch_profile(
             MetaLoader::Fabric,
             &client,
@@ -395,7 +395,7 @@ mod tests {
 
         fs::write(&loader_json_path, patch_json).expect("failed to write mock quilt profile");
 
-        let client = reqwest::Client::new();
+        let client = craftport_common::test_util::test_http_client();
         let patch = MetaLoaderEntry::fetch_profile(
             MetaLoader::Quilt,
             &client,
@@ -487,10 +487,7 @@ mod tests {
             .save_to_file(&cache_file)
             .expect("failed to save cache");
 
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .build()
-            .expect("create test client");
+        let client = craftport_common::test_util::test_http_client();
         let loaded = MetaLoaderEntry::fetch_list_with_cache(
             MetaLoader::Fabric,
             &client,

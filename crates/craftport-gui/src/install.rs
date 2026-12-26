@@ -1453,13 +1453,11 @@ mod tests {
 
     #[test]
     fn test_spawn_modify_instance_to_vanilla_and_concurrency() {
+        use craftport_common::test_util::{test_http_client, test_tokio_runtime};
         use craftport_core::task::{TaskEvent, TaskState};
         use std::time::Duration;
 
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("failed to build tokio test runtime");
+        let rt = test_tokio_runtime();
 
         rt.block_on(async {
             let temp = TempDirGuard::create_in_temp("spawn_modify_vanilla")
@@ -1488,10 +1486,7 @@ mod tests {
 
             let config = Arc::new(SharedState::new());
             let active_install = Arc::new(Mutex::new(None));
-            let client = reqwest::Client::builder()
-                .no_proxy()
-                .build()
-                .expect("failed to build test client");
+            let client = test_http_client();
             let tasks = TaskManager::new();
             let mut sub = tasks.subscribe();
 
@@ -1616,20 +1611,17 @@ mod tests {
     #[test]
     fn test_spawn_modify_instance_switch_game_version() {
         use craftport_common::hash::sha1_hex;
+        use craftport_common::test_util::{test_http_client, test_tokio_runtime};
         use craftport_core::task::{TaskEvent, TaskState};
         use craftport_minecraft::{
             AssetIndexInfo, DownloadFile, Library, LibraryArtifact, LibraryDownloads,
             VersionDownloads, VersionType,
         };
-        use std::collections::HashMap;
         use std::time::Duration;
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        use tokio::net::TcpListener;
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
 
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("failed to build tokio test runtime");
+        let rt = test_tokio_runtime();
 
         rt.block_on(async {
             let temp = TempDirGuard::create_in_temp("spawn_modify_switch_version")
@@ -1640,10 +1632,8 @@ mod tests {
                 temp.path().join("cache"),
             );
 
-            let listener = TcpListener::bind("127.0.0.1:0")
-                .await
-                .expect("bind mock server");
-            let addr = listener.local_addr().expect("get local addr");
+            let server = MockServer::start().await;
+            let base_url = server.uri();
 
             let client_jar_bytes = b"new-client-jar-1.21.4".to_vec();
             let client_jar_sha1 = sha1_hex(&client_jar_bytes);
@@ -1664,13 +1654,13 @@ mod tests {
                     sha1: asset_index_sha1.clone(),
                     size: asset_index_bytes.len() as u64,
                     total_size: 0,
-                    url: format!("http://{addr}/assets/17.json"),
+                    url: format!("{base_url}/assets/17.json"),
                 },
                 downloads: VersionDownloads {
                     client: DownloadFile {
                         sha1: client_jar_sha1.clone(),
                         size: client_jar_bytes.len() as u64,
-                        url: format!("http://{addr}/client-1.21.4.jar"),
+                        url: format!("{base_url}/client-1.21.4.jar"),
                     },
                     server: None,
                 },
@@ -1682,7 +1672,7 @@ mod tests {
                             path: Some("com/example/testlib/1.0/testlib-1.0.jar".to_string()),
                             sha1: lib_jar_sha1,
                             size: lib_jar_bytes.len() as u64,
-                            url: format!("http://{addr}/libs/testlib-1.0.jar"),
+                            url: format!("{base_url}/libs/testlib-1.0.jar"),
                         }),
                         classifiers: None,
                     }),
@@ -1710,13 +1700,13 @@ mod tests {
                     sha1: asset_index_sha1,
                     size: 0,
                     total_size: 0,
-                    url: format!("http://{addr}/assets/fail.json"),
+                    url: format!("{base_url}/assets/fail.json"),
                 },
                 downloads: VersionDownloads {
                     client: DownloadFile {
                         sha1: client_jar_sha1,
                         size: client_jar_bytes.len() as u64,
-                        url: format!("http://{addr}/client-1.21.4.jar"),
+                        url: format!("{base_url}/client-1.21.4.jar"),
                     },
                     server: None,
                 },
@@ -1727,73 +1717,20 @@ mod tests {
                 serde_json::to_vec(&broken_metadata).expect("serialize broken metadata");
             let broken_metadata_sha1 = sha1_hex(&broken_metadata_bytes);
 
-            let mut routes: HashMap<String, (u16, Vec<u8>)> = HashMap::new();
-            routes.insert(
-                "/versions/1.21.4.json".to_string(),
-                (200, valid_metadata_bytes.clone()),
-            );
-            routes.insert(
-                "/versions/broken.json".to_string(),
-                (200, broken_metadata_bytes),
-            );
-            routes.insert("/assets/17.json".to_string(), (200, asset_index_bytes));
-            routes.insert("/assets/fail.json".to_string(), (500, Vec::new()));
-            routes.insert(
-                "/client-1.21.4.jar".to_string(),
-                (200, client_jar_bytes.clone()),
-            );
-            routes.insert(
-                "/libs/testlib-1.0.jar".to_string(),
-                (200, lib_jar_bytes.clone()),
-            );
-            let routes = Arc::new(routes);
-
-            let server_handle = tokio::spawn(async move {
-                loop {
-                    let Ok((mut stream, _)) = listener.accept().await else {
-                        break;
-                    };
-                    let routes = Arc::clone(&routes);
-                    tokio::spawn(async move {
-                        let mut raw = Vec::new();
-                        let mut buf = [0u8; 1024];
-                        loop {
-                            let Ok(n) = stream.read(&mut buf).await else {
-                                return;
-                            };
-                            if n == 0 {
-                                break;
-                            }
-                            raw.extend_from_slice(&buf[..n]);
-                            if raw.windows(4).any(|w| w == b"\r\n\r\n") {
-                                break;
-                            }
-                        }
-                        let req_str = String::from_utf8_lossy(&raw);
-                        let path = req_str
-                            .lines()
-                            .next()
-                            .and_then(|line| line.split_whitespace().nth(1))
-                            .unwrap_or("/");
-                        let (status, body) = routes
-                            .get(path)
-                            .cloned()
-                            .unwrap_or_else(|| (404, Vec::new()));
-                        let status_line = match status {
-                            200 => "200 OK",
-                            500 => "500 Internal Server Error",
-                            _ => "404 Not Found",
-                        };
-                        let header = format!(
-                            "HTTP/1.1 {status_line}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                            body.len()
-                        );
-                        let _ = stream.write_all(header.as_bytes()).await;
-                        let _ = stream.write_all(&body).await;
-                        let _ = stream.flush().await;
-                    });
-                }
-            });
+            for (route, status, body) in [
+                ("/versions/1.21.4.json", 200, valid_metadata_bytes.clone()),
+                ("/versions/broken.json", 200, broken_metadata_bytes),
+                ("/assets/17.json", 200, asset_index_bytes),
+                ("/assets/fail.json", 500, Vec::new()),
+                ("/client-1.21.4.jar", 200, client_jar_bytes.clone()),
+                ("/libs/testlib-1.0.jar", 200, lib_jar_bytes.clone()),
+            ] {
+                Mock::given(method("GET"))
+                    .and(path(route))
+                    .respond_with(ResponseTemplate::new(status).set_body_bytes(body))
+                    .mount(&server)
+                    .await;
+            }
 
             // Prepare existing Fabric 1.21.1 instance with existing files and stale native
             let mut inst =
@@ -1820,10 +1757,7 @@ mod tests {
 
             let config = Arc::new(SharedState::new());
             let active_install = Arc::new(Mutex::new(None));
-            let client = reqwest::Client::builder()
-                .no_proxy()
-                .build()
-                .expect("build test client");
+            let client = test_http_client();
             let tasks = TaskManager::new();
             let mut sub = tasks.subscribe();
 
@@ -1861,7 +1795,7 @@ mod tests {
                     game_version: Some(VersionEntry {
                         id: "1.21.5".to_string(),
                         version_type: VersionType::Release,
-                        url: format!("http://{addr}/versions/broken.json"),
+                        url: format!("{base_url}/versions/broken.json"),
                         time: String::new(),
                         release_time: String::new(),
                         sha1: broken_metadata_sha1,
@@ -1914,7 +1848,7 @@ mod tests {
                     game_version: Some(VersionEntry {
                         id: "1.21.4".to_string(),
                         version_type: VersionType::Snapshot,
-                        url: format!("http://{addr}/versions/1.21.4.json"),
+                        url: format!("{base_url}/versions/1.21.4.json"),
                         time: String::new(),
                         release_time: String::new(),
                         sha1: valid_metadata_sha1,
@@ -1993,8 +1927,6 @@ mod tests {
                 client_jar_bytes
             );
             assert_eq!(*active_install.lock(), None);
-
-            server_handle.abort();
         });
     }
 }

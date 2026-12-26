@@ -408,103 +408,38 @@ mod tests {
         }
     }
 
-    async fn read_http_post(stream: &mut tokio::net::TcpStream) -> (String, Vec<u8>) {
-        use tokio::io::AsyncReadExt;
-
-        let mut buf = Vec::new();
-        let mut tmp = [0u8; 4096];
-        let header_end = loop {
-            let n = stream.read(&mut tmp).await.expect("read http headers");
-            assert!(n > 0, "unexpected EOF before header end");
-            buf.extend_from_slice(&tmp[..n]);
-            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                break pos + 4;
-            }
-        };
-
-        let header_str = String::from_utf8(buf[..header_end].to_vec()).expect("utf8 headers");
-        let mut lines = header_str.split("\r\n");
-        let request_line = lines.next().expect("request line").to_string();
-
-        let mut content_length = 0usize;
-        for line in lines {
-            if let Some((name, value)) = line.split_once(':')
-                && name.trim().eq_ignore_ascii_case("content-length")
-            {
-                content_length = value.trim().parse().expect("valid content-length");
-            }
-        }
-
-        let mut body = buf[header_end..].to_vec();
-        while body.len() < content_length {
-            let n = stream.read(&mut tmp).await.expect("read http body");
-            assert!(n > 0, "unexpected EOF before body end");
-            body.extend_from_slice(&tmp[..n]);
-        }
-        body.truncate(content_length);
-
-        (request_line, body)
-    }
-
     async fn spawn_mock_cf_batch_server(
         expected_file_ids: serde_json::Value,
         files_data: Vec<ModFile>,
         expected_mod_ids: serde_json::Value,
         mods_data: Vec<ModInfo>,
-    ) -> (String, tokio::task::JoinHandle<()>) {
-        use tokio::io::AsyncWriteExt;
-        use tokio::net::TcpListener;
+    ) -> wiremock::MockServer {
+        use wiremock::matchers::{body_json, method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
 
-        let listener = TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind mock cfpack server");
-        let addr = listener.local_addr().expect("get local addr");
+        let server = MockServer::start().await;
 
-        let files_payload =
-            serde_json::to_string(&TestDataResponse { data: files_data }).expect("serialize files");
-        let mods_payload =
-            serde_json::to_string(&TestDataResponse { data: mods_data }).expect("serialize mods");
+        Mock::given(method("POST"))
+            .and(path("/v1/mods/files"))
+            .and(body_json(expected_file_ids))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(&TestDataResponse { data: files_data }),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
 
-        let handle = tokio::spawn(async move {
-            let mut saw_files = false;
-            let mut saw_mods = false;
+        Mock::given(method("POST"))
+            .and(path("/v1/mods"))
+            .and(body_json(expected_mod_ids))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(&TestDataResponse { data: mods_data }),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
 
-            for _ in 0..2 {
-                let (mut stream, _) = listener.accept().await.expect("accept conn");
-                let (req_line, body) = read_http_post(&mut stream).await;
-                let parsed: serde_json::Value =
-                    serde_json::from_slice(&body).expect("parse request json");
-
-                let payload = match req_line.as_str() {
-                    "POST /v1/mods/files HTTP/1.1" => {
-                        assert_eq!(parsed, expected_file_ids);
-                        saw_files = true;
-                        &files_payload
-                    }
-                    "POST /v1/mods HTTP/1.1" => {
-                        assert_eq!(parsed, expected_mod_ids);
-                        saw_mods = true;
-                        &mods_payload
-                    }
-                    other => panic!("unexpected request line: {other}"),
-                };
-
-                let resp = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                    payload.len(),
-                    payload
-                );
-                stream
-                    .write_all(resp.as_bytes())
-                    .await
-                    .expect("write mock cfpack response");
-            }
-
-            assert!(saw_files, "expected POST /v1/mods/files");
-            assert!(saw_mods, "expected POST /v1/mods");
-        });
-
-        (format!("http://{addr}/v1"), handle)
+        server
     }
 
     #[test]
@@ -783,10 +718,7 @@ mod tests {
     #[tokio::test]
     async fn test_cfpack_resolve_files() {
         let mut env = TempEnv::lock().await;
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .build()
-            .expect("create test client");
+        let client = craftport_common::test_util::test_http_client();
 
         // Empty input returns empty resolution immediately even without an API key
         env.remove("CURSEFORGE_API_KEY");
@@ -842,7 +774,7 @@ mod tests {
             },
         ];
 
-        let (base_url, server) = spawn_mock_cf_batch_server(
+        let server = spawn_mock_cf_batch_server(
             serde_json::json!({ "fileIds": [100_u64, 200, 300, 400, 500, 600, 700] }),
             vec![
                 sample_mod_file(
@@ -888,11 +820,11 @@ mod tests {
             ],
         )
         .await;
+        let base_url = format!("{}/v1", server.uri());
 
         let resolution = resolve_files_with_base_url(&entries, &client, &base_url)
             .await
             .expect("mocked cfpack files should resolve");
-        server.await.expect("join mock server");
 
         assert_eq!(
             resolution.files,
@@ -988,18 +920,18 @@ mod tests {
             let mut zero_file = sample_mod_file(888, 88, "zero.jar", None, Some("sha1_zero"));
             zero_file.file_length = 0;
 
-            let (zero_base_url, zero_server) = spawn_mock_cf_batch_server(
+            let zero_server = spawn_mock_cf_batch_server(
                 serde_json::json!({ "fileIds": [888_u64] }),
                 vec![zero_file],
                 serde_json::json!({ "modIds": [88_u64] }),
                 vec![sample_mod_info(88, Some(6), "Zero Length Mod")],
             )
             .await;
+            let zero_base_url = format!("{}/v1", zero_server.uri());
 
             let zero_res = resolve_files_with_base_url(&zero_entries, &client, &zero_base_url)
                 .await
                 .expect("zero-length restricted file should resolve as manual");
-            zero_server.await.expect("join zero-length mock server");
             assert_eq!(zero_res.manual_files.len(), 1);
             assert_eq!(zero_res.manual_files[0].file_length, None);
             assert_eq!(zero_res.manual_files[0].sha1.as_deref(), Some("sha1_zero"));
@@ -1014,7 +946,7 @@ mod tests {
                 required: true,
             }];
 
-            let (unsafe_base_url, unsafe_server) = spawn_mock_cf_batch_server(
+            let unsafe_server = spawn_mock_cf_batch_server(
                 serde_json::json!({ "fileIds": [999_u64] }),
                 vec![sample_mod_file(
                     999,
@@ -1027,11 +959,11 @@ mod tests {
                 vec![sample_mod_info(99, Some(6), "Bad File")],
             )
             .await;
+            let unsafe_base_url = format!("{}/v1", unsafe_server.uri());
 
             let err = resolve_files_with_base_url(&unsafe_entries, &client, &unsafe_base_url)
                 .await
                 .expect_err("unsafe CurseForge file_name should be rejected");
-            unsafe_server.await.expect("join unsafe-name mock server");
             assert!(matches!(
                 err,
                 MinecraftError::ModpackUnsafePath { ref path } if path == unsafe_name

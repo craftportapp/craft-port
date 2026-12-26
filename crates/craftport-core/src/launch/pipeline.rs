@@ -178,6 +178,7 @@ mod tests {
     use craftport_common::arch::Arch;
     use craftport_common::fs::TempDirGuard;
     use craftport_common::language::Language;
+    use craftport_common::test_util::test_http_client;
     use craftport_minecraft::{
         AssetIndexInfo, AssetObject, DownloadFile, Library, LibraryArtifact, LibraryDownloads,
         VersionDownloads, VersionType,
@@ -185,13 +186,6 @@ mod tests {
     use std::collections::HashMap;
     use std::fs;
     use std::path::PathBuf;
-
-    fn test_http_client() -> reqwest::Client {
-        reqwest::Client::builder()
-            .no_proxy()
-            .build()
-            .expect("failed to build test HTTP client")
-    }
 
     fn test_metadata(libraries: Vec<Library>) -> VersionMetadata {
         VersionMetadata {

@@ -25,6 +25,8 @@ Even if forced to modify production code, modification is not allowed.
   - If the production code has a bug, point out the issue explicitly, but **do not modify the production code**.
 - **No masking bugs:** It is strictly forbidden to delete test cases, disable tests, or alter test logic to cover up real bugs.
 - Placeholder or rubber-stamp tests that deceive no one—such as tests that still pass even if production code is arbitrarily broken—are strictly prohibited.
+- Do not duplicate extensive boilerplate code; reuse existing factory methods in test_util.
+- Do not modify test_util. If a needed factory method is missing, stop and ask the user to implement it.
 
 # Code Review Guidelines
 

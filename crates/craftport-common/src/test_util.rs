@@ -62,6 +62,20 @@ impl Drop for TempEnv {
     }
 }
 
+pub fn test_http_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .expect("failed to build test HTTP client")
+}
+
+pub fn test_tokio_runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("failed to build test tokio runtime")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
