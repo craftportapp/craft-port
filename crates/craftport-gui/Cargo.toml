@@ -38,6 +38,7 @@ uuid = { workspace = true }
 
 reqwest = { workspace = true }
 thiserror = { workspace = true }
+anyhow = { workspace = true }
 
 serde_json = { workspace = true }
 image = { workspace = true }

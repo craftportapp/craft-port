@@ -34,6 +34,7 @@ use craftport_core::{
     task::TaskManager,
 };
 
+use craftport_i18n::LocalizedResultExt;
 use gtk::{gio, prelude::*};
 
 use libadwaita::prelude::*;
@@ -179,7 +180,7 @@ pub enum ModsInput {
     ModUpdateFinished {
         instance_id: String,
         old_jar_name: String,
-        result: Result<ModEntry, String>,
+        result: anyhow::Result<ModEntry>,
     },
     ModUpdateCancelled {
         instance_id: String,
@@ -198,13 +199,13 @@ pub enum ModsOutput {
 pub enum ModsCmdOutput {
     ModsLoaded {
         request_id: u64,
-        result: Result<Vec<ModEntry>, String>,
+        result: anyhow::Result<Vec<ModEntry>>,
     },
 
     ModToggled {
         request_id: u64,
         file_name: String,
-        result: Result<ModEntry, String>,
+        result: anyhow::Result<ModEntry>,
     },
 
     BatchToggled {
@@ -236,7 +237,7 @@ pub enum ModsCmdOutput {
         check_request_id: u64,
         instance_id: String,
         resolved_info: HashMap<String, ModRemoteInfo>,
-        result: Result<HashMap<String, ModUpdate>, String>,
+        result: anyhow::Result<HashMap<String, ModUpdate>>,
     },
 }
 
@@ -420,13 +421,13 @@ impl ModsPage {
 
         sender.oneshot_command(async move {
             let result = relm4::tokio::task::spawn_blocking(move || {
-                craftport_core::mods::list_mods(&mods_dir).map_err(|err| err.to_i18n())
+                craftport_core::mods::list_mods(&mods_dir).localize()
             })
             .await;
 
             let result = match result {
                 Ok(res) => res,
-                Err(err) => Err(err.to_string()),
+                Err(err) => Err(err.into()),
             };
 
             ModsCmdOutput::ModsLoaded { request_id, result }
@@ -457,14 +458,13 @@ impl ModsPage {
         sender.oneshot_command(async move {
             let target_name = file_name.clone();
             let result = relm4::tokio::task::spawn_blocking(move || {
-                craftport_core::mods::set_mod_enabled(&mods_dir, &target_name, enabled)
-                    .map_err(|err| err.to_i18n())
+                craftport_core::mods::set_mod_enabled(&mods_dir, &target_name, enabled).localize()
             })
             .await;
 
             let result = match result {
                 Ok(res) => res,
-                Err(err) => Err(err.to_string()),
+                Err(err) => Err(err.into()),
             };
 
             ModsCmdOutput::ModToggled {
@@ -982,7 +982,7 @@ impl ModsPage {
                 download_source,
             )
             .await
-            .map_err(|err| err.to_i18n());
+            .localize();
 
             ModsCmdOutput::UpdatesChecked {
                 check_request_id,
@@ -1325,10 +1325,10 @@ impl ModsPage {
                         |done, total| reporter.report(done, total),
                     )
                     .await
-                    .map_err(|err| err.to_i18n());
+                    .localize();
 
                     guard.finished = true;
-                    let task_res = result.as_ref().map(|_| ()).map_err(Clone::clone);
+                    let task_res = result.as_ref().map(|_| ()).map_err(|e| format!("{e:#}"));
 
                     let _ = ui_sender.send(ModsInput::ModUpdateFinished {
                         instance_id,
@@ -2071,8 +2071,8 @@ impl Component for ModsPage {
                         }
                     }
                     Err(err) => {
-                        warn!("Failed to update mod '{old_jar_name}': {err}");
-                        let _ = sender.output(ModsOutput::ShowToast(err));
+                        warn!("Failed to update mod '{old_jar_name}': {err:#}");
+                        let _ = sender.output(ModsOutput::ShowToast(format!("{err:#}")));
                         if is_current {
                             self.update_notify.notify_waiters();
                         }
@@ -2169,7 +2169,7 @@ impl Component for ModsPage {
                         self.selection_toggle.set_active(false);
                         self.lookup_request_id.fetch_add(1, Ordering::AcqRel);
                         self.remote_info.borrow_mut().clear();
-                        self.state = LoadState::Error(err);
+                        self.state = LoadState::Error(format!("{err:#}"));
                     }
                 }
             }
@@ -2188,7 +2188,7 @@ impl Component for ModsPage {
                         }
                     }
                     Err(err) => {
-                        let _ = sender.output(ModsOutput::ShowToast(err));
+                        let _ = sender.output(ModsOutput::ShowToast(format!("{err:#}")));
                         // Re-bind the unchanged entry so the switch snaps back to its real state.
                         if let Some(pos) = self.find_mod_index(&file_name)
                             && let Some(unchanged) = self
@@ -2252,7 +2252,7 @@ impl Component for ModsPage {
                                     state.updates = updates;
                                     Some((true, toast))
                                 }
-                                Err(err) => Some((false, Some(err))),
+                                Err(err) => Some((false, Some(format!("{err:#}")))),
                             }
                         }
                         _ => None,

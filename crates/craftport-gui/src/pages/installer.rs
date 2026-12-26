@@ -10,10 +10,12 @@ pub mod version_select;
 
 use std::{collections::HashMap, num::NonZeroUsize, path::PathBuf, sync::Arc, time::Duration};
 
+use anyhow::bail;
 use craftport_common::cache::memory::MemoryCache;
 use craftport_core::{
     CoreError, Instance, InstanceConfig, LauncherConfig, ModLoader, manager::InstanceManager,
 };
+use craftport_i18n::LocalizedResultExt;
 use craftport_minecraft::{
     AssetItemData, AssetVersion, DownloadSource, ModpackManifest, ProjectHost, ProjectType,
     VersionEntry, curseforge, modrinth,
@@ -151,21 +153,21 @@ async fn fetch_asset_versions(
     project_id: &str,
 
     download_source: DownloadSource,
-) -> Result<Vec<AssetVersion>, String> {
+) -> anyhow::Result<Vec<AssetVersion>> {
     match host {
         ProjectHost::Modrinth => {
             modrinth::ProjectVersion::fetch_list(client, project_id, &[], &[], download_source)
                 .await
                 .map(|list| list.into_iter().map(AssetVersion::from).collect())
-                .map_err(|e| e.to_i18n())
+                .localize()
         }
         ProjectHost::CurseForge => {
-            let mod_id = curseforge::parse_project_id(project_id).map_err(|e| e.to_i18n())?;
+            let mod_id = curseforge::parse_project_id(project_id).localize()?;
 
             curseforge::ModFile::fetch_list(client, mod_id, None, None)
                 .await
                 .map(|list| list.into_iter().map(AssetVersion::from).collect())
-                .map_err(|e| e.to_i18n())
+                .localize()
         }
     }
 }
@@ -176,7 +178,7 @@ async fn fetch_project_details(
     ids: &[String],
 
     download_source: DownloadSource,
-) -> Result<HashMap<String, AssetItemData>, String> {
+) -> anyhow::Result<HashMap<String, AssetItemData>> {
     match host {
         ProjectHost::Modrinth => modrinth::ProjectDetail::fetch_batch(client, ids, download_source)
             .await
@@ -188,13 +190,13 @@ async fn fetch_project_details(
                     })
                     .collect()
             })
-            .map_err(|e| e.to_i18n()),
+            .localize(),
         ProjectHost::CurseForge => {
             let mod_ids: Vec<u64> = ids
                 .iter()
                 .map(|id| curseforge::parse_project_id(id))
                 .collect::<craftport_minecraft::Result<Vec<_>>>()
-                .map_err(|e| e.to_i18n())?;
+                .localize()?;
 
             curseforge::fetch_projects_batch(client, &mod_ids)
                 .await
@@ -203,7 +205,7 @@ async fn fetch_project_details(
                         .map(|info| (info.id.to_string(), AssetItemData::from(info)))
                         .collect()
                 })
-                .map_err(|e| e.to_i18n())
+                .localize()
         }
     }
 }
@@ -355,9 +357,9 @@ pub struct InstallerPage {
 }
 
 impl InstallerPage {
-    fn validate_new_instance_id(&self, id: &str) -> Result<(), String> {
+    fn validate_new_instance_id(&self, id: &str) -> anyhow::Result<()> {
         if self.active_install.lock().is_some() {
-            return Err(t!(
+            bail!(t!(
                 "instances-create-error-active-install",
                 "Another installation is already in progress"
             ));
@@ -365,7 +367,7 @@ impl InstallerPage {
 
         if let Err(err) = InstanceConfig::validate_instance_id(id) {
             error!("Failed to create instance id: {err}");
-            return Err(t!(
+            bail!(t!(
                 "instances-create-error-create-instance-id",
                 "Failed to create instance id: {err}",
                 err = err
@@ -375,15 +377,15 @@ impl InstallerPage {
         let mgr = self.mgr.read();
 
         if mgr.is_id_taken(id) {
-            return Err(CoreError::InstanceAlreadyExists { id: id.to_string() }.to_i18n());
+            bail!(CoreError::InstanceAlreadyExists { id: id.to_string() }.to_i18n());
         }
 
         Ok(())
     }
 
-    fn validate_new_instance_name(&self, name: &str) -> Result<(), String> {
+    fn validate_new_instance_name(&self, name: &str) -> anyhow::Result<()> {
         if self.active_install.lock().is_some() {
-            return Err(t!(
+            bail!(t!(
                 "instances-create-error-active-install",
                 "Another installation is already in progress"
             ));
@@ -391,7 +393,7 @@ impl InstallerPage {
 
         if let Err(err) = InstanceConfig::validate_instance_name(name) {
             error!("Failed to create instance name: {err}");
-            return Err(t!(
+            bail!(t!(
                 "instances-create-error-create-instance-name",
                 "Failed to create instance name: {err}",
                 err = err
@@ -583,13 +585,13 @@ impl Component for InstallerPage {
                 loader,
                 loader_version,
             } => {
-                if let Err(msg) = self.validate_new_instance_id(&id) {
-                    let _ = sender.output(InstallerOutput::ShowToast(msg));
+                if let Err(err) = self.validate_new_instance_id(&id) {
+                    let _ = sender.output(InstallerOutput::ShowToast(format!("{err:#}")));
                     return;
                 }
 
-                if let Err(msg) = self.validate_new_instance_name(&name) {
-                    let _ = sender.output(InstallerOutput::ShowToast(msg));
+                if let Err(err) = self.validate_new_instance_name(&name) {
+                    let _ = sender.output(InstallerOutput::ShowToast(format!("{err:#}")));
                     return;
                 }
 
@@ -730,13 +732,13 @@ impl Component for InstallerPage {
                 }
             },
             InstallerInput::InstallModpack { id, name, source } => {
-                if let Err(msg) = self.validate_new_instance_name(&name) {
-                    let _ = sender.output(InstallerOutput::ShowToast(msg));
+                if let Err(err) = self.validate_new_instance_name(&name) {
+                    let _ = sender.output(InstallerOutput::ShowToast(format!("{err:#}")));
                     return;
                 }
 
-                if let Err(msg) = self.validate_new_instance_id(&id) {
-                    let _ = sender.output(InstallerOutput::ShowToast(msg));
+                if let Err(err) = self.validate_new_instance_id(&id) {
+                    let _ = sender.output(InstallerOutput::ShowToast(format!("{err:#}")));
                     return;
                 }
 
@@ -887,7 +889,7 @@ mod tests {
                 )
                 .await
                 .expect_err("invalid CurseForge project ID should fail");
-                assert!(!err.is_empty());
+                assert!(!err.to_string().is_empty());
             }
 
             // Empty ID batches return an empty map without network or API key access.
@@ -908,7 +910,7 @@ mod tests {
             )
             .await
             .expect_err("batch with invalid CurseForge ID should fail");
-            assert!(!err.is_empty());
+            assert!(!err.to_string().is_empty());
         });
     }
 

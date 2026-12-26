@@ -6,6 +6,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 use adw::prelude::*;
+use anyhow::bail;
 use craftport_core::manager::InstanceManager;
 use craftport_core::task::TaskManager;
 use craftport_core::{LauncherConfig, ModLoader};
@@ -128,10 +129,10 @@ impl InstanceDetail {
             .unwrap_or(t!("instance-settings-none", "None"))
     }
 
-    fn open_directory(path: &Path) -> Result<(), String> {
+    fn open_directory(path: &Path) -> anyhow::Result<()> {
         if let Err(err) = std::fs::create_dir_all(path) {
             error!("Failed to create directory '{}': {err}", path.display());
-            return Err(t!(
+            bail!(t!(
                 "instance-detail-error-create-directory",
                 "Failed to create directory: {err}",
                 err = err,
@@ -143,7 +144,7 @@ impl InstanceDetail {
             gtk::gio::AppInfo::launch_default_for_uri(&file.uri(), gtk::gio::AppLaunchContext::NONE)
         {
             error!("Failed to open directory '{}': {err}", path.display());
-            return Err(t!(
+            bail!(t!(
                 "instance-detail-error-open-directory",
                 "Failed to open directory: {err}",
                 err = err,
@@ -693,7 +694,7 @@ impl SimpleComponent for InstanceDetail {
                 };
 
                 if let Err(err) = Self::open_directory(&target_dir) {
-                    let _ = sender.output(InstanceDetailOutput::ShowToast(err));
+                    let _ = sender.output(InstanceDetailOutput::ShowToast(format!("{err:#}")));
                 }
             }
             InstanceDetailInput::Refresh => {

@@ -19,6 +19,7 @@ use craftport_core::manager::InstanceManager;
 use craftport_core::update::ReleaseInfo;
 use craftport_core::{CoreError, LauncherConfig, LauncherDirs, launch};
 
+use craftport_i18n::LocalizedResultExt;
 use craftport_minecraft::download;
 use gtk::prelude::*;
 use parking_lot::Mutex;
@@ -584,15 +585,17 @@ impl HomePage {
             let instance_id = instance.id().to_owned();
 
             sender.oneshot_command(async move {
-                let check_res = tokio::task::spawn_blocking(move || -> Result<bool, String> {
-                    craftport_core::manual::reconcile_required(&dir).map_err(|e| e.to_i18n())
+                let check_res = tokio::task::spawn_blocking(move || {
+                    craftport_core::manual::reconcile_required(&dir).localize()
                 })
                 .await;
 
                 match check_res {
                     Ok(Ok(true)) => HomeCmdOutput::ManualDownloadsRequired(instance_id),
                     Ok(Ok(false)) => HomeCmdOutput::ManualCheckPassed,
-                    Ok(Err(err)) => HomeCmdOutput::LaunchFinished(Err(LaunchError::Other(err))),
+                    Ok(Err(err)) => {
+                        HomeCmdOutput::LaunchFinished(Err(LaunchError::Other(format!("{err:#}"))))
+                    }
                     Err(err) => {
                         HomeCmdOutput::LaunchFinished(Err(LaunchError::Other(err.to_string())))
                     }

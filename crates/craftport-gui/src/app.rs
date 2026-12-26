@@ -41,6 +41,7 @@ use crate::{
 };
 use adw::prelude::*;
 use craftport_common::http::{build_bulk_client, build_client};
+use craftport_i18n::LocalizedResultExt;
 use craftport_minecraft::{AssetItemData, AssetVersion, ModpackManifest, VersionEntry};
 use gtk::prelude::*;
 use libadwaita::NavigationPage;
@@ -288,7 +289,7 @@ pub enum AppMsg {
     ImportLocalModpack(PathBuf),
     LocalModpackParsed {
         path: PathBuf,
-        result: Result<Box<ModpackManifest>, String>,
+        result: anyhow::Result<Box<ModpackManifest>>,
     },
     OpenManualDownloads {
         instance_id: String,
@@ -1061,7 +1062,7 @@ impl SimpleComponent for AppModel {
                 relm4::tokio::task::spawn_blocking(move || {
                     let result = ModpackManifest::parse_from_zip(&path)
                         .map(Box::new)
-                        .map_err(|e| e.to_i18n());
+                        .localize();
                     sender.input(AppMsg::LocalModpackParsed { path, result });
                 });
             }
@@ -1078,7 +1079,7 @@ impl SimpleComponent for AppModel {
                     self.current_view = AppView::Installer;
                 }
                 Err(err) => {
-                    sender.input(AppMsg::ShowToast(err));
+                    sender.input(AppMsg::ShowToast(format!("{err:#}")));
                 }
             },
             AppMsg::OpenManualDownloads {

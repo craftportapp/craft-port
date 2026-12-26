@@ -8,11 +8,12 @@ use craftport_core::{
     export::{collect_export_files, modpack_loader, resolve_export_mods},
     task::TaskManager,
 };
+use craftport_i18n::LocalizedResultExt;
 use craftport_minecraft::mrpack::MrpackIndex;
 use relm4::tokio;
 use tracing::info;
 
-use crate::{app::AppMsg, i18n::LocalizeError, t};
+use crate::{app::AppMsg, t};
 
 #[derive(Debug, Clone)]
 pub struct ExportRequest {
@@ -50,21 +51,20 @@ pub fn spawn_mrpack_export(
         async move {
             task_mgr.start_stage(task_id, STAGE_COLLECT);
             // Put it at the beginning to prevent the modloader from running a scan and reverse check in vain
-            let loader = modpack_loader(&req.instance).map_err(|e| e.to_i18n())?;
+            let loader = modpack_loader(&req.instance).localize()?;
 
             let instance = req.instance.clone();
             let selected = req.selected.clone();
 
             let collected =
                 tokio::task::spawn_blocking(move || collect_export_files(&instance, &selected))
-                    .await
-                    .map_err(|e| e.to_string())?
-                    .map_err(|e| e.to_i18n())?;
+                    .await?
+                    .localize()?;
 
             task_mgr.start_stage(task_id, STAGE_RESOLVE);
             let resolved = resolve_export_mods(&client, collected.mods)
                 .await
-                .map_err(|e| e.to_i18n())?;
+                .localize()?;
 
             task_mgr.start_stage(task_id, STAGE_PACKAGE);
             let mut overrides = collected.overrides;
@@ -89,9 +89,8 @@ pub fn spawn_mrpack_export(
                 })?;
                 Ok(())
             })
-            .await
-            .map_err(|e| e.to_string())?
-            .map_err(|e| e.to_i18n())?;
+            .await?
+            .localize()?;
 
             info!(
                 "Exported modpack '{}' to '{}'",
@@ -105,7 +104,7 @@ pub fn spawn_mrpack_export(
                 name = pack_name
             )));
 
-            Ok(())
+            anyhow::Ok(())
         }
     });
 }

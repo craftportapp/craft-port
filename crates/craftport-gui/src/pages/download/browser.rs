@@ -5,6 +5,7 @@ use std::{num::NonZeroUsize, sync::Arc, time::Duration};
 
 use craftport_common::cache::memory::MemoryCache;
 use craftport_core::LauncherConfig;
+use craftport_i18n::LocalizedResultExt;
 use craftport_minecraft::{
     AssetFilterState, AssetItemData, DownloadSource, ProjectHost, ProjectType, SearchIndex,
     curseforge, modrinth,
@@ -22,7 +23,6 @@ use relm4::{
 use tracing::error;
 
 use crate::{
-    i18n::LocalizeError,
     icon_cache::{CacheLookup, IconCache},
     pages::LoadState,
     t,
@@ -303,7 +303,7 @@ pub enum BrowserOutput {
 pub enum BrowserCmdOutput {
     SearchLoaded {
         request_id: u64,
-        result: Result<(Vec<AssetItemData>, u32), String>,
+        result: anyhow::Result<(Vec<AssetItemData>, u32)>,
         cache_key: SearchCacheKey,
     },
 }
@@ -378,7 +378,7 @@ impl BrowserPage {
                                 Self::clamp_total_hits(ProjectHost::Modrinth, resp.total_hits),
                             )
                         })
-                        .map_err(|e| e.to_i18n())
+                        .localize()
                 }
                 ProjectHost::CurseForge => {
                     let params = curseforge::SearchParams::from(&filter);
@@ -392,7 +392,7 @@ impl BrowserPage {
                             );
                             (items, total_hits)
                         })
-                        .map_err(|e| e.to_i18n())
+                        .localize()
                 }
             };
 
@@ -871,7 +871,7 @@ impl Component for BrowserPage {
                         self.apply_results(items, total_hits);
                     }
                     Err(err) => {
-                        error!("Failed to search projects: {err}");
+                        error!("Failed to search projects: {err:#}");
                         let msg = t!(
                             "download-browser-error-search-projects",
                             "Failed to search projects: {err}",
