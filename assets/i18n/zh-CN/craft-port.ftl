@@ -139,16 +139,10 @@ cache-error-io = 路径 '{ $path }' 处发生 I/O 错误：{ $source }
 cache-error-json = 解析 JSON 失败：{ $arg0 }
 # Source: System clock error: { $arg0 }
 cache-error-system-time = 系统时钟错误：{ $arg0 }
-# Source: Craft Port command-line interface
-cli-about = Craft Port 命令行界面
 # Source: Failed to initialize launcher configuration: { $err }
 cli-error-init-config = 初始化启动器配置失败：{ $err }
 # Source: Failed to initialize Tokio runtime: { $err }
 cli-error-init-runtime = 初始化 Tokio 运行时失败：{ $err }
-# Source: Run without arguments to launch the graphical interface.
-cli-help-integrated = 不带参数运行以启动图形界面。
-# Source: Run without a subcommand to open interactive mode.
-cli-help-standalone = 不带子命令运行以进入交互模式。
 # Source: Exit
 cli-interactive-action-exit = 退出
 # Source: Launch an instance

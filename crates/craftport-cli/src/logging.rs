@@ -9,7 +9,9 @@ use tracing_appender::{
 };
 use tracing_subscriber::{EnvFilter, fmt, layer::SubscriberExt, util::SubscriberInitExt};
 
-pub fn init_logging(logs_dir: &Path, verbose: bool) -> Option<WorkerGuard> {
+use crate::cli::ColorChoice;
+
+pub fn init_logging(logs_dir: &Path, color: ColorChoice, verbose: bool) -> Option<WorkerGuard> {
     let mut filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
 
     for directive in ["reqwest=warn", "hyper=warn"] {
@@ -18,7 +20,17 @@ pub fn init_logging(logs_dir: &Path, verbose: bool) -> Option<WorkerGuard> {
         }
     }
 
-    let stderr_layer = verbose.then(|| fmt::layer().with_writer(std::io::stderr));
+    let use_ansi = match color {
+        ColorChoice::Always => true,
+        ColorChoice::Never => false,
+        ColorChoice::Auto => console::colors_enabled_stderr(),
+    };
+
+    let stderr_layer = verbose.then(|| {
+        fmt::layer()
+            .with_writer(std::io::stderr)
+            .with_ansi(use_ansi)
+    });
 
     let file_appender = std::fs::create_dir_all(logs_dir)
         .map_err(|err| err.to_string())
@@ -55,6 +67,8 @@ pub fn init_logging(logs_dir: &Path, verbose: bool) -> Option<WorkerGuard> {
 
 #[cfg(test)]
 mod tests {
+    use crate::cli::ColorChoice;
+
     use super::init_logging;
     use craftport_common::fs::TempDirGuard;
 
@@ -107,7 +121,7 @@ mod tests {
         let logs_dir = temp.path().join("nested").join("logs");
         assert!(!logs_dir.exists());
 
-        let guard = init_logging(&logs_dir, false);
+        let guard = init_logging(&logs_dir, ColorChoice::Auto, false);
         assert!(guard.is_some(), "file logging guard should be returned");
         assert!(logs_dir.is_dir(), "logs directory should be created");
 
@@ -163,11 +177,11 @@ mod tests {
             .expect("failed to create temp test dir");
         let logs_dir = temp.path().join("logs");
 
-        let guard = init_logging(&logs_dir, true);
+        let guard = init_logging(&logs_dir, ColorChoice::Auto, true);
         assert!(guard.is_some());
 
         // Calling init_logging again must not panic because try_init is used.
-        let second_guard = init_logging(&logs_dir, true);
+        let second_guard = init_logging(&logs_dir, ColorChoice::Auto, true);
         assert!(second_guard.is_some());
 
         tracing::info!("CLI verbose log marker");
@@ -198,7 +212,7 @@ mod tests {
         let blocking_file = temp.path().join("not_a_dir");
         std::fs::write(&blocking_file, b"occupied").expect("failed to write blocking file");
 
-        let guard = init_logging(&blocking_file, true);
+        let guard = init_logging(&blocking_file, ColorChoice::Auto, true);
         assert!(
             guard.is_none(),
             "file logging guard should be None when logs_dir cannot be created"

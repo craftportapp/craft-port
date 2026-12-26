@@ -1,7 +1,24 @@
 // SPDX-FileCopyrightText: 2026 The Craft Port Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{
+    Args, Parser, Subcommand, ValueEnum,
+    builder::{
+        Styles,
+        styling::{AnsiColor, Effects},
+    },
+};
+use craftport_common::Language;
+
+/// Straight up copied from cargo's help colors.
+const HELP_STYLES: Styles = Styles::styled()
+    .header(AnsiColor::BrightGreen.on_default().effects(Effects::BOLD))
+    .usage(AnsiColor::BrightGreen.on_default().effects(Effects::BOLD))
+    .literal(AnsiColor::BrightCyan.on_default().effects(Effects::BOLD))
+    .placeholder(AnsiColor::Cyan.on_default())
+    .valid(AnsiColor::BrightCyan.on_default().effects(Effects::BOLD))
+    .invalid(AnsiColor::Yellow.on_default().effects(Effects::BOLD))
+    .error(AnsiColor::BrightRed.on_default().effects(Effects::BOLD));
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ValueEnum)]
 pub enum ColorChoice {
@@ -16,9 +33,13 @@ impl ColorChoice {
         match self {
             Self::Always => {
                 owo_colors::set_override(true);
+                console::set_colors_enabled(true);
+                console::set_colors_enabled_stderr(true);
             }
             Self::Never => {
                 owo_colors::set_override(false);
+                console::set_colors_enabled(false);
+                console::set_colors_enabled_stderr(false);
             }
             Self::Auto => {
                 // Avoid leftovers
@@ -28,8 +49,34 @@ impl ColorChoice {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum LangChoice {
+    System,
+    #[value(name = "en-US", alias = "en")]
+    English,
+    #[value(name = "zh-CN", alias = "zh")]
+    SimplifiedChinese,
+    #[value(name = "en-Qabs", alias = "upside-down")]
+    UpsideDownEnglish,
+    #[value(name = "zh-Qabm", alias = "martian")]
+    MartianChinese,
+}
+
+impl From<LangChoice> for Language {
+    fn from(lang: LangChoice) -> Self {
+        match lang {
+            LangChoice::System => Language::System,
+            LangChoice::English => Language::English,
+            LangChoice::SimplifiedChinese => Language::SimplifiedChinese,
+            LangChoice::UpsideDownEnglish => Language::UpsideDownEnglish,
+            LangChoice::MartianChinese => Language::MartianChinese,
+        }
+    }
+}
+
+/// Craft Port — Minecraft launcher
 #[derive(Parser)]
-#[command(version)]
+#[command(version, styles = HELP_STYLES)]
 pub struct Cli {
     /// Enable verbose diagnostic logs on stderr
     #[arg(short, long, global = true)]
@@ -42,6 +89,10 @@ pub struct Cli {
     /// Control colored terminal output
     #[arg(long, value_enum, default_value_t = ColorChoice::Auto, global = true)]
     pub color: ColorChoice,
+
+    /// Override the display language for this invocation
+    #[arg(long, value_enum, ignore_case = true, global = true)]
+    pub lang: Option<LangChoice>,
 
     #[command(subcommand)]
     pub command: Option<Commands>,

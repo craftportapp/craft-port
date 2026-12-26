@@ -40,31 +40,14 @@ pub fn try_run_from_env(mode: EntryMode) -> Option<ExitCode> {
         return None;
     }
 
-    // Load i18n first so help text is localized
-    let loaded = LauncherDirs::new().and_then(|dirs| {
-        let cfg = LauncherConfig::load_or_recommended(&dirs.config_file())?;
-        Ok((dirs, cfg))
-    });
-
-    if let Ok((_, cfg)) = &loaded {
-        apply_language(cfg.language);
-    }
-
     let after_help = match mode {
-        EntryMode::StandaloneCli => t!(
-            "cli-help-standalone",
-            "Run without a subcommand to open interactive mode."
-        ),
-        EntryMode::IntegratedGui => t!(
-            "cli-help-integrated",
-            "Run without arguments to launch the graphical interface."
-        ),
+        EntryMode::StandaloneCli => "Run without a subcommand to open interactive mode.",
+        EntryMode::IntegratedGui => "Run without arguments to launch the graphical interface.",
     };
 
     let cmd = cli::Cli::command()
         .name(mode.bin_name())
         .bin_name(mode.bin_name())
-        .about(t!("cli-about", "Craft Port command-line interface"))
         .after_help(after_help);
 
     let matches = match cmd.try_get_matches_from(raw_args) {
@@ -90,6 +73,17 @@ pub fn try_run_from_env(mode: EntryMode) -> Option<ExitCode> {
         return None;
     }
 
+    let loaded = LauncherDirs::new().and_then(|dirs| {
+        let cfg = LauncherConfig::load_or_recommended(&dirs.config_file())?;
+        Ok((dirs, cfg))
+    });
+
+    if let Some(lang) = cli.lang {
+        apply_language(lang.into());
+    } else if let Ok((_, cfg)) = &loaded {
+        apply_language(cfg.language);
+    }
+
     cli.color.apply();
 
     let (dirs, config) = match loaded {
@@ -104,7 +98,7 @@ pub fn try_run_from_env(mode: EntryMode) -> Option<ExitCode> {
         }
     };
 
-    let _log_guard = logging::init_logging(&dirs.logs_dir(), cli.verbose);
+    let _log_guard = logging::init_logging(&dirs.logs_dir(), cli.color, cli.verbose);
     let rt = match tokio::runtime::Runtime::new() {
         Ok(rt) => rt,
         Err(err) => {
