@@ -896,6 +896,9 @@ impl Instance {
 mod tests {
     use craftport_common::fs::TempDirGuard;
     use craftport_common::hash::sha1_hex;
+    use craftport_common::test_util::test_http_client;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
 
@@ -1872,7 +1875,7 @@ game_version = "1.20.1"
             compliance_level: 1,
         };
 
-        let client = craftport_common::test_util::test_http_client();
+        let client = test_http_client();
         let metadata = instance
             .fetch_metadata(&client, &entry, &dirs, DownloadSource::Official)
             .await
@@ -2916,10 +2919,6 @@ game_version = "1.20.4"
 
     #[tokio::test]
     async fn test_refresh_and_load_metadata_updates_when_sha1_changes_and_applies_loader_patch() {
-        use craftport_common::test_util::test_http_client;
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
         let temp = TempDirGuard::create_in_temp("refresh_meta_update")
             .expect("failed to create temp test dir");
         let dirs = LauncherDirs::with_paths(
@@ -3017,10 +3016,6 @@ game_version = "1.20.4"
 
     #[tokio::test]
     async fn test_refresh_and_load_metadata_skips_download_when_sha1_matches() {
-        use craftport_common::test_util::test_http_client;
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
         let temp = TempDirGuard::create_in_temp("refresh_meta_sha1_match")
             .expect("failed to create temp test dir");
         let dirs = LauncherDirs::with_paths(
@@ -3086,10 +3081,6 @@ game_version = "1.20.4"
 
     #[tokio::test]
     async fn test_refresh_and_load_metadata_falls_back_when_version_missing_from_manifest() {
-        use craftport_common::test_util::test_http_client;
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
         let temp = TempDirGuard::create_in_temp("refresh_meta_missing_ver")
             .expect("failed to create temp test dir");
         let dirs = LauncherDirs::with_paths(
@@ -3161,10 +3152,6 @@ game_version = "1.20.4"
 
     #[tokio::test]
     async fn test_refresh_and_load_metadata_falls_back_on_network_error() {
-        use craftport_common::test_util::test_http_client;
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
         let temp = TempDirGuard::create_in_temp("refresh_meta_net_err")
             .expect("failed to create temp test dir");
         let dirs = LauncherDirs::with_paths(
@@ -3225,10 +3212,6 @@ game_version = "1.20.4"
 
     #[tokio::test]
     async fn test_refresh_and_load_metadata_propagates_loader_patch_error() {
-        use craftport_common::test_util::test_http_client;
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
         let temp = TempDirGuard::create_in_temp("refresh_meta_bad_loader")
             .expect("failed to create temp test dir");
         let dirs = LauncherDirs::with_paths(

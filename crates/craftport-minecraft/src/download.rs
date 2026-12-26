@@ -375,6 +375,7 @@ mod tests {
         Mock::given(method("GET"))
             .and(path("/corrupted.bin"))
             .respond_with(ResponseTemplate::new(200).set_body_bytes(payload.clone()))
+            .expect(3)
             .mount(&server)
             .await;
 
@@ -525,6 +526,7 @@ mod tests {
         Mock::given(method("GET"))
             .and(path("/exhausted.bin"))
             .respond_with(ResponseTemplate::new(500))
+            .expect(3)
             .mount(&server)
             .await;
         let client = test_http_client();
@@ -551,7 +553,15 @@ mod tests {
 
         let server = MockServer::start().await;
         Mock::given(method("GET"))
+            .and(path("/mod.jar"))
             .respond_with(ResponseTemplate::new(200).set_body_bytes(payload.clone()))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/bad.jar"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(payload.clone()))
+            .expect(1)
             .mount(&server)
             .await;
         let server_url = server.uri();

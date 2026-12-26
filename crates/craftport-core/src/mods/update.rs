@@ -863,16 +863,19 @@ mod tests {
         Mock::given(method("GET"))
             .and(path("/new.jar"))
             .respond_with(ResponseTemplate::new(200).set_body_bytes(new_bytes.clone()))
+            .expect(2)
             .mount(&server)
             .await;
         Mock::given(method("GET"))
             .and(path("/same.jar"))
             .respond_with(ResponseTemplate::new(200).set_body_bytes(overwrite_bytes.clone()))
+            .expect(1)
             .mount(&server)
             .await;
         Mock::given(method("GET"))
             .and(path("/bad-hash.jar"))
             .respond_with(ResponseTemplate::new(200).set_body_bytes(b"tampered".to_vec()))
+            .expect(1)
             .mount(&server)
             .await;
 
@@ -1103,6 +1106,7 @@ mod tests {
         Mock::given(method("GET"))
             .and(path("/fail.jar"))
             .respond_with(ResponseTemplate::new(404).set_body_bytes(b"missing".to_vec()))
+            .expect(1)
             .mount(&server)
             .await;
 
