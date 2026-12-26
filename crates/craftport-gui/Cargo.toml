@@ -70,3 +70,4 @@ assets = [
 
 [dev-dependencies]
 craftport-common = { workspace = true, features = ["test-util"] }
+wiremock = { workspace = true }

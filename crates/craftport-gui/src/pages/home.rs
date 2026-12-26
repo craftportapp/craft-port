@@ -1504,13 +1504,6 @@ mod tests {
         assert_eq!(format!("{cmd:?}"), format!("ShowToast({msg:?})"));
     }
 
-    fn no_proxy_client() -> reqwest::Client {
-        reqwest::Client::builder()
-            .no_proxy()
-            .build()
-            .expect("create test client")
-    }
-
     fn run_in_gtk_subprocess(test_name: &str, guard_env: &str) -> bool {
         // Isolate GTK initialization in a single-test subprocess so it does not
         // collide with other tests calling `gtk::init()` on different libtest threads.
@@ -1566,8 +1559,8 @@ mod tests {
             mgr: Arc::clone(&mgr_state),
             accounts: Arc::clone(&accounts_state),
             config: Arc::new(SharedState::new()),
-            client: no_proxy_client(),
-            bulk_client: no_proxy_client(),
+            client: craftport_common::test_util::test_http_client(),
+            bulk_client: craftport_common::test_util::test_http_client(),
             dirs,
             stage: LaunchStage::Idle,
             instance_model: gtk::StringList::new(&[]),
@@ -1721,8 +1714,8 @@ mod tests {
             mgr: Arc::new(SharedState::new()),
             accounts: Arc::new(SharedState::new()),
             config: Arc::clone(&config),
-            client: no_proxy_client(),
-            bulk_client: no_proxy_client(),
+            client: craftport_common::test_util::test_http_client(),
+            bulk_client: craftport_common::test_util::test_http_client(),
             dirs,
             stage: LaunchStage::Idle,
             instance_model: gtk::StringList::new(&[]),

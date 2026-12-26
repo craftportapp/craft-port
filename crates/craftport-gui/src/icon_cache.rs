@@ -306,29 +306,14 @@ impl IconCache {
 mod tests {
     use super::*;
     use craftport_common::fs::TempDirGuard;
+    use craftport_common::test_util::{test_http_client, test_tokio_runtime};
     use gtk::gdk::prelude::TextureExt;
     use relm4::tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
     };
-    use std::sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    };
-
-    fn test_runtime() -> relm4::tokio::runtime::Runtime {
-        relm4::tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("failed to build test tokio runtime")
-    }
-
-    fn test_client() -> reqwest::Client {
-        reqwest::Client::builder()
-            .no_proxy()
-            .build()
-            .expect("failed to build test HTTP client")
-    }
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
 
     fn sample_png_bytes(width: u32, height: u32, rgba: [u8; 4]) -> Vec<u8> {
         let img = image::RgbaImage::from_pixel(width, height, image::Rgba(rgba));
@@ -357,11 +342,6 @@ mod tests {
         file.set_modified(mtime).expect("failed to set file mtime");
     }
 
-    async fn read_http_request(stream: &mut relm4::tokio::net::TcpStream) {
-        let mut buf = [0u8; 1024];
-        let _ = stream.read(&mut buf).await;
-    }
-
     #[test]
     fn test_bytes_to_texture_valid_and_invalid() {
         let png = sample_png_bytes(32, 16, [255, 0, 128, 255]);
@@ -377,7 +357,7 @@ mod tests {
     fn test_memory_cache_get_hit_miss_and_failure_ttl() {
         let temp =
             TempDirGuard::create_in_temp("memory_get").expect("failed to create temp test dir");
-        let cache = IconCache::new(test_client(), temp.path());
+        let cache = IconCache::new(test_http_client(), temp.path());
 
         let url_loaded = "https://example.com/loaded.png";
         let url_failed = "https://example.com/failed.png";
@@ -414,7 +394,7 @@ mod tests {
     fn test_read_disk_cache_states_and_oversized_removal() {
         let temp = TempDirGuard::create_in_temp("read_disk_cache")
             .expect("failed to create temp test dir");
-        let rt = test_runtime();
+        let rt = test_tokio_runtime();
 
         let missing_path = temp.path().join("missing");
         let fresh_path = temp.path().join("fresh");
@@ -468,8 +448,8 @@ mod tests {
     fn test_load_empty_url_and_fresh_disk_cache_hit() {
         let temp =
             TempDirGuard::create_in_temp("load_disk_hit").expect("failed to create temp test dir");
-        let cache = IconCache::new(test_client(), temp.path());
-        let rt = test_runtime();
+        let cache = IconCache::new(test_http_client(), temp.path());
+        let rt = test_tokio_runtime();
 
         let url = "http://127.0.0.1:9/offline-fresh-icon.png";
         let png = sample_png_bytes(24, 24, [10, 20, 30, 255]);
@@ -494,34 +474,20 @@ mod tests {
     fn test_load_downloads_persists_and_hits_memory() {
         let temp =
             TempDirGuard::create_in_temp("load_download").expect("failed to create temp test dir");
-        let cache = IconCache::new(test_client(), temp.path());
-        let rt = test_runtime();
+        let cache = IconCache::new(test_http_client(), temp.path());
+        let rt = test_tokio_runtime();
 
         let png = sample_png_bytes(16, 32, [64, 128, 255, 255]);
-        let request_count = Arc::new(AtomicUsize::new(0));
 
         rt.block_on(async {
-            let listener = TcpListener::bind("127.0.0.1:0")
-                .await
-                .expect("bind mock server");
-            let addr = listener.local_addr().expect("get local addr");
-            let url = format!("http://{addr}/icon.png");
-
-            let png_resp = png.clone();
-            let count_clone = Arc::clone(&request_count);
-            let server = relm4::tokio::spawn(async move {
-                if let Ok((mut stream, _)) = listener.accept().await {
-                    count_clone.fetch_add(1, Ordering::SeqCst);
-                    read_http_request(&mut stream).await;
-                    let header = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                        png_resp.len()
-                    );
-                    let _ = stream.write_all(header.as_bytes()).await;
-                    let _ = stream.write_all(&png_resp).await;
-                    let _ = stream.flush().await;
-                }
-            });
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .and(path("/icon.png"))
+                .respond_with(ResponseTemplate::new(200).set_body_raw(png.clone(), "image/png"))
+                .expect(1)
+                .mount(&server)
+                .await;
+            let url = format!("{}/icon.png", server.uri());
 
             let first = cache.load(&url).await.expect("first load should download");
             assert_eq!(first.width(), ICON_DECODE_SIZE as i32);
@@ -535,9 +501,6 @@ mod tests {
                 .await
                 .expect("second load should hit memory cache");
             assert_eq!(second.width(), ICON_DECODE_SIZE as i32);
-            assert_eq!(request_count.load(Ordering::SeqCst), 1);
-
-            let _ = server.await;
         });
     }
 
@@ -545,45 +508,47 @@ mod tests {
     fn test_load_network_errors_and_size_limits() {
         let temp =
             TempDirGuard::create_in_temp("load_errors").expect("failed to create temp test dir");
-        let cache = IconCache::new(test_client(), temp.path());
-        let rt = test_runtime();
+        let cache = IconCache::new(test_http_client(), temp.path());
+        let rt = test_tokio_runtime();
 
         rt.block_on(async {
-            let listener = TcpListener::bind("127.0.0.1:0")
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .and(path("/404"))
+                .respond_with(ResponseTemplate::new(404))
+                .expect(1)
+                .mount(&server)
+                .await;
+            Mock::given(method("GET"))
+                .and(path("/empty"))
+                .respond_with(ResponseTemplate::new(200))
+                .expect(1)
+                .mount(&server)
+                .await;
+            Mock::given(method("GET"))
+                .and(path("/corrupt"))
+                .respond_with(
+                    ResponseTemplate::new(200).set_body_bytes(b"definitely-not-an-image".to_vec()),
+                )
+                .expect(1)
+                .mount(&server)
+                .await;
+
+            // Raw TCP listener strictly for malformed Content-Length and unbounded stream tests
+            let raw_listener = TcpListener::bind("127.0.0.1:0")
                 .await
-                .expect("bind mock server");
-            let addr = listener.local_addr().expect("get local addr");
-
-            let hits_404 = Arc::new(AtomicUsize::new(0));
-            let hits_404_srv = Arc::clone(&hits_404);
-
-            let server = relm4::tokio::spawn(async move {
-                for _ in 0..5 {
-                    let Ok((mut stream, _)) = listener.accept().await else {
+                .expect("bind raw framing server");
+            let raw_addr = raw_listener.local_addr().expect("get local addr");
+            let raw_server = relm4::tokio::spawn(async move {
+                for _ in 0..2 {
+                    let Ok((mut stream, _)) = raw_listener.accept().await else {
                         break;
                     };
                     let mut buf = [0u8; 1024];
                     let n = stream.read(&mut buf).await.unwrap_or(0);
                     let req = String::from_utf8_lossy(&buf[..n]);
 
-                    if req.starts_with("GET /404 ") {
-                        hits_404_srv.fetch_add(1, Ordering::SeqCst);
-                        let _ = stream
-                            .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-                            .await;
-                    } else if req.starts_with("GET /empty ") {
-                        let _ = stream
-                            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-                            .await;
-                    } else if req.starts_with("GET /corrupt ") {
-                        let body = b"definitely-not-an-image";
-                        let header = format!(
-                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                            body.len()
-                        );
-                        let _ = stream.write_all(header.as_bytes()).await;
-                        let _ = stream.write_all(body).await;
-                    } else if req.starts_with("GET /too-large-header ") {
+                    if req.starts_with("GET /too-large-header ") {
                         let header = format!(
                             "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                             MAX_DOWNLOAD_BYTES + 1
@@ -606,28 +571,28 @@ mod tests {
                 }
             });
 
-            let url_404 = format!("http://{addr}/404");
+            let base_url = server.uri();
+            let url_404 = format!("{base_url}/404");
             assert!(cache.load(&url_404).await.is_none());
             assert!(matches!(cache.get(&url_404), CacheLookup::Failed));
-            // Second attempt must be suppressed by FAILURE_TTL without hitting the server.
+            // Second attempt must be suppressed by FAILURE_TTL without hitting the server (verified by expect(1)).
             assert!(cache.load(&url_404).await.is_none());
-            assert_eq!(hits_404.load(Ordering::SeqCst), 1);
 
-            let url_empty = format!("http://{addr}/empty");
+            let url_empty = format!("{base_url}/empty");
             assert!(cache.load(&url_empty).await.is_none());
             assert!(matches!(cache.get(&url_empty), CacheLookup::Failed));
 
-            let url_corrupt = format!("http://{addr}/corrupt");
+            let url_corrupt = format!("{base_url}/corrupt");
             assert!(cache.load(&url_corrupt).await.is_none());
             assert!(!cache.icon_dir.join(sha256_hex(&url_corrupt)).exists());
 
-            let url_large_header = format!("http://{addr}/too-large-header");
+            let url_large_header = format!("http://{raw_addr}/too-large-header");
             assert!(cache.load(&url_large_header).await.is_none());
 
-            let url_large_stream = format!("http://{addr}/too-large-stream");
+            let url_large_stream = format!("http://{raw_addr}/too-large-stream");
             assert!(cache.load(&url_large_stream).await.is_none());
 
-            let _ = server.await;
+            let _ = raw_server.await;
         });
     }
 
@@ -635,52 +600,36 @@ mod tests {
     fn test_load_stale_disk_cache_refresh_and_fallback() {
         let temp =
             TempDirGuard::create_in_temp("load_stale").expect("failed to create temp test dir");
-        let cache = IconCache::new(test_client(), temp.path());
-        let rt = test_runtime();
+        let cache = IconCache::new(test_http_client(), temp.path());
+        let rt = test_tokio_runtime();
 
         let old_png = sample_png_bytes(16, 16, [255, 0, 0, 255]);
         let new_png = sample_png_bytes(32, 32, [0, 0, 255, 255]);
         let stale_mtime = SystemTime::now() - DISK_CACHE_TTL - Duration::from_secs(60);
 
         rt.block_on(async {
-            let listener = TcpListener::bind("127.0.0.1:0")
-                .await
-                .expect("bind mock server");
-            let addr = listener.local_addr().expect("get local addr");
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .and(path("/refresh.png"))
+                .respond_with(ResponseTemplate::new(200).set_body_raw(new_png.clone(), "image/png"))
+                .expect(1)
+                .mount(&server)
+                .await;
+            Mock::given(method("GET"))
+                .and(path("/fallback.png"))
+                .respond_with(ResponseTemplate::new(500))
+                .expect(1)
+                .mount(&server)
+                .await;
 
-            let url_refresh = format!("http://{addr}/refresh.png");
-            let url_fallback = format!("http://{addr}/fallback.png");
+            let base_url = server.uri();
+            let url_refresh = format!("{base_url}/refresh.png");
+            let url_fallback = format!("{base_url}/fallback.png");
 
             let refresh_path = cache.icon_dir.join(sha256_hex(&url_refresh));
             let fallback_path = cache.icon_dir.join(sha256_hex(&url_fallback));
             write_file_with_mtime(&refresh_path, &old_png, stale_mtime);
             write_file_with_mtime(&fallback_path, &old_png, stale_mtime);
-
-            let new_png_srv = new_png.clone();
-            let server = relm4::tokio::spawn(async move {
-                for _ in 0..2 {
-                    let Ok((mut stream, _)) = listener.accept().await else {
-                        break;
-                    };
-                    let mut buf = [0u8; 1024];
-                    let n = stream.read(&mut buf).await.unwrap_or(0);
-                    let req = String::from_utf8_lossy(&buf[..n]);
-
-                    if req.starts_with("GET /refresh.png ") {
-                        let header = format!(
-                            "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                            new_png_srv.len()
-                        );
-                        let _ = stream.write_all(header.as_bytes()).await;
-                        let _ = stream.write_all(&new_png_srv).await;
-                    } else {
-                        let _ = stream
-                            .write_all(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-                            .await;
-                    }
-                    let _ = stream.flush().await;
-                }
-            });
 
             let refreshed = cache
                 .load(&url_refresh)
@@ -698,8 +647,6 @@ mod tests {
                 .expect("failed refresh should fall back to stale disk cache");
             assert_eq!(fallback.width(), ICON_DECODE_SIZE as i32);
             assert!(matches!(cache.get(&url_fallback), CacheLookup::Hit(_)));
-
-            let _ = server.await;
         });
     }
 

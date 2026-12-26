@@ -187,7 +187,10 @@ where
 #[cfg(test)]
 mod tests {
     use crate::fs::TempDirGuard;
+    use crate::test_util::test_http_client;
     use sha1::{Digest, Sha1};
+    use wiremock::matchers::{body_json, header, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
 
@@ -307,10 +310,7 @@ mod tests {
         hasher.update(payload.as_bytes());
         let expected_sha1 = hex::encode(hasher.finalize());
 
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .build()
-            .expect("create test client");
+        let client = test_http_client();
         let parsed: serde_json::Value = fetch_verified_json(
             &client,
             "http://127.0.0.1:9/unused",
@@ -338,10 +338,7 @@ mod tests {
             .save_to_file(&cache_path)
             .expect("save cache");
 
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .build()
-            .expect("create test client");
+        let client = test_http_client();
         let req = client
             .post("http://127.0.0.1:9/unused")
             .header("x-api-key", "test-key");
@@ -360,16 +357,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_fetch_request_force_refresh_sends_custom_headers_and_body() {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        use tokio::net::TcpListener;
-
         let temp = TempDirGuard::create_in_temp("fetch_request_post")
             .expect("failed to create temp test dir");
-        let listener = TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind mock server");
-        let local_addr = listener.local_addr().expect("get local addr");
-        let url = format!("http://{local_addr}/batch");
+        let server = MockServer::start().await;
+        let url = format!("{}/batch", server.uri());
         let request_body = serde_json::json!({ "modIds": [1, 2] });
         let cache_seed = format!("POST:{url}:{request_body}");
         let cache_path = temp.path().join(key_for_url(&cache_seed));
@@ -380,62 +371,17 @@ mod tests {
             .save_to_file(&cache_path)
             .expect("save cache");
 
-        let server_handle = tokio::spawn(async move {
-            let (mut stream, _) = listener.accept().await.expect("accept connection");
-            let mut raw = Vec::new();
-            let mut buf = [0u8; 1024];
+        Mock::given(method("POST"))
+            .and(path("/batch"))
+            .and(header("x-api-key", "secret-test-key"))
+            .and(header("accept", "application/json"))
+            .and(body_json(&request_body))
+            .respond_with(ResponseTemplate::new(200).set_body_json(vec!["fresh_post_entry"]))
+            .expect(1)
+            .mount(&server)
+            .await;
 
-            // Read until full HTTP headers and body (per Content-Length) arrive
-            let header_end = loop {
-                let n = stream.read(&mut buf).await.expect("read request");
-                if n == 0 {
-                    break None;
-                }
-                raw.extend_from_slice(&buf[..n]);
-                if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
-                    break Some(pos + 4);
-                }
-            };
-
-            if let Some(body_start) = header_end {
-                let headers_str = String::from_utf8_lossy(&raw[..body_start]);
-                let content_len = headers_str
-                    .lines()
-                    .find_map(|line| {
-                        let (k, v) = line.split_once(':')?;
-                        k.eq_ignore_ascii_case("content-length")
-                            .then(|| v.trim().parse::<usize>().ok())
-                            .flatten()
-                    })
-                    .unwrap_or(0);
-                while raw.len() < body_start + content_len {
-                    let n = stream.read(&mut buf).await.expect("read body");
-                    if n == 0 {
-                        break;
-                    }
-                    raw.extend_from_slice(&buf[..n]);
-                }
-            }
-
-            let payload = br#"["fresh_post_entry"]"#;
-            let header = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                payload.len()
-            );
-            stream
-                .write_all(header.as_bytes())
-                .await
-                .expect("write header");
-            stream.write_all(payload).await.expect("write payload");
-            stream.flush().await.expect("flush response");
-
-            String::from_utf8_lossy(&raw).into_owned()
-        });
-
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .build()
-            .expect("create test client");
+        let client = test_http_client();
         let req = client
             .post(&url)
             .header("x-api-key", "secret-test-key")
@@ -452,13 +398,6 @@ mod tests {
         .await
         .expect("should fetch fresh response from mock server");
 
-        let received = server_handle.await.expect("join server task");
-        let received_lower = received.to_ascii_lowercase();
-        assert!(received.starts_with("POST /batch "));
-        assert!(received_lower.contains("x-api-key: secret-test-key"));
-        assert!(received_lower.contains("accept: application/json"));
-        assert!(received.ends_with(r#"{"modIds":[1,2]}"#));
-
         assert_eq!(loaded, vec!["fresh_post_entry".to_string()]);
         let reloaded: DiskCached<Vec<String>> =
             DiskCached::load_from_file(&cache_path).expect("reload updated cache");
@@ -467,35 +406,20 @@ mod tests {
 
     #[tokio::test]
     async fn test_fetch_request_error_fallback_and_uncached_error() {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        use tokio::net::TcpListener;
-
         let temp = TempDirGuard::create_in_temp("fetch_request_fallback")
             .expect("failed to create temp test dir");
-        let listener = TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind mock server");
-        let local_addr = listener.local_addr().expect("get local addr");
-        let url = format!("http://{local_addr}/error");
+        let server = MockServer::start().await;
+        let url = format!("{}/error", server.uri());
 
         // Serve two HTTP 500 responses: one for expired-cache fallback, one for uncached error
-        let server_handle = tokio::spawn(async move {
-            for _ in 0..2 {
-                if let Ok((mut stream, _)) = listener.accept().await {
-                    let mut buf = [0u8; 512];
-                    let _ = stream.read(&mut buf).await;
-                    let response =
-                        b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-                    let _ = stream.write_all(response).await;
-                    let _ = stream.flush().await;
-                }
-            }
-        });
+        Mock::given(method("GET"))
+            .and(path("/error"))
+            .respond_with(ResponseTemplate::new(500))
+            .expect(2)
+            .mount(&server)
+            .await;
 
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .build()
-            .expect("create test client");
+        let client = test_http_client();
 
         // 1. Expired cache exists -> fall back to expired cache on HTTP error
         let expired_seed = "fallback-seed";
@@ -535,7 +459,5 @@ mod tests {
         .await
         .expect_err("should return error when no cache exists");
         assert!(matches!(err, CacheError::Http(_)));
-
-        let _ = server_handle.await;
     }
 }

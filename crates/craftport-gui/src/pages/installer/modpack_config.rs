@@ -746,10 +746,7 @@ mod tests {
         let mut page = ModpackPage {
             config,
             mgr,
-            client: reqwest::Client::builder()
-                .no_proxy()
-                .build()
-                .expect("create test client"),
+            client: craftport_common::test_util::test_http_client(),
             asset_cache: Arc::new(AssetCache::new()),
             source: None,
             default_name: "DefaultPack".to_string(),

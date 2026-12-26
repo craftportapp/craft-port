@@ -606,13 +606,13 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
 
-    use craftport_common::{fs::TempDirGuard, hash::sha1_hex};
+    use craftport_common::{fs::TempDirGuard, hash::sha1_hex, test_util::test_http_client};
     use craftport_minecraft::{
         curseforge::{FileHash, ModFile},
         modrinth::{FileHashes, ProjectVersion, VersionFile},
     };
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::TcpListener;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
 
@@ -692,69 +692,6 @@ mod tests {
             dependencies: Vec::new(),
             file_fingerprint: 0,
         }
-    }
-
-    async fn spawn_file_server(
-        routes: HashMap<String, (u16, Vec<u8>)>,
-    ) -> (String, tokio::task::JoinHandle<()>) {
-        let listener = TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind mock file server");
-        let addr = listener.local_addr().expect("local addr");
-
-        let handle = tokio::spawn(async move {
-            while let Ok((mut stream, _)) = listener.accept().await {
-                let routes = routes.clone();
-                tokio::spawn(async move {
-                    let mut buf = Vec::new();
-                    let mut tmp = [0u8; 1024];
-                    loop {
-                        let Ok(n) = stream.read(&mut tmp).await else {
-                            return;
-                        };
-                        if n == 0 {
-                            break;
-                        }
-                        buf.extend_from_slice(&tmp[..n]);
-                        if buf.windows(4).any(|w| w == b"\r\n\r\n") {
-                            break;
-                        }
-                    }
-                    let req_str = String::from_utf8_lossy(&buf);
-                    let path = req_str
-                        .lines()
-                        .next()
-                        .and_then(|line| line.split_whitespace().nth(1))
-                        .unwrap_or("/");
-
-                    let (status, body) = routes
-                        .get(path)
-                        .cloned()
-                        .unwrap_or_else(|| (404, b"not found".to_vec()));
-                    let reason = match status {
-                        200 => "OK",
-                        404 => "Not Found",
-                        _ => "Error",
-                    };
-                    let header = format!(
-                        "HTTP/1.1 {status} {reason}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                        body.len()
-                    );
-                    let _ = stream.write_all(header.as_bytes()).await;
-                    let _ = stream.write_all(&body).await;
-                    let _ = stream.flush().await;
-                });
-            }
-        });
-
-        (format!("http://{addr}"), handle)
-    }
-
-    fn test_client() -> reqwest::Client {
-        reqwest::Client::builder()
-            .no_proxy()
-            .build()
-            .expect("build test client")
     }
 
     #[test]
@@ -856,7 +793,7 @@ mod tests {
             sample_remote_info(ProjectHost::Modrinth, "proj-1"),
         );
 
-        let client = reqwest::Client::new();
+        let client = test_http_client();
 
         // Vanilla loader returns empty immediately.
         let vanilla = check_mod_updates(
@@ -922,13 +859,25 @@ mod tests {
         let overwrite_bytes = b"overwritten-bytes".to_vec();
         let overwrite_sha1 = sha1_hex(&overwrite_bytes);
 
-        let mut routes = HashMap::new();
-        routes.insert("/new.jar".to_string(), (200, new_bytes.clone()));
-        routes.insert("/same.jar".to_string(), (200, overwrite_bytes.clone()));
-        routes.insert("/bad-hash.jar".to_string(), (200, b"tampered".to_vec()));
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/new.jar"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(new_bytes.clone()))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/same.jar"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(overwrite_bytes.clone()))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/bad-hash.jar"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"tampered".to_vec()))
+            .mount(&server)
+            .await;
 
-        let (base_url, server) = spawn_file_server(routes).await;
-        let client = test_client();
+        let base_url = server.uri();
+        let client = test_http_client();
 
         // 1. Enabled mod updates to new filename and removes old jar.
         let enabled_entry = sample_entry(&mods_dir, "foo-1.0.jar", b"old-foo");
@@ -1133,8 +1082,6 @@ mod tests {
         );
         assert!(mods_dir.join("src.jar").exists());
         assert!(!mods_dir.join("src-2.0.jar").exists());
-
-        server.abort();
     }
 
     #[tokio::test]
@@ -1146,12 +1093,21 @@ mod tests {
         let ok_bytes = b"batch-ok-bytes".to_vec();
         let ok_sha1 = sha1_hex(&ok_bytes);
 
-        let mut routes = HashMap::new();
-        routes.insert("/ok.jar".to_string(), (200, ok_bytes.clone()));
-        routes.insert("/fail.jar".to_string(), (404, b"missing".to_vec()));
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/ok.jar"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(ok_bytes.clone()))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/fail.jar"))
+            .respond_with(ResponseTemplate::new(404).set_body_bytes(b"missing".to_vec()))
+            .mount(&server)
+            .await;
 
-        let (base_url, server) = spawn_file_server(routes).await;
-        let client = test_client();
+        let base_url = server.uri();
+        let client = test_http_client();
 
         let ok_entry = sample_entry(&mods_dir, "ok-1.0.jar", b"old-ok");
         let fail_entry = sample_entry(&mods_dir, "fail-1.0.jar", b"old-fail");
@@ -1230,7 +1186,5 @@ mod tests {
         assert_eq!(progress_events[0].completed, 1);
         assert_eq!(progress_events[1].completed, 2);
         assert_eq!(progress_events[1].total, 2);
-
-        server.abort();
     }
 }

@@ -873,10 +873,8 @@ mod tests {
 
     #[test]
     fn test_fetch_helpers_hermetic_paths() {
-        let rt = relm4::tokio::runtime::Builder::new_current_thread()
-            .build()
-            .expect("failed to build current-thread tokio runtime");
-        let client = reqwest::Client::new();
+        let rt = craftport_common::test_util::test_tokio_runtime();
+        let client = craftport_common::test_util::test_http_client();
 
         rt.block_on(async {
             // Invalid CurseForge project IDs fail during ID parsing before any I/O.

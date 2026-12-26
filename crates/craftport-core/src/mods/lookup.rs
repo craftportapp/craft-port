@@ -564,7 +564,7 @@ mod tests {
         let mods_dir = temp.path().join("mods");
         let cache_dir = temp.path().join("cache");
         fs::create_dir_all(&mods_dir).expect("create mods dir");
-        let client = reqwest::Client::new();
+        let client = craftport_common::test_util::test_http_client();
 
         // Empty entries returns empty map immediately.
         let empty =

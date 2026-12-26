@@ -298,7 +298,7 @@ mod tests {
             total_size: json_data.len() as u64,
         };
 
-        let client = reqwest::Client::new();
+        let client = craftport_common::test_util::test_http_client();
         let result =
             AssetIndex::fetch_and_verify(&client, &info, temp.path(), DownloadSource::Official)
                 .await;

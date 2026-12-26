@@ -269,10 +269,10 @@ where
 mod tests {
     use super::*;
     use craftport_common::fs::TempDirGuard;
+    use craftport_common::test_util::test_http_client;
     use sha1::{Digest, Sha1};
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::TcpListener;
+    use wiremock::matchers::{header, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
 
     fn calculate_sha1(bytes: &[u8]) -> String {
         let mut hasher = Sha1::new();
@@ -280,79 +280,10 @@ mod tests {
         hex::encode(hasher.finalize())
     }
 
-    fn test_client() -> reqwest::Client {
-        reqwest::Client::builder()
-            .no_proxy()
-            .build()
-            .expect("failed to create test client")
-    }
-
-    async fn spawn_mock_server(payload: Vec<u8>) -> (String, tokio::task::JoinHandle<()>) {
-        let listener = TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("failed to bind mock server");
-        let local_addr = listener.local_addr().expect("failed to get local addr");
-
-        let handle = tokio::spawn(async move {
-            while let Ok((mut stream, _)) = listener.accept().await {
-                let payload = payload.clone();
-                tokio::spawn(async move {
-                    let mut buf = [0u8; 1024];
-                    let _ = stream.read(&mut buf).await;
-                    let header = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                        payload.len()
-                    );
-                    let _ = stream.write_all(header.as_bytes()).await;
-                    let _ = stream.write_all(&payload).await;
-                    let _ = stream.flush().await;
-                });
-            }
-        });
-
-        (format!("http://{local_addr}"), handle)
-    }
-
-    async fn spawn_failing_mock_server(
-        failures_before_success: usize,
-        payload: Vec<u8>,
-    ) -> (String, tokio::task::JoinHandle<()>) {
-        let listener = TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("failed to bind mock server");
-        let local_addr = listener.local_addr().expect("failed to get local addr");
-        let req_count = Arc::new(AtomicUsize::new(0));
-
-        let handle = tokio::spawn(async move {
-            while let Ok((mut stream, _)) = listener.accept().await {
-                let count = req_count.fetch_add(1, Ordering::SeqCst);
-                let payload = payload.clone();
-                tokio::spawn(async move {
-                    let mut buf = [0u8; 1024];
-                    let _ = stream.read(&mut buf).await;
-                    if count < failures_before_success {
-                        let header = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-                        let _ = stream.write_all(header.as_bytes()).await;
-                    } else {
-                        let header = format!(
-                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                            payload.len()
-                        );
-                        let _ = stream.write_all(header.as_bytes()).await;
-                        let _ = stream.write_all(&payload).await;
-                    }
-                    let _ = stream.flush().await;
-                });
-            }
-        });
-
-        (format!("http://{local_addr}"), handle)
-    }
-
     #[tokio::test]
     async fn test_download_all_empty_tasks() {
-        let client = reqwest::Client::new();
-        let bulk_client = reqwest::Client::new();
+        let client = test_http_client();
+        let bulk_client = test_http_client();
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
 
         let result = download_all(
@@ -395,7 +326,7 @@ mod tests {
             size: content.len() as u64,
         };
 
-        let client = reqwest::Client::new();
+        let client = test_http_client();
         let result = download_and_verify_file(&client, &task, DownloadSource::Official).await;
         assert!(result.is_ok());
     }
@@ -408,25 +339,29 @@ mod tests {
         let payload = b"downloadable content for minecraft".to_vec();
         let sha1 = calculate_sha1(&payload);
 
-        let (server_url, server_handle) = spawn_mock_server(payload.clone()).await;
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/downloaded.bin"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(payload.clone()))
+            .expect(1)
+            .mount(&server)
+            .await;
 
         let task = DownloadTask {
             name: "downloaded.bin".to_string(),
-            url: format!("{server_url}/downloaded.bin"),
+            url: format!("{}/downloaded.bin", server.uri()),
             destination: dest.clone(),
             sha1,
             size: payload.len() as u64,
         };
 
-        let client = test_client();
+        let client = test_http_client();
         let result = download_and_verify_file(&client, &task, DownloadSource::Official).await;
         assert!(result.is_ok());
 
         assert!(dest.exists());
         let read_bytes = std::fs::read(&dest).expect("failed to read downloaded file");
         assert_eq!(read_bytes, payload);
-
-        server_handle.abort();
     }
 
     #[tokio::test]
@@ -436,17 +371,22 @@ mod tests {
         let dest = temp.path().join("corrupted.bin");
         let payload = b"actual server content".to_vec();
 
-        let (server_url, server_handle) = spawn_mock_server(payload.clone()).await;
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/corrupted.bin"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(payload.clone()))
+            .mount(&server)
+            .await;
 
         let task = DownloadTask {
             name: "corrupted.bin".to_string(),
-            url: format!("{server_url}/corrupted.bin"),
+            url: format!("{}/corrupted.bin", server.uri()),
             destination: dest.clone(),
             sha1: "0000000000000000000000000000000000000000".to_string(),
             size: payload.len() as u64,
         };
 
-        let client = test_client();
+        let client = test_http_client();
         let result = download_and_verify_file(&client, &task, DownloadSource::Official).await;
         match result {
             Err(MinecraftError::Cache(craftport_common::CacheError::HashMismatch {
@@ -461,7 +401,6 @@ mod tests {
         }
 
         assert!(!dest.exists());
-        server_handle.abort();
     }
 
     #[tokio::test]
@@ -471,9 +410,15 @@ mod tests {
         let payload = b"shared payload".to_vec();
         let sha1 = calculate_sha1(&payload);
 
-        let (server_url, server_handle) = spawn_mock_server(payload.clone()).await;
-        let client = test_client();
-        let bulk_client = test_client();
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(payload.clone()))
+            .expect(3)
+            .mount(&server)
+            .await;
+        let server_url = server.uri();
+        let client = test_http_client();
+        let bulk_client = test_http_client();
 
         let tasks = vec![
             DownloadTask {
@@ -525,8 +470,6 @@ mod tests {
         assert!(temp.path().join("file1.bin").exists());
         assert!(temp.path().join("file2.bin").exists());
         assert!(temp.path().join("file3.bin").exists());
-
-        server_handle.abort();
     }
 
     #[tokio::test]
@@ -537,12 +480,25 @@ mod tests {
         let payload = b"retry payload content".to_vec();
         let sha1 = calculate_sha1(&payload);
 
-        let (server_url, server_handle) = spawn_failing_mock_server(1, payload.clone()).await;
-        let client = test_client();
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/retry.bin"))
+            .respond_with(ResponseTemplate::new(500))
+            .up_to_n_times(1)
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/retry.bin"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(payload.clone()))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let client = test_http_client();
 
         let task = DownloadTask {
             name: "retry.bin".to_string(),
-            url: format!("{server_url}/retry.bin"),
+            url: format!("{}/retry.bin", server.uri()),
             destination: dest.clone(),
             sha1,
             size: payload.len() as u64,
@@ -554,8 +510,6 @@ mod tests {
         assert!(dest.exists());
         let read_bytes = std::fs::read(&dest).expect("failed to read downloaded file");
         assert_eq!(read_bytes, payload);
-
-        server_handle.abort();
     }
 
     #[tokio::test]
@@ -566,13 +520,18 @@ mod tests {
         let payload = b"unreachable content".to_vec();
         let sha1 = calculate_sha1(&payload);
 
-        // Fail 5 times (exceeding MAX_RETRIES = 3)
-        let (server_url, server_handle) = spawn_failing_mock_server(5, payload).await;
-        let client = test_client();
+        // Always fail with HTTP 500 (exceeding MAX_RETRIES)
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/exhausted.bin"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&server)
+            .await;
+        let client = test_http_client();
 
         let task = DownloadTask {
             name: "exhausted.bin".to_string(),
-            url: format!("{server_url}/exhausted.bin"),
+            url: format!("{}/exhausted.bin", server.uri()),
             destination: dest.clone(),
             sha1,
             size: 10,
@@ -581,8 +540,6 @@ mod tests {
         let result = download_and_verify_file(&client, &task, DownloadSource::Official).await;
         assert!(result.is_err());
         assert!(!dest.exists());
-
-        server_handle.abort();
     }
 
     #[tokio::test]
@@ -592,8 +549,13 @@ mod tests {
         let payload = vec![b'a'; 32 * 1024];
         let sha1 = calculate_sha1(&payload);
 
-        let (server_url, server_handle) = spawn_mock_server(payload.clone()).await;
-        let client = test_client();
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(payload.clone()))
+            .mount(&server)
+            .await;
+        let server_url = server.uri();
+        let client = test_http_client();
 
         let dest = temp.path().join("nested/dir/mod.jar");
         let task = DownloadTask {
@@ -640,77 +602,6 @@ mod tests {
             ))
         ));
         assert!(!bad_dest.exists());
-
-        server_handle.abort();
-    }
-
-    async fn spawn_recording_mock_server(
-        payload: Vec<u8>,
-    ) -> (
-        String,
-        Arc<std::sync::Mutex<Vec<(String, String)>>>,
-        tokio::task::JoinHandle<()>,
-    ) {
-        let listener = TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("failed to bind recording mock server");
-        let local_addr = listener.local_addr().expect("failed to get local addr");
-        let recorded = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let recorded_bg = Arc::clone(&recorded);
-
-        let handle = tokio::spawn(async move {
-            while let Ok((mut stream, _)) = listener.accept().await {
-                let payload = payload.clone();
-                let recorded = Arc::clone(&recorded_bg);
-                tokio::spawn(async move {
-                    let mut req_buf = Vec::new();
-                    let mut tmp = [0u8; 1024];
-                    while !req_buf.windows(4).any(|w| w == b"\r\n\r\n") && req_buf.len() < 8192 {
-                        let Ok(n) = stream.read(&mut tmp).await else {
-                            break;
-                        };
-                        if n == 0 {
-                            break;
-                        }
-                        req_buf.extend_from_slice(&tmp[..n]);
-                    }
-
-                    let req_text = String::from_utf8_lossy(&req_buf);
-                    let path = req_text
-                        .lines()
-                        .next()
-                        .and_then(|line| line.split_whitespace().nth(1))
-                        .unwrap_or("")
-                        .to_string();
-                    let user_agent = req_text
-                        .lines()
-                        .find_map(|line| {
-                            let (name, value) = line.split_once(':')?;
-                            if name.eq_ignore_ascii_case("user-agent") {
-                                Some(value.trim().to_string())
-                            } else {
-                                None
-                            }
-                        })
-                        .unwrap_or_default();
-
-                    recorded
-                        .lock()
-                        .expect("recording mutex poisoned")
-                        .push((path, user_agent));
-
-                    let header = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                        payload.len()
-                    );
-                    let _ = stream.write_all(header.as_bytes()).await;
-                    let _ = stream.write_all(&payload).await;
-                    let _ = stream.flush().await;
-                });
-            }
-        });
-
-        (format!("http://{local_addr}"), recorded, handle)
     }
 
     #[tokio::test]
@@ -720,8 +611,8 @@ mod tests {
         let payload = b"routing payload".to_vec();
         let sha1 = calculate_sha1(&payload);
 
-        let (server_url, recorded, server_handle) =
-            spawn_recording_mock_server(payload.clone()).await;
+        let server = MockServer::start().await;
+        let server_url = server.uri();
 
         let small_client = reqwest::Client::builder()
             .no_proxy()
@@ -746,6 +637,16 @@ mod tests {
             ),
         ];
 
+        for (name, _, expected_ua) in cases {
+            Mock::given(method("GET"))
+                .and(path(format!("/{name}")))
+                .and(header("user-agent", expected_ua))
+                .respond_with(ResponseTemplate::new(200).set_body_bytes(payload.clone()))
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+
         let tasks: Vec<DownloadTask> = cases
             .iter()
             .map(|(name, size, _)| DownloadTask {
@@ -768,26 +669,12 @@ mod tests {
         .await;
         assert!(res.is_ok());
 
-        let requests = recorded.lock().expect("recording mutex poisoned").clone();
-        assert_eq!(requests.len(), cases.len());
-
-        for (name, _, expected_ua) in cases {
-            let expected_path = format!("/{name}");
-            let matched = requests
-                .iter()
-                .find(|(path, _)| path == &expected_path)
-                .unwrap_or_else(|| panic!("missing recorded request for {expected_path}"));
-            assert_eq!(
-                matched.1, expected_ua,
-                "unexpected client used for {expected_path}"
-            );
+        for (name, _, _) in cases {
             assert_eq!(
                 std::fs::read(temp.path().join(name)).expect("failed to read downloaded file"),
                 payload
             );
         }
-
-        server_handle.abort();
     }
 
     #[tokio::test]
@@ -797,11 +684,16 @@ mod tests {
         let payload = b"ordered payload".to_vec();
         let sha1 = calculate_sha1(&payload);
 
-        let (server_url, recorded, server_handle) =
-            spawn_recording_mock_server(payload.clone()).await;
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(payload))
+            .expect(4)
+            .mount(&server)
+            .await;
+        let server_url = server.uri();
 
-        let client = test_client();
-        let bulk_client = test_client();
+        let client = test_http_client();
+        let bulk_client = test_http_client();
 
         let tasks = vec![
             DownloadTask {
@@ -845,17 +737,16 @@ mod tests {
         .await;
         assert!(res.is_ok());
 
-        let paths: Vec<String> = recorded
-            .lock()
-            .expect("recording mutex poisoned")
-            .iter()
-            .map(|(path, _)| path.clone())
+        let paths: Vec<String> = server
+            .received_requests()
+            .await
+            .expect("recording enabled")
+            .into_iter()
+            .map(|req| req.url.path().to_string())
             .collect();
         assert_eq!(
             paths,
             vec!["/largest.bin", "/medium.bin", "/small.bin", "/zero.bin"]
         );
-
-        server_handle.abort();
     }
 }

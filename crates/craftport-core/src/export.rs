@@ -381,45 +381,12 @@ mod tests {
     use super::*;
     use craftport_common::fs::TempDirGuard;
     use craftport_common::hash::sha1_hex;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::{TcpListener, TcpStream};
+    use craftport_common::test_util::test_http_client;
+    use wiremock::matchers::{body_partial_json, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
 
     fn create_test_instance(base_dir: &std::path::Path, id: &str) -> Instance {
         Instance::new(id, "Test Pack", "1.21.1", base_dir).expect("should create test instance")
-    }
-
-    async fn read_http_post(stream: &mut TcpStream) -> (String, Vec<u8>) {
-        let mut buf = Vec::new();
-        let mut chunk = [0u8; 4096];
-        let header_end = loop {
-            let n = stream.read(&mut chunk).await.expect("read request chunk");
-            assert!(n > 0, "unexpected EOF while reading HTTP headers");
-            buf.extend_from_slice(&chunk[..n]);
-            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                break pos + 4;
-            }
-        };
-
-        let headers_str = String::from_utf8_lossy(&buf[..header_end]);
-        let req_line = headers_str.lines().next().unwrap_or_default().to_string();
-        let content_length: usize = headers_str
-            .lines()
-            .find_map(|line| {
-                let (k, v) = line.split_once(':')?;
-                k.eq_ignore_ascii_case("content-length")
-                    .then(|| v.trim().parse::<usize>().ok())
-                    .flatten()
-            })
-            .unwrap_or(0);
-
-        while buf.len() < header_end + content_length {
-            let n = stream.read(&mut chunk).await.expect("read request body");
-            assert!(n > 0, "unexpected EOF while reading HTTP body");
-            buf.extend_from_slice(&chunk[..n]);
-        }
-
-        let body = buf[header_end..header_end + content_length].to_vec();
-        (req_line, body)
     }
 
     #[test]
@@ -689,10 +656,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_resolve_export_mods_with_base_url_matching_fallback_and_errors() {
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .build()
-            .expect("build test reqwest client");
+        let client = test_http_client();
 
         // Empty input short-circuits without performing any HTTP request.
         let empty = resolve_export_mods_with_base_url(&client, Vec::new(), "http://127.0.0.1:1")
@@ -733,10 +697,7 @@ mod tests {
         let no_sha512_sha1 = sha1_hex(no_sha512_bytes);
         let wrong_file_sha1 = sha1_hex(wrong_file_sha_bytes);
 
-        let listener = TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind mock modrinth server");
-        let addr = listener.local_addr().expect("get local addr");
+        let server = MockServer::start().await;
 
         let resp_body = serde_json::json!({
             ok_sha1.clone(): {
@@ -832,38 +793,29 @@ mod tests {
                     "size": wrong_file_sha_bytes.len() as u64
                 }]
             }
-        })
-        .to_string();
-
-        let server = tokio::spawn(async move {
-            // First request: 200 OK with mixed strict-match and fallback entries.
-            let (mut stream, _) = listener.accept().await.expect("accept first conn");
-            let (req_line, body) = read_http_post(&mut stream).await;
-            let parsed: serde_json::Value =
-                serde_json::from_slice(&body).expect("parse request json");
-            let resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                resp_body.len(),
-                resp_body
-            );
-            stream
-                .write_all(resp.as_bytes())
-                .await
-                .expect("write 200 response");
-
-            // Second request: 500 error propagation check.
-            let (mut err_stream, _) = listener.accept().await.expect("accept second conn");
-            let _ = read_http_post(&mut err_stream).await;
-            let err_resp = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-            err_stream
-                .write_all(err_resp.as_bytes())
-                .await
-                .expect("write 500 response");
-
-            (req_line, parsed)
         });
 
-        let base_url = format!("http://{addr}/v2");
+        // First request: 200 OK with mixed strict-match and fallback entries.
+        Mock::given(method("POST"))
+            .and(path("/v2/version_files"))
+            .and(body_partial_json(
+                serde_json::json!({ "algorithm": "sha1" }),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&resp_body))
+            .up_to_n_times(1)
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        // Second request: 500 error propagation check.
+        Mock::given(method("POST"))
+            .and(path("/v2/version_files"))
+            .respond_with(ResponseTemplate::new(500))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let base_url = format!("{}/v2", server.uri());
         let mods_input = vec![
             ("mods/ok.jar".to_string(), ok_path.clone()),
             ("mods/ok-copy.jar".to_string(), ok_copy_path),
@@ -929,10 +881,6 @@ mod tests {
             http_err,
             CoreError::Minecraft(MinecraftError::Http(_))
         ));
-
-        let (req_line, parsed) = server.await.expect("join mock server");
-        assert_eq!(req_line, "POST /v2/version_files HTTP/1.1");
-        assert_eq!(parsed["algorithm"], "sha1");
 
         // Missing local mod file fails with CoreError::Io before hitting the network.
         let missing_path = mods_dir.join("missing.jar");

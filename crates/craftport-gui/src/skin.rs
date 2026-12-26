@@ -164,29 +164,10 @@ impl SkinCache {
 mod tests {
     use super::*;
     use craftport_common::fs::TempDirGuard;
+    use craftport_common::test_util::{test_http_client, test_tokio_runtime};
     use gtk::gdk::prelude::{TextureExt, TextureExtManual};
-    use relm4::tokio::{
-        io::{AsyncReadExt, AsyncWriteExt},
-        net::TcpListener,
-    };
-    use std::sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    };
-
-    fn test_runtime() -> relm4::tokio::runtime::Runtime {
-        relm4::tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("failed to build test tokio runtime")
-    }
-
-    fn test_client() -> reqwest::Client {
-        reqwest::Client::builder()
-            .no_proxy()
-            .build()
-            .expect("failed to build test HTTP client")
-    }
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
 
     fn encode_png(img: &image::RgbaImage) -> Vec<u8> {
         let mut out = Vec::new();
@@ -238,12 +219,6 @@ mod tests {
             ((argb >> 8) & 0xff) as u8,
             (argb & 0xff) as u8,
         ]
-    }
-
-    async fn read_http_request(stream: &mut relm4::tokio::net::TcpStream) -> String {
-        let mut buf = [0u8; 1024];
-        let n = stream.read(&mut buf).await.unwrap_or(0);
-        String::from_utf8_lossy(&buf[..n]).into_owned()
     }
 
     #[test]
@@ -326,7 +301,7 @@ mod tests {
     fn test_read_disk_cache_states() {
         let temp = TempDirGuard::create_in_temp("read_disk_cache")
             .expect("failed to create temp test dir");
-        let rt = test_runtime();
+        let rt = test_tokio_runtime();
 
         let missing_path = temp.path().join("missing");
         let dir_path = temp.path().join("subdir");
@@ -355,8 +330,8 @@ mod tests {
     fn test_load_empty_url_and_disk_cache_hit() {
         let temp =
             TempDirGuard::create_in_temp("load_disk_hit").expect("failed to create temp test dir");
-        let cache = SkinCache::new(test_client(), temp.path());
-        let rt = test_runtime();
+        let cache = SkinCache::new(test_http_client(), temp.path());
+        let rt = test_tokio_runtime();
 
         let url = "http://127.0.0.1:9/offline-cached-skin.png";
         let png = sample_skin_png(64, 64, [100, 150, 200, 255], [0, 0, 0, 0]);
@@ -382,34 +357,20 @@ mod tests {
     fn test_load_downloads_persists_and_hits_memory() {
         let temp =
             TempDirGuard::create_in_temp("load_download").expect("failed to create temp test dir");
-        let cache = SkinCache::new(test_client(), temp.path());
-        let rt = test_runtime();
+        let cache = SkinCache::new(test_http_client(), temp.path());
+        let rt = test_tokio_runtime();
 
         let png = sample_skin_png(64, 64, [50, 100, 150, 255], [200, 200, 0, 255]);
-        let request_count = Arc::new(AtomicUsize::new(0));
 
         rt.block_on(async {
-            let listener = TcpListener::bind("127.0.0.1:0")
-                .await
-                .expect("bind mock server");
-            let addr = listener.local_addr().expect("get local addr");
-            let url = format!("http://{addr}/skin.png");
-
-            let png_resp = png.clone();
-            let count_clone = Arc::clone(&request_count);
-            let server = relm4::tokio::spawn(async move {
-                if let Ok((mut stream, _)) = listener.accept().await {
-                    count_clone.fetch_add(1, Ordering::SeqCst);
-                    let _ = read_http_request(&mut stream).await;
-                    let header = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                        png_resp.len()
-                    );
-                    let _ = stream.write_all(header.as_bytes()).await;
-                    let _ = stream.write_all(&png_resp).await;
-                    let _ = stream.flush().await;
-                }
-            });
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .and(path("/skin.png"))
+                .respond_with(ResponseTemplate::new(200).set_body_raw(png.clone(), "image/png"))
+                .expect(1)
+                .mount(&server)
+                .await;
+            let url = format!("{}/skin.png", server.uri());
 
             let first = cache.load(&url).await.expect("first load should download");
             assert_eq!(first.width(), AVATAR_SIZE as i32);
@@ -423,9 +384,6 @@ mod tests {
                 .await
                 .expect("second load should hit memory cache");
             assert_eq!(second.width(), AVATAR_SIZE as i32);
-            assert_eq!(request_count.load(Ordering::SeqCst), 1);
-
-            let _ = server.await;
         });
     }
 
@@ -433,8 +391,8 @@ mod tests {
     fn test_load_corrupt_disk_fallback_and_network_errors() {
         let temp =
             TempDirGuard::create_in_temp("load_errors").expect("failed to create temp test dir");
-        let cache = SkinCache::new(test_client(), temp.path());
-        let rt = test_runtime();
+        let cache = SkinCache::new(test_http_client(), temp.path());
+        let rt = test_tokio_runtime();
 
         let valid_png = sample_skin_png(64, 64, [20, 40, 60, 255], [0, 0, 0, 0]);
         let bad_dim_png = encode_png(&image::RgbaImage::from_pixel(
@@ -444,59 +402,45 @@ mod tests {
         ));
 
         rt.block_on(async {
-            let listener = TcpListener::bind("127.0.0.1:0")
-                .await
-                .expect("bind mock server");
-            let addr = listener.local_addr().expect("get local addr");
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .and(path("/recover.png"))
+                .respond_with(
+                    ResponseTemplate::new(200).set_body_raw(valid_png.clone(), "image/png"),
+                )
+                .expect(1)
+                .mount(&server)
+                .await;
+            Mock::given(method("GET"))
+                .and(path("/404"))
+                .respond_with(ResponseTemplate::new(404))
+                .expect(1)
+                .mount(&server)
+                .await;
+            Mock::given(method("GET"))
+                .and(path("/empty"))
+                .respond_with(ResponseTemplate::new(200))
+                .expect(1)
+                .mount(&server)
+                .await;
+            Mock::given(method("GET"))
+                .and(path("/corrupt"))
+                .respond_with(ResponseTemplate::new(200).set_body_bytes(b"not-a-png".to_vec()))
+                .expect(1)
+                .mount(&server)
+                .await;
+            Mock::given(method("GET"))
+                .and(path("/bad-dim"))
+                .respond_with(ResponseTemplate::new(200).set_body_raw(bad_dim_png, "image/png"))
+                .expect(1)
+                .mount(&server)
+                .await;
 
-            let url_recover = format!("http://{addr}/recover.png");
+            let base_url = server.uri();
+            let url_recover = format!("{base_url}/recover.png");
             let recover_path = cache.skin_dir.join(sha256_hex(&url_recover));
             fs::create_dir_all(&cache.skin_dir).expect("create skin dir");
             fs::write(&recover_path, b"corrupt-cached-bytes").expect("write corrupt cache");
-
-            let valid_srv = valid_png.clone();
-            let bad_dim_srv = bad_dim_png.clone();
-            let server = relm4::tokio::spawn(async move {
-                for _ in 0..5 {
-                    let Ok((mut stream, _)) = listener.accept().await else {
-                        break;
-                    };
-                    let req = read_http_request(&mut stream).await;
-
-                    if req.starts_with("GET /recover.png ") {
-                        let header = format!(
-                            "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                            valid_srv.len()
-                        );
-                        let _ = stream.write_all(header.as_bytes()).await;
-                        let _ = stream.write_all(&valid_srv).await;
-                    } else if req.starts_with("GET /404 ") {
-                        let _ = stream
-                            .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-                            .await;
-                    } else if req.starts_with("GET /empty ") {
-                        let _ = stream
-                            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-                            .await;
-                    } else if req.starts_with("GET /corrupt ") {
-                        let body = b"not-a-png";
-                        let header = format!(
-                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                            body.len()
-                        );
-                        let _ = stream.write_all(header.as_bytes()).await;
-                        let _ = stream.write_all(body).await;
-                    } else if req.starts_with("GET /bad-dim ") {
-                        let header = format!(
-                            "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                            bad_dim_srv.len()
-                        );
-                        let _ = stream.write_all(header.as_bytes()).await;
-                        let _ = stream.write_all(&bad_dim_srv).await;
-                    }
-                    let _ = stream.flush().await;
-                }
-            });
 
             // Corrupt disk cache falls back to downloading and overwrites disk cache
             let recovered = cache
@@ -504,19 +448,20 @@ mod tests {
                 .await
                 .expect("corrupt disk cache should recover via download");
             assert_eq!(recovered.width(), AVATAR_SIZE as i32);
-            assert_eq!(fs::read(&recover_path).expect("read recovered skin"), valid_png);
+            assert_eq!(
+                fs::read(&recover_path).expect("read recovered skin"),
+                valid_png
+            );
 
-            for path in ["/404", "/empty", "/corrupt", "/bad-dim"] {
-                let url = format!("http://{addr}{path}");
+            for route in ["/404", "/empty", "/corrupt", "/bad-dim"] {
+                let url = format!("{base_url}{route}");
                 assert!(
                     cache.load(&url).await.is_none(),
-                    "expected {path} to fail loading"
+                    "expected {route} to fail loading"
                 );
                 assert!(cache.get(&url).is_none());
                 assert!(!cache.skin_dir.join(sha256_hex(&url)).exists());
             }
-
-            let _ = server.await;
         });
     }
 }

@@ -51,10 +51,7 @@ mod tests {
             .save_to_file(&cache_path)
             .expect("failed to save cache");
 
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .build()
-            .expect("create test client");
+        let client = craftport_common::test_util::test_http_client();
         let loaded: Vec<String> = fetch_cached_json(
             &client,
             dummy_url,
@@ -71,18 +68,21 @@ mod tests {
 
     #[tokio::test]
     async fn test_fetch_cached_json_force_refresh_bypasses_cache() {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        use tokio::net::TcpListener;
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
 
         let temp = TempDirGuard::create_in_temp("fetch_cached_force_refresh")
             .expect("failed to create temp test dir");
 
         // 1. Start a local mock server returning new data
-        let listener = TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind mock server");
-        let local_addr = listener.local_addr().expect("get local addr");
-        let url = format!("http://{local_addr}/new_data.json");
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/new_data.json"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(vec!["fresh_network_entry"]))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let url = format!("{}/new_data.json", server.uri());
         let cache_key = key_for_url(&url);
         let cache_path = temp.path().join(cache_key);
 
@@ -92,25 +92,7 @@ mod tests {
             DiskCached::new(old_data.clone(), Duration::from_secs(3600)).expect("create cached");
         cached.save_to_file(&cache_path).expect("save cache");
 
-        let server_handle = tokio::spawn(async move {
-            if let Ok((mut stream, _)) = listener.accept().await {
-                let mut buf = [0u8; 1024];
-                let _ = stream.read(&mut buf).await;
-                let payload = br#"["fresh_network_entry"]"#;
-                let header = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    payload.len()
-                );
-                let _ = stream.write_all(header.as_bytes()).await;
-                let _ = stream.write_all(payload).await;
-                let _ = stream.flush().await;
-            }
-        });
-
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .build()
-            .expect("create test client");
+        let client = craftport_common::test_util::test_http_client();
         // 3. fetch with force_refresh = true: should bypass fresh cache and fetch from server
         let loaded: Vec<String> = fetch_cached_json(
             &client,
@@ -122,8 +104,6 @@ mod tests {
         )
         .await
         .expect("should fetch from mock server when force_refresh is true");
-
-        let _ = server_handle.await;
 
         assert_eq!(loaded, vec!["fresh_network_entry".to_string()]);
 

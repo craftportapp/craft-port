@@ -249,29 +249,26 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use craftport_common::fs::TempDirGuard;
+    use craftport_common::test_util::test_http_client;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
+    use wiremock::matchers::{header, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
 
-    fn test_client() -> reqwest::Client {
-        reqwest::Client::builder()
-            .no_proxy()
-            .build()
-            .expect("create test client")
-    }
-
-    async fn spawn_mock_http_server(
+    /// Raw TCP helper strictly for malformed/chunked HTTP framing tests
+    /// that cannot be represented with standard `wiremock` responses.
+    async fn spawn_raw_framing_server(
         responses: Vec<Vec<u8>>,
-    ) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+    ) -> (String, tokio::task::JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
-            .expect("bind mock server");
-        let addr = listener.local_addr().expect("get mock server addr");
-        let url = format!("http://{addr}/repos/craftportapp/craft-port/releases/latest");
+            .expect("bind raw framing server");
+        let addr = listener.local_addr().expect("get raw server addr");
+        let url = format!("http://{addr}/framed");
 
         let handle = tokio::spawn(async move {
-            let mut requests = Vec::with_capacity(responses.len());
             for response in responses {
                 let (mut stream, _) = listener.accept().await.expect("accept connection");
                 let mut raw = Vec::new();
@@ -286,31 +283,12 @@ mod tests {
                         break;
                     }
                 }
-                requests.push(String::from_utf8_lossy(&raw).into_owned());
-                stream
-                    .write_all(&response)
-                    .await
-                    .expect("write mock response");
-                stream.flush().await.expect("flush mock response");
+                let _ = stream.write_all(&response).await;
+                let _ = stream.flush().await;
             }
-            requests
         });
 
         (url, handle)
-    }
-
-    fn http_response(status: &str, headers: &[(&str, &str)], body: &[u8]) -> Vec<u8> {
-        let mut head = format!("HTTP/1.1 {status}\r\n");
-        for (name, value) in headers {
-            head.push_str(&format!("{name}: {value}\r\n"));
-        }
-        head.push_str(&format!(
-            "Content-Length: {}\r\nConnection: close\r\n\r\n",
-            body.len()
-        ));
-        let mut bytes = head.into_bytes();
-        bytes.extend_from_slice(body);
-        bytes
     }
 
     #[test]
@@ -445,10 +423,26 @@ mod tests {
 
     #[tokio::test]
     async fn test_read_bounded_body_accepts_and_enforces_limit() {
-        let client = test_client();
+        let client = test_http_client();
 
-        // 1. Small body succeeds
-        let ok_resp = http_response("200 OK", &[], b"hello");
+        // 1. Small body succeeds (standard HTTP via wiremock)
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/small"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"hello".to_vec()))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let resp1 = client
+            .get(format!("{}/small", server.uri()))
+            .send()
+            .await
+            .expect("send small request");
+        assert_eq!(
+            read_bounded_body(resp1).await.expect("read small body"),
+            b"hello"
+        );
+
         // 2. Content-Length exceeding MAX_RESPONSE_BYTES fails early
         let oversized_len = MAX_RESPONSE_BYTES + 1;
         let oversized_cl_resp = format!(
@@ -467,17 +461,11 @@ mod tests {
         }
         chunked_resp.extend_from_slice(b"0\r\n\r\n");
 
-        let (url, server) =
-            spawn_mock_http_server(vec![ok_resp, oversized_cl_resp, chunked_resp]).await;
-
-        let resp1 = client.get(&url).send().await.expect("send small request");
-        assert_eq!(
-            read_bounded_body(resp1).await.expect("read small body"),
-            b"hello"
-        );
+        let (raw_url, raw_server) =
+            spawn_raw_framing_server(vec![oversized_cl_resp, chunked_resp]).await;
 
         let resp2 = client
-            .get(&url)
+            .get(&raw_url)
             .send()
             .await
             .expect("send oversized content-length request");
@@ -486,13 +474,17 @@ mod tests {
             Err(CoreError::UpdateCheckFailed { .. })
         ));
 
-        let resp3 = client.get(&url).send().await.expect("send chunked request");
+        let resp3 = client
+            .get(&raw_url)
+            .send()
+            .await
+            .expect("send chunked request");
         assert!(matches!(
             read_bounded_body(resp3).await,
             Err(CoreError::UpdateCheckFailed { .. })
         ));
 
-        let _ = server.await;
+        let _ = raw_server.await;
     }
 
     #[tokio::test]
@@ -513,7 +505,7 @@ mod tests {
             .expect("save cache");
 
         let result = check_for_updates_with(
-            &test_client(),
+            &test_http_client(),
             &cache_path,
             "0.3.0",
             "http://127.0.0.1:9/unused",
@@ -554,18 +546,24 @@ mod tests {
             .save_to_file(&cache_path)
             .expect("save expired cache");
 
-        let not_modified = http_response("304 Not Modified", &[("ETag", "\"etag-new\"")], b"");
-        let (url, server) = spawn_mock_http_server(vec![not_modified]).await;
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/repos/craftportapp/craft-port/releases/latest"))
+            .and(header("if-none-match", "\"etag-old\""))
+            .and(header("accept", "application/vnd.github+json"))
+            .and(header("x-github-api-version", "2022-11-28"))
+            .respond_with(ResponseTemplate::new(304).insert_header("ETag", "\"etag-new\""))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let url = format!(
+            "{}/repos/craftportapp/craft-port/releases/latest",
+            server.uri()
+        );
 
-        let result = check_for_updates_with(&test_client(), &cache_path, "0.3.0", &url)
+        let result = check_for_updates_with(&test_http_client(), &cache_path, "0.3.0", &url)
             .await
             .expect("304 should succeed using cached release info");
-
-        let recorded = server.await.expect("join server");
-        let req_lower = recorded[0].to_ascii_lowercase();
-        assert!(req_lower.contains("if-none-match: \"etag-old\""));
-        assert!(req_lower.contains("accept: application/vnd.github+json"));
-        assert!(req_lower.contains("x-github-api-version: 2022-11-28"));
 
         assert_eq!(
             result,
@@ -592,32 +590,41 @@ mod tests {
             "draft": false,
             "prerelease": false
         });
-        let ok_resp = http_response(
-            "200 OK",
-            &[
-                ("ETag", "\"etag-v4\""),
-                ("Content-Type", "application/json"),
-            ],
-            release_json.to_string().as_bytes(),
-        );
-
         let prerelease_json = serde_json::json!({
             "tag_name": "v0.5.0-rc.1",
             "html_url": "https://github.com/craftportapp/craft-port/releases/tag/v0.5.0-rc.1",
             "draft": false,
             "prerelease": true
         });
-        let prerelease_resp = http_response(
-            "200 OK",
-            &[
-                ("ETag", "\"etag-rc\""),
-                ("Content-Type", "application/json"),
-            ],
-            prerelease_json.to_string().as_bytes(),
-        );
 
-        let (url, server) = spawn_mock_http_server(vec![ok_resp, prerelease_resp]).await;
-        let client = test_client();
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/repos/craftportapp/craft-port/releases/latest"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("ETag", "\"etag-v4\"")
+                    .set_body_json(&release_json),
+            )
+            .up_to_n_times(1)
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/repos/craftportapp/craft-port/releases/latest"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("ETag", "\"etag-rc\"")
+                    .set_body_json(&prerelease_json),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let url = format!(
+            "{}/repos/craftportapp/craft-port/releases/latest",
+            server.uri()
+        );
+        let client = test_http_client();
 
         // First call caches stable release v0.4.0
         let first = check_for_updates_with(&client, &cache_path, "0.3.0", &url)
@@ -647,8 +654,6 @@ mod tests {
         assert_eq!(reloaded.data.etag.as_deref(), Some("\"etag-rc\""));
         assert_eq!(reloaded.data.latest_version, None);
         assert_eq!(reloaded.data.release_url, None);
-
-        let _ = server.await;
     }
 
     #[tokio::test]
@@ -656,21 +661,33 @@ mod tests {
         let temp = TempDirGuard::create_in_temp("update_errors").expect("create temp dir");
         let cache_path = temp.path().join("update-check.json");
 
-        let err_resp = http_response("503 Service Unavailable", &[], b"");
         let bad_url_json = serde_json::json!({
             "tag_name": "v0.4.0",
             "html_url": "https://github.com/craftportapp/craft-port/releases/../../evil/repo",
             "draft": false,
             "prerelease": false
         });
-        let bad_url_resp = http_response(
-            "200 OK",
-            &[("Content-Type", "application/json")],
-            bad_url_json.to_string().as_bytes(),
-        );
 
-        let (url, server) = spawn_mock_http_server(vec![err_resp, bad_url_resp]).await;
-        let client = test_client();
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/repos/craftportapp/craft-port/releases/latest"))
+            .respond_with(ResponseTemplate::new(503))
+            .up_to_n_times(1)
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/repos/craftportapp/craft-port/releases/latest"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&bad_url_json))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let url = format!(
+            "{}/repos/craftportapp/craft-port/releases/latest",
+            server.uri()
+        );
+        let client = test_http_client();
 
         let err1 = check_for_updates_with(&client, &cache_path, "0.3.0", &url)
             .await
@@ -681,7 +698,5 @@ mod tests {
             .await
             .expect_err("traversal html_url should error");
         assert!(matches!(err2, CoreError::InvalidUpdateUrl { .. }));
-
-        let _ = server.await;
     }
 }

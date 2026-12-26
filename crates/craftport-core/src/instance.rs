@@ -1872,7 +1872,7 @@ game_version = "1.20.1"
             compliance_level: 1,
         };
 
-        let client = reqwest::Client::new();
+        let client = craftport_common::test_util::test_http_client();
         let metadata = instance
             .fetch_metadata(&client, &entry, &dirs, DownloadSource::Official)
             .await
@@ -2914,46 +2914,12 @@ game_version = "1.20.4"
         .expect("write loader.json");
     }
 
-    async fn serve_mock_http_requests(
-        listener: tokio::net::TcpListener,
-        routes: Vec<(String, u16, Vec<u8>)>,
-        expected_requests: usize,
-    ) -> Vec<String> {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-        let mut requested_paths = Vec::with_capacity(expected_requests);
-        for _ in 0..expected_requests {
-            let (mut stream, _) = listener.accept().await.expect("accept mock connection");
-            let mut buf = [0u8; 4096];
-            let n = stream.read(&mut buf).await.unwrap_or(0);
-            let req = String::from_utf8_lossy(&buf[..n]);
-            let path = req
-                .lines()
-                .next()
-                .and_then(|line| line.split_whitespace().nth(1))
-                .unwrap_or("")
-                .to_string();
-            requested_paths.push(path.clone());
-
-            let (status, body) = routes
-                .iter()
-                .find(|(route, _, _)| route == &path)
-                .map(|(_, status, body)| (*status, body.as_slice()))
-                .unwrap_or((404, b"not found"));
-            let reason = if status == 200 { "OK" } else { "Error" };
-            let header = format!(
-                "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                body.len()
-            );
-            let _ = stream.write_all(header.as_bytes()).await;
-            let _ = stream.write_all(body).await;
-            let _ = stream.flush().await;
-        }
-        requested_paths
-    }
-
     #[tokio::test]
     async fn test_refresh_and_load_metadata_updates_when_sha1_changes_and_applies_loader_patch() {
+        use craftport_common::test_util::test_http_client;
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
         let temp = TempDirGuard::create_in_temp("refresh_meta_update")
             .expect("failed to create temp test dir");
         let dirs = LauncherDirs::with_paths(
@@ -2981,14 +2947,11 @@ game_version = "1.20.4"
         let new_meta_bytes = serde_json::to_vec(&new_meta).expect("serialize new metadata");
         let new_meta_sha1 = sha1_hex(&new_meta_bytes);
 
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind mock server");
-        let addr = listener.local_addr().expect("get local addr");
-        let manifest_url = format!("http://{addr}/manifest.json");
-        let metadata_url = format!("http://{addr}/1.21.1.json");
+        let server = MockServer::start().await;
+        let manifest_url = format!("{}/manifest.json", server.uri());
+        let metadata_url = format!("{}/1.21.1.json", server.uri());
 
-        let manifest_bytes = serde_json::to_vec(&serde_json::json!({
+        let manifest_json = serde_json::json!({
             "latest": { "release": "1.21.1", "snapshot": "1.21.1" },
             "versions": [{
                 "id": "1.21.1",
@@ -2999,22 +2962,24 @@ game_version = "1.20.4"
                 "sha1": new_meta_sha1,
                 "complianceLevel": 1
             }]
-        }))
-        .expect("serialize manifest");
+        });
 
-        let server = tokio::spawn(serve_mock_http_requests(
-            listener,
-            vec![
-                ("/manifest.json".to_string(), 200, manifest_bytes),
-                ("/1.21.1.json".to_string(), 200, new_meta_bytes.clone()),
-            ],
-            2,
-        ));
+        Mock::given(method("GET"))
+            .and(path("/manifest.json"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&manifest_json))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/1.21.1.json"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_raw(new_meta_bytes, "application/json"),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
 
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .build()
-            .expect("build test client");
+        let client = test_http_client();
         let loaded = instance
             .refresh_and_load_metadata_from_url(
                 &client,
@@ -3025,7 +2990,13 @@ game_version = "1.20.4"
             .await
             .expect("refresh_and_load_metadata should succeed");
 
-        let requested = server.await.expect("join mock server");
+        let requested: Vec<String> = server
+            .received_requests()
+            .await
+            .expect("recording enabled")
+            .into_iter()
+            .map(|req| req.url.path().to_string())
+            .collect();
         assert_eq!(requested, vec!["/manifest.json", "/1.21.1.json"]);
 
         // Returned metadata should contain both the refreshed vanilla field and the loader patch
@@ -3046,6 +3017,10 @@ game_version = "1.20.4"
 
     #[tokio::test]
     async fn test_refresh_and_load_metadata_skips_download_when_sha1_matches() {
+        use craftport_common::test_util::test_http_client;
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
         let temp = TempDirGuard::create_in_temp("refresh_meta_sha1_match")
             .expect("failed to create temp test dir");
         let dirs = LauncherDirs::with_paths(
@@ -3062,36 +3037,28 @@ game_version = "1.20.4"
         fs::write(instance.version_json(), &local_bytes).expect("write local metadata");
         write_sample_loader_patch(&instance);
 
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind mock server");
-        let addr = listener.local_addr().expect("get local addr");
-        let manifest_url = format!("http://{addr}/manifest.json");
+        let server = MockServer::start().await;
+        let manifest_url = format!("{}/manifest.json", server.uri());
 
-        let manifest_bytes = serde_json::to_vec(&serde_json::json!({
-            "latest": { "release": "1.21.1", "snapshot": "1.21.1" },
-            "versions": [{
-                "id": "1.21.1",
-                "type": "release",
-                "url": "http://127.0.0.1:9/unused-metadata.json",
-                "time": "2026-01-01T00:00:00+00:00",
-                "releaseTime": "2026-01-01T00:00:00+00:00",
-                "sha1": local_sha1,
-                "complianceLevel": 1
-            }]
-        }))
-        .expect("serialize manifest");
+        Mock::given(method("GET"))
+            .and(path("/manifest.json"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "latest": { "release": "1.21.1", "snapshot": "1.21.1" },
+                "versions": [{
+                    "id": "1.21.1",
+                    "type": "release",
+                    "url": "http://127.0.0.1:9/unused-metadata.json",
+                    "time": "2026-01-01T00:00:00+00:00",
+                    "releaseTime": "2026-01-01T00:00:00+00:00",
+                    "sha1": local_sha1,
+                    "complianceLevel": 1
+                }]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
 
-        let server = tokio::spawn(serve_mock_http_requests(
-            listener,
-            vec![("/manifest.json".to_string(), 200, manifest_bytes)],
-            1,
-        ));
-
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .build()
-            .expect("build test client");
+        let client = test_http_client();
         let loaded = instance
             .refresh_and_load_metadata_from_url(
                 &client,
@@ -3102,7 +3069,13 @@ game_version = "1.20.4"
             .await
             .expect("should load local verified metadata without fetching remote metadata");
 
-        let requested = server.await.expect("join mock server");
+        let requested: Vec<String> = server
+            .received_requests()
+            .await
+            .expect("recording enabled")
+            .into_iter()
+            .map(|req| req.url.path().to_string())
+            .collect();
         assert_eq!(requested, vec!["/manifest.json"]);
         assert_eq!(
             loaded.main_class,
@@ -3113,6 +3086,10 @@ game_version = "1.20.4"
 
     #[tokio::test]
     async fn test_refresh_and_load_metadata_falls_back_when_version_missing_from_manifest() {
+        use craftport_common::test_util::test_http_client;
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
         let temp = TempDirGuard::create_in_temp("refresh_meta_missing_ver")
             .expect("failed to create temp test dir");
         let dirs = LauncherDirs::with_paths(
@@ -3135,36 +3112,28 @@ game_version = "1.20.4"
         .expect("write local metadata");
         write_sample_loader_patch(&instance);
 
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind mock server");
-        let addr = listener.local_addr().expect("get local addr");
-        let manifest_url = format!("http://{addr}/manifest.json");
+        let server = MockServer::start().await;
+        let manifest_url = format!("{}/manifest.json", server.uri());
 
-        let manifest_bytes = serde_json::to_vec(&serde_json::json!({
-            "latest": { "release": "1.21.4", "snapshot": "1.21.4" },
-            "versions": [{
-                "id": "1.21.4",
-                "type": "release",
-                "url": "http://127.0.0.1:9/1.21.4.json",
-                "time": "2026-01-01T00:00:00+00:00",
-                "releaseTime": "2026-01-01T00:00:00+00:00",
-                "sha1": "0000000000000000000000000000000000000000",
-                "complianceLevel": 1
-            }]
-        }))
-        .expect("serialize manifest");
+        Mock::given(method("GET"))
+            .and(path("/manifest.json"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "latest": { "release": "1.21.4", "snapshot": "1.21.4" },
+                "versions": [{
+                    "id": "1.21.4",
+                    "type": "release",
+                    "url": "http://127.0.0.1:9/1.21.4.json",
+                    "time": "2026-01-01T00:00:00+00:00",
+                    "releaseTime": "2026-01-01T00:00:00+00:00",
+                    "sha1": "0000000000000000000000000000000000000000",
+                    "complianceLevel": 1
+                }]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
 
-        let server = tokio::spawn(serve_mock_http_requests(
-            listener,
-            vec![("/manifest.json".to_string(), 200, manifest_bytes)],
-            1,
-        ));
-
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .build()
-            .expect("build test client");
+        let client = test_http_client();
         let loaded = instance
             .refresh_and_load_metadata_from_url(
                 &client,
@@ -3175,7 +3144,13 @@ game_version = "1.20.4"
             .await
             .expect("should fall back to local metadata when version is not in manifest");
 
-        let requested = server.await.expect("join mock server");
+        let requested: Vec<String> = server
+            .received_requests()
+            .await
+            .expect("recording enabled")
+            .into_iter()
+            .map(|req| req.url.path().to_string())
+            .collect();
         assert_eq!(requested, vec!["/manifest.json"]);
         assert_eq!(loaded.id, local_meta.id);
         assert_eq!(
@@ -3186,6 +3161,10 @@ game_version = "1.20.4"
 
     #[tokio::test]
     async fn test_refresh_and_load_metadata_falls_back_on_network_error() {
+        use craftport_common::test_util::test_http_client;
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
         let temp = TempDirGuard::create_in_temp("refresh_meta_net_err")
             .expect("failed to create temp test dir");
         let dirs = LauncherDirs::with_paths(
@@ -3208,22 +3187,17 @@ game_version = "1.20.4"
         .expect("write local metadata");
         write_sample_loader_patch(&instance);
 
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind mock server");
-        let addr = listener.local_addr().expect("get local addr");
-        let manifest_url = format!("http://{addr}/manifest.json");
+        let server = MockServer::start().await;
+        let manifest_url = format!("{}/manifest.json", server.uri());
 
-        let server = tokio::spawn(serve_mock_http_requests(
-            listener,
-            vec![("/manifest.json".to_string(), 500, b"server error".to_vec())],
-            1,
-        ));
+        Mock::given(method("GET"))
+            .and(path("/manifest.json"))
+            .respond_with(ResponseTemplate::new(500).set_body_string("server error"))
+            .expect(1)
+            .mount(&server)
+            .await;
 
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .build()
-            .expect("build test client");
+        let client = test_http_client();
         let loaded = instance
             .refresh_and_load_metadata_from_url(
                 &client,
@@ -3234,7 +3208,13 @@ game_version = "1.20.4"
             .await
             .expect("should fall back to local metadata on HTTP error");
 
-        let requested = server.await.expect("join mock server");
+        let requested: Vec<String> = server
+            .received_requests()
+            .await
+            .expect("recording enabled")
+            .into_iter()
+            .map(|req| req.url.path().to_string())
+            .collect();
         assert_eq!(requested, vec!["/manifest.json"]);
         assert_eq!(loaded.id, local_meta.id);
         assert_eq!(
@@ -3245,6 +3225,10 @@ game_version = "1.20.4"
 
     #[tokio::test]
     async fn test_refresh_and_load_metadata_propagates_loader_patch_error() {
+        use craftport_common::test_util::test_http_client;
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
         let temp = TempDirGuard::create_in_temp("refresh_meta_bad_loader")
             .expect("failed to create temp test dir");
         let dirs = LauncherDirs::with_paths(
@@ -3265,36 +3249,28 @@ game_version = "1.20.4"
         fs::write(instance.version_json(), &local_bytes).expect("write local metadata");
         fs::write(instance.loader_json(), b"{ invalid loader json").expect("write invalid loader");
 
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind mock server");
-        let addr = listener.local_addr().expect("get local addr");
-        let manifest_url = format!("http://{addr}/manifest.json");
+        let server = MockServer::start().await;
+        let manifest_url = format!("{}/manifest.json", server.uri());
 
-        let manifest_bytes = serde_json::to_vec(&serde_json::json!({
-            "latest": { "release": "1.21.1", "snapshot": "1.21.1" },
-            "versions": [{
-                "id": "1.21.1",
-                "type": "release",
-                "url": "http://127.0.0.1:9/unused.json",
-                "time": "2026-01-01T00:00:00+00:00",
-                "releaseTime": "2026-01-01T00:00:00+00:00",
-                "sha1": local_sha1,
-                "complianceLevel": 1
-            }]
-        }))
-        .expect("serialize manifest");
+        Mock::given(method("GET"))
+            .and(path("/manifest.json"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "latest": { "release": "1.21.1", "snapshot": "1.21.1" },
+                "versions": [{
+                    "id": "1.21.1",
+                    "type": "release",
+                    "url": "http://127.0.0.1:9/unused.json",
+                    "time": "2026-01-01T00:00:00+00:00",
+                    "releaseTime": "2026-01-01T00:00:00+00:00",
+                    "sha1": local_sha1,
+                    "complianceLevel": 1
+                }]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
 
-        let server = tokio::spawn(serve_mock_http_requests(
-            listener,
-            vec![("/manifest.json".to_string(), 200, manifest_bytes)],
-            1,
-        ));
-
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .build()
-            .expect("build test client");
+        let client = test_http_client();
         let err = instance
             .refresh_and_load_metadata_from_url(
                 &client,
@@ -3305,7 +3281,6 @@ game_version = "1.20.4"
             .await
             .expect_err("corrupted loader.json should return error");
 
-        let _ = server.await.expect("join mock server");
         assert!(matches!(err, CoreError::Json(_)));
     }
 }
