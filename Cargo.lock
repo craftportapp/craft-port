@@ -554,6 +554,7 @@ dependencies = [
  "anyhow",
  "clap",
  "cliclack",
+ "console",
  "craftport-auth",
  "craftport-common",
  "craftport-core",

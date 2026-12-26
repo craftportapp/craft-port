@@ -23,6 +23,7 @@ cliclack = { workspace = true }
 indicatif = { workspace = true }
 # comfy-table = { workspace = true }
 owo-colors = { workspace = true }
+console = { workspace = true }
 
 tokio = { workspace = true }
 reqwest = { workspace = true }

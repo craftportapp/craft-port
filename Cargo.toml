@@ -90,6 +90,7 @@ cliclack = "0.5"
 indicatif = "0.18"
 # comfy-table = "8"
 owo-colors = { version = "4", features = ["supports-colors"] }
+console = "0.16"
 
 [profile.release]
 lto = "thin"
