@@ -92,11 +92,14 @@ pub fn try_run_from_env(mode: EntryMode) -> Option<ExitCode> {
     let (dirs, config) = match loaded {
         Ok(v) => v,
         Err(err) => {
-            ui::print_err(&t!(
-                "cli-error-init-config",
-                "Failed to initialize launcher configuration: {err}",
-                err = err
-            ));
+            ui::print_error(
+                cli.json,
+                &t!(
+                    "cli-error-init-config",
+                    "Failed to initialize launcher configuration: {err}",
+                    err = err
+                ),
+            );
             return Some(ExitCode::FAILURE);
         }
     };
@@ -105,11 +108,14 @@ pub fn try_run_from_env(mode: EntryMode) -> Option<ExitCode> {
     let rt = match tokio::runtime::Runtime::new() {
         Ok(rt) => rt,
         Err(err) => {
-            ui::print_err(&t!(
-                "cli-error-init-runtime",
-                "Failed to initialize Tokio runtime: {err}",
-                err = err
-            ));
+            ui::print_error(
+                cli.json,
+                &t!(
+                    "cli-error-init-runtime",
+                    "Failed to initialize Tokio runtime: {err}",
+                    err = err
+                ),
+            );
             return Some(ExitCode::FAILURE);
         }
     };
@@ -137,7 +143,9 @@ pub fn try_run_from_env(mode: EntryMode) -> Option<ExitCode> {
             if ctx.has_intro() {
                 let _ = ctx.cancel_outro(err.to_string());
             } else {
-                ui::print_err(&err.to_string());
+                // Only print command execution errors here
+                // do not print errors during execution.
+                ui::print_error(cli.json, &err.to_string());
             }
             ExitCode::FAILURE
         }

@@ -8,6 +8,10 @@ use std::{
 
 use craftport_common::http::{build_bulk_client, build_client};
 use craftport_core::{LauncherConfig, LauncherDirs};
+use indicatif::ProgressBar;
+use serde::Serialize;
+
+use crate::ui;
 
 pub mod interactive;
 pub mod launch;
@@ -65,6 +69,49 @@ impl CliContext {
 
     pub fn has_intro(&self) -> bool {
         self.intro_shown.load(Ordering::Relaxed)
+    }
+
+    /// Creates a spinner with the given message, or a hidden one in JSON mode.
+    pub fn spinner(&self, msg: impl Into<String>) -> ProgressBar {
+        if self.json {
+            ProgressBar::hidden()
+        } else {
+            ui::new_spinner(msg)
+        }
+    }
+
+    /// Prints a `key: value` pair only in non-JSON mode.
+    pub fn print_kv(&self, label: &str, value: &str, detail: Option<&str>) {
+        if !self.json {
+            ui::write_stderr(&ui::format_kv(label, value, detail));
+        }
+    }
+
+    /// Prints a success (ok) message only in non-JSON mode.
+    pub fn print_ok(&self, msg: &str) {
+        if !self.json {
+            ui::write_stderr(&ui::format_ok(msg));
+        }
+    }
+
+    /// Prints a warning message only in non-JSON mode.
+    pub fn print_warn(&self, msg: &str) {
+        if !self.json {
+            ui::write_stderr(&ui::format_warn(msg));
+        }
+    }
+
+    pub fn output<T: Serialize>(
+        &self,
+        value: &T,
+        human: impl FnOnce() -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        if self.json {
+            let json = serde_json::to_string_pretty(value)?;
+            ui::write_stdout(&json)
+        } else {
+            human()
+        }
     }
 }
 

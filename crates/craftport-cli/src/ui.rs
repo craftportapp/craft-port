@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 The Craft Port Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::time::Duration;
+use std::{io::Write, time::Duration};
 
 use indicatif::{ProgressBar, ProgressStyle};
 use owo_colors::{OwoColorize, Stream, Style};
@@ -66,16 +66,28 @@ pub fn format_err(msg: &str) -> String {
     )
 }
 
-pub fn print_ok(msg: &str) {
-    eprintln!("{}", format_ok(msg));
+pub fn write_stdout(text: &str) -> anyhow::Result<()> {
+    match writeln!(std::io::stdout().lock(), "{text}") {
+        Ok(()) => Ok(()),
+        // Rust is so safe it even protects us from the dangerous expectation
+        // that piping output to `head` should just exit normally.
+        Err(err) if err.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+        Err(err) => Err(err.into()),
+    }
 }
 
-pub fn print_warn(msg: &str) {
-    eprintln!("{}", format_warn(msg));
+pub fn write_stderr(text: &str) {
+    let _ = writeln!(std::io::stderr().lock(), "{text}");
 }
 
-pub fn print_err(msg: &str) {
-    eprintln!("{}", format_err(msg));
+pub fn print_error(json: bool, msg: &str) {
+    if json {
+        let payload = serde_json::json!({ "error": msg });
+        // Write JSON errors to stderr so stdout stays clean for pipes
+        write_stderr(&payload.to_string());
+    } else {
+        write_stderr(&format_err(msg));
+    }
 }
 
 #[cfg(test)]

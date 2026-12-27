@@ -573,6 +573,8 @@ dependencies = [
  "indicatif",
  "owo-colors",
  "reqwest",
+ "serde",
+ "serde_json",
  "tokio",
  "tracing",
  "tracing-appender",

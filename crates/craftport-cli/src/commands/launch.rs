@@ -15,10 +15,22 @@ use craftport_core::{
 use craftport_i18n::{LocalizedResultExt, t};
 use craftport_minecraft::{AssetIndex, VersionMetadata, download};
 use indicatif::ProgressBar;
+use serde::Serialize;
 use tracing::warn;
 use uuid::Uuid;
 
 use crate::{cli::LaunchArgs, commands::CliContext, ui};
+
+#[derive(Serialize)]
+struct LaunchOutput {
+    instance_id: String,
+    instance_name: String,
+    account: String,
+    pid: Option<u32>,
+    detached: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    exit_code: Option<i32>,
+}
 
 fn resolve_instance(
     mgr: &InstanceManager,
@@ -473,24 +485,18 @@ pub async fn run(ctx: &CliContext, args: &LaunchArgs) -> anyhow::Result<()> {
     };
 
     // No progress bar here yet, just print directly.
-    eprintln!(
-        "{}",
-        ui::format_kv(
-            &t!("cli-launch-label-instance", "Instance"),
-            &instance.config.name,
-            Some(&instance_detail),
-        )
+    ctx.print_kv(
+        &t!("cli-launch-label-instance", "Instance"),
+        &instance.config.name,
+        Some(&instance_detail),
     );
-    eprintln!(
-        "{}",
-        ui::format_kv(
-            &t!("cli-launch-label-account", "Account"),
-            &account.username,
-            Some(&account_detail),
-        )
+    ctx.print_kv(
+        &t!("cli-launch-label-account", "Account"),
+        &account.username,
+        Some(&account_detail),
     );
 
-    let pb = ui::new_spinner(t!("cli-launch-stage-preparing", "Preparing launch..."));
+    let pb = ctx.spinner(t!("cli-launch-stage-preparing", "Preparing launch..."));
     let result = prepare_and_spawn(ctx, args, &instance, &mut account, &mut store, &pb).await;
     // Clear the progress bar before handling errors.
     pb.finish_and_clear();
@@ -513,22 +519,38 @@ pub async fn run(ctx: &CliContext, args: &LaunchArgs) -> anyhow::Result<()> {
         .id
         .map_or_else(|| "?".to_string(), |pid| pid.to_string());
 
-    ui::print_ok(&t!(
+    ctx.print_ok(&t!(
         "cli-launch-started",
         "Minecraft started (PID {pid})",
         pid = pid_text
     ));
 
+    let mut output = LaunchOutput {
+        instance_id: instance.id().to_owned(),
+        instance_name: instance.config.name.clone(),
+        account: account.username.clone(),
+        pid: process.id,
+        detached: args.detach,
+        exit_code: None,
+    };
+
     if args.detach {
-        return Ok(());
+        return ctx.output(&output, || Ok(()));
     }
 
     let status = process.wait().await?;
 
     match ExitReason::from_status(status) {
         None => {
-            ui::print_ok(&t!("cli-launch-exited", "Minecraft exited cleanly"));
-            Ok(())
+            output.exit_code = Some(0);
+            ctx.output(&output, || {
+                ctx.print_ok(&t!(
+                    "cli-launch-exited",
+                    "Minecraft exited
+                    cleanly"
+                ));
+                Ok(())
+            })
         }
         Some(reason) => {
             let logs_dir = instance.game_dir().join("logs");
