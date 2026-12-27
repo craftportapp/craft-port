@@ -18,13 +18,21 @@ pub struct CliContext {
     pub client: reqwest::Client,
     pub bulk_client: reqwest::Client,
     pub interactive: bool,
+    pub json: bool,
     intro_shown: AtomicBool,
 }
 
 impl CliContext {
-    pub fn new(dirs: LauncherDirs, config: LauncherConfig, non_interactive: bool) -> Self {
-        let interactive =
-            !non_interactive && std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
+    pub fn new(
+        dirs: LauncherDirs,
+        config: LauncherConfig,
+        non_interactive: bool,
+        json: bool,
+    ) -> Self {
+        let interactive = !json
+            && !non_interactive
+            && std::io::stdin().is_terminal()
+            && std::io::stderr().is_terminal();
 
         Self {
             dirs,
@@ -32,6 +40,7 @@ impl CliContext {
             client: build_client(),
             bulk_client: build_bulk_client(),
             interactive,
+            json,
             intro_shown: AtomicBool::new(false),
         }
     }
@@ -62,12 +71,14 @@ impl CliContext {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::non_interactive_ctx;
     use craftport_core::test_util::mock_dirs;
 
     #[test]
     fn test_cli_context_non_interactive_and_prompt_state() {
-        let ctx = CliContext::new(mock_dirs(), LauncherConfig::default(), true);
+        let ctx = CliContext::new(mock_dirs(), LauncherConfig::default(), true, false);
         assert!(!ctx.interactive);
+        assert!(!ctx.json);
         assert!(!ctx.has_intro());
 
         // Calling outro helpers before any prompt is open should be a no-op.
@@ -79,5 +90,16 @@ mod tests {
 
         ctx.mark_prompt_open();
         assert!(ctx.has_intro());
+
+        // Enabling JSON output implies non-interactive mode even when non_interactive is false.
+        let json_ctx = CliContext::new(mock_dirs(), LauncherConfig::default(), false, true);
+        assert!(!json_ctx.interactive);
+        assert!(json_ctx.json);
+        assert!(!json_ctx.has_intro());
+
+        let helper_ctx = non_interactive_ctx();
+        assert!(!helper_ctx.interactive);
+        assert!(helper_ctx.json);
+        assert!(!helper_ctx.has_intro());
     }
 }

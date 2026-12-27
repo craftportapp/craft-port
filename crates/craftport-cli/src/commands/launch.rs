@@ -558,13 +558,9 @@ pub async fn run(ctx: &CliContext, args: &LaunchArgs) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::non_interactive_ctx;
     use craftport_common::fs::TempDirGuard;
-    use craftport_core::LauncherConfig;
-    use craftport_core::test_util::{make_test_instance, mock_dirs};
-
-    fn non_interactive_ctx() -> CliContext {
-        CliContext::new(mock_dirs(), LauncherConfig::default(), true)
-    }
+    use craftport_core::test_util::make_test_instance;
 
     fn make_instance(base_dir: &std::path::Path, id: &str, name: &str) -> Instance {
         make_test_instance(id, name, "1.21.4", base_dir)

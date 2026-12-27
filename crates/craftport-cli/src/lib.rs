@@ -6,6 +6,9 @@ pub mod commands;
 pub mod logging;
 pub mod ui;
 
+#[cfg(test)]
+pub(crate) mod test_util;
+
 use std::{ffi::OsString, process::ExitCode};
 
 use clap::{CommandFactory, FromArgMatches};
@@ -111,7 +114,7 @@ pub fn try_run_from_env(mode: EntryMode) -> Option<ExitCode> {
         }
     };
 
-    let ctx = CliContext::new(dirs, config, cli.non_interactive);
+    let ctx = CliContext::new(dirs, config, cli.non_interactive, cli.json);
 
     let result = match cli.command {
         Some(cli::Commands::Launch(args)) => rt.block_on(commands::launch::run(&ctx, &args)),

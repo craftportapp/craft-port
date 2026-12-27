@@ -43,11 +43,11 @@ pub async fn run(ctx: &CliContext) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use craftport_core::{LauncherConfig, test_util::mock_dirs};
+    use crate::test_util::non_interactive_ctx;
 
     #[tokio::test]
     async fn test_interactive_run_rejects_non_interactive_context() {
-        let ctx = CliContext::new(mock_dirs(), LauncherConfig::default(), true);
+        let ctx = non_interactive_ctx();
 
         let err = run(&ctx)
             .await

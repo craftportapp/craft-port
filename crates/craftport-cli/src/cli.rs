@@ -94,6 +94,10 @@ pub struct Cli {
     #[arg(long, value_enum, ignore_case = true, global = true)]
     pub lang: Option<LangChoice>,
 
+    /// Output machine-readable JSON on stdout (implies --non-interactive)
+    #[arg(long, global = true)]
+    pub json: bool,
+
     #[command(subcommand)]
     pub command: Option<Commands>,
 
@@ -147,6 +151,7 @@ mod tests {
         assert!(!cli.non_interactive);
         assert_eq!(cli.color, ColorChoice::Auto);
         assert!(cli.lang.is_none());
+        assert!(!cli.json);
         assert!(!cli.gapplication_service);
         assert!(cli.command.is_none());
     }
@@ -287,6 +292,25 @@ mod tests {
                 "unsupported lang '{invalid}' should fail parsing"
             );
         }
+    }
+
+    #[test]
+    fn test_cli_json_global_flag_and_no_short_alias() {
+        let before = Cli::try_parse_from(["craft-port-cli", "--json", "launch", "my-inst"])
+            .expect("--json before subcommand should parse");
+        assert!(before.json);
+        assert!(matches!(before.command, Some(Commands::Launch(_))));
+
+        let after = Cli::try_parse_from(["craft-port-cli", "launch", "my-inst", "--json"])
+            .expect("--json after subcommand should parse");
+        assert!(after.json);
+        assert!(matches!(after.command, Some(Commands::Launch(_))));
+
+        let short_err = Cli::try_parse_from(["craft-port-cli", "-j"]);
+        assert!(
+            short_err.is_err(),
+            "-j should not be accepted as a short alias for --json"
+        );
     }
 
     #[test]
