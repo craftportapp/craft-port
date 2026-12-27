@@ -68,6 +68,12 @@ impl CliContext {
         Ok(())
     }
 
+    pub fn close_prompt(&self) {
+        if self.intro_shown.swap(false, Ordering::Relaxed) {
+            let _ = cliclack::outro("");
+        }
+    }
+
     pub fn has_intro(&self) -> bool {
         self.intro_shown.load(Ordering::Relaxed)
     }
@@ -77,6 +83,7 @@ impl CliContext {
         if self.json {
             ProgressBar::hidden()
         } else {
+            self.close_prompt();
             ui::new_spinner(msg)
         }
     }
@@ -84,6 +91,7 @@ impl CliContext {
     /// Prints a `key: value` pair only in non-JSON mode.
     pub fn print_kv(&self, label: &str, value: &str, detail: Option<&str>) {
         if !self.json {
+            self.close_prompt();
             ui::write_stderr(&ui::format_kv(label, value, detail));
         }
     }
@@ -91,6 +99,7 @@ impl CliContext {
     /// Prints a success (ok) message only in non-JSON mode.
     pub fn print_ok(&self, msg: &str) {
         if !self.json {
+            self.close_prompt();
             ui::write_stderr(&ui::format_ok(msg));
         }
     }
@@ -98,6 +107,7 @@ impl CliContext {
     /// Prints a warning message only in non-JSON mode.
     pub fn print_warn(&self, msg: &str) {
         if !self.json {
+            self.close_prompt();
             ui::write_stderr(&ui::format_warn(msg));
         }
     }
@@ -112,6 +122,21 @@ impl CliContext {
             ui::write_stdout(&json)
         } else {
             human()
+        }
+    }
+
+    pub fn write_stdout(&self, text: &str) -> anyhow::Result<()> {
+        if !self.json {
+            self.close_prompt();
+        }
+        ui::write_stdout(text)
+    }
+
+    pub fn write_stderr(&self, text: &str) {
+        // All stderr output on ctx is meant for humans.
+        if !self.json {
+            self.close_prompt();
+            ui::write_stderr(text);
         }
     }
 }

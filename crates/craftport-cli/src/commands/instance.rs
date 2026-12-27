@@ -5,8 +5,12 @@ use std::path::PathBuf;
 
 use anyhow::bail;
 use comfy_table::{Attribute, Cell, Color, ContentArrangement, Table, presets};
-use craftport_core::{CoreError, Instance, InstanceConfig, InstanceManager, ModLoader};
+use craftport_core::{
+    CoreError, Instance, InstanceConfig, InstanceManager, ModLoader, manual, mods,
+};
 use craftport_i18n::{LocalizedResultExt, t};
+use craftport_minecraft::VersionType;
+use owo_colors::{OwoColorize, Stream, Style};
 use serde::Serialize;
 
 use crate::{
@@ -15,7 +19,6 @@ use crate::{
         PathKind, RenameArgs,
     },
     commands::CliContext,
-    ui,
 };
 
 pub(crate) fn resolve_instance(
@@ -141,10 +144,7 @@ pub fn run_path(ctx: &CliContext, args: &PathArgs) -> anyhow::Result<()> {
         path: path.clone(),
     };
 
-    ctx.output(&output, || {
-        ctx.finish_outro(&instance.config.name)?;
-        ui::write_stdout(&path.display().to_string())
-    })
+    ctx.output(&output, || ctx.write_stdout(&path.display().to_string()))
 }
 
 #[derive(Debug, Serialize)]
@@ -300,11 +300,269 @@ pub fn run_delete(ctx: &CliContext, args: &DeleteArgs) -> anyhow::Result<()> {
 }
 
 #[derive(Serialize)]
+struct ModStats {
+    total: usize,
+    enabled: usize,
+    disabled: usize,
+}
+
+#[derive(Serialize)]
+struct InstanceStats {
+    mods: ModStats,
+    saves_count: usize,
+    pending_manual_downloads: usize,
+}
+
+#[derive(Serialize)]
 struct InfoOutput {
     active: bool,
     dir: PathBuf,
     #[serde(flatten)]
+    stats: InstanceStats,
+    #[serde(flatten)]
     config: InstanceConfig,
+}
+
+fn collect_instance_stats(instance: &Instance) -> InstanceStats {
+    let mod_entries = mods::list_mods(&instance.mods_dir()).unwrap_or_default();
+    let total = mod_entries.len();
+    let enabled = mod_entries.iter().filter(|m| m.enabled).count();
+    let mod_stats = ModStats {
+        total,
+        enabled,
+        disabled: total - enabled,
+    };
+
+    let saves_count = std::fs::read_dir(instance.saves_dir())
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter(|entry| entry.path().is_dir())
+                .count()
+        })
+        .unwrap_or(0);
+
+    let pending_manual_downloads = if manual::exists(instance.game_dir()) {
+        manual::load(instance.game_dir())
+            .and_then(|files| manual::find_missing(instance.game_dir(), &files))
+            .map(|missing| missing.len())
+            .unwrap_or(0)
+    } else {
+        0
+    };
+
+    InstanceStats {
+        mods: mod_stats,
+        saves_count,
+        pending_manual_downloads,
+    }
+}
+
+fn print_instance_info(ctx: &CliContext, output: &InfoOutput) -> anyhow::Result<()> {
+    let cfg = &output.config;
+    let global = &ctx.config;
+
+    let mut title = format!(
+        "{}",
+        cfg.name
+            .if_supports_color(Stream::Stderr, |t| t.style(Style::new().cyan().bold()))
+    );
+    if output.active {
+        let badge = format!("({})", t!("cli-instance-badge-active", "active"));
+        title.push(' ');
+        title.push_str(
+            &badge
+                .if_supports_color(Stream::Stderr, |t| t.style(Style::new().green().bold()))
+                .to_string(),
+        );
+    }
+    if cfg.is_modpack {
+        let badge = format!("({})", t!("cli-instance-badge-modpack", "modpack"));
+        title.push(' ');
+        title.push_str(
+            &badge
+                .if_supports_color(Stream::Stderr, |t| t.magenta())
+                .to_string(),
+        );
+    }
+    ctx.write_stderr(&title);
+
+    // Overview
+    ctx.print_kv(&t!("cli-instance-label-id", "ID"), &cfg.id, None);
+    let version_type = cfg.version_type.map(|vt| match vt {
+        VersionType::Release => t!("version-type-release", "Release"),
+        VersionType::Snapshot => t!("version-type-snapshot", "Snapshot"),
+        VersionType::OldBeta => t!("version-type-old-beta", "Beta"),
+        VersionType::OldAlpha => t!("version-type-old-alpha", "Alpha"),
+    });
+    ctx.print_kv(
+        &t!("cli-instance-label-version", "Version"),
+        &cfg.game_version,
+        version_type.as_deref(),
+    );
+    ctx.print_kv(
+        &t!("cli-instance-label-loader", "Loader"),
+        cfg.mod_loader.label(),
+        cfg.mod_loader_version.as_deref(),
+    );
+    ctx.print_kv(
+        &t!("cli-instance-label-dir", "Directory"),
+        &output.dir.display().to_string(),
+        None,
+    );
+
+    if cfg.mod_loader != ModLoader::Vanilla || output.stats.mods.total > 0 {
+        let detail = t!(
+            "cli-instance-mods-detail",
+            "{enabled} enabled, {disabled} disabled",
+            enabled = output.stats.mods.enabled,
+            disabled = output.stats.mods.disabled
+        );
+        ctx.print_kv(
+            &t!("cli-instance-label-mods", "Mods"),
+            &output.stats.mods.total.to_string(),
+            Some(&detail),
+        );
+    }
+
+    ctx.print_kv(
+        &t!("cli-instance-label-saves", "Saves"),
+        &output.stats.saves_count.to_string(),
+        None,
+    );
+    if output.stats.pending_manual_downloads > 0 {
+        ctx.print_warn(&t!(
+            "cli-instance-warning-manual-downloads",
+            "{count} manual download(s) missing",
+            count = output.stats.pending_manual_downloads
+        ));
+    }
+
+    // Settings section
+    ctx.write_stderr("");
+    ctx.write_stderr(
+        &t!("cli-instance-section-settings", "Settings")
+            .if_supports_color(Stream::Stderr, |t| t.style(Style::new().green().bold()))
+            .to_string(),
+    );
+
+    let custom = cfg.custom_settings;
+    let source_tag = |overridden: bool| {
+        if overridden {
+            t!("cli-instance-source-custom", "custom")
+        } else {
+            t!("cli-instance-source-global", "global")
+        }
+    };
+
+    ctx.print_kv(
+        &t!("cli-instance-label-settings-mode", "Mode"),
+        &if custom {
+            t!("cli-instance-mode-custom", "Custom")
+        } else {
+            t!("cli-instance-mode-global", "Global")
+        },
+        None,
+    );
+
+    let java_overridden = custom && cfg.java.is_some();
+    let eff_java = if java_overridden {
+        cfg.java.as_ref()
+    } else {
+        global.default_java.as_ref()
+    };
+    let java_val = eff_java.map_or_else(
+        || t!("cli-instance-value-auto", "Auto"),
+        |p| p.display().to_string(),
+    );
+    ctx.print_kv(
+        &t!("cli-instance-label-java", "Java"),
+        &java_val,
+        Some(&source_tag(java_overridden)),
+    );
+
+    let auto_mem_overridden = custom && cfg.auto_memory.is_some();
+    let eff_auto_mem = if auto_mem_overridden {
+        cfg.auto_memory.unwrap_or(global.auto_memory)
+    } else {
+        global.auto_memory
+    };
+    let (mem_val, mem_src) = if eff_auto_mem {
+        (
+            t!("cli-instance-value-auto", "Auto"),
+            source_tag(auto_mem_overridden),
+        )
+    } else {
+        let max_overridden = custom && cfg.max_memory_mb.is_some();
+        let max_mb = if max_overridden {
+            cfg.max_memory_mb.unwrap_or(global.max_memory_mb)
+        } else {
+            global.max_memory_mb
+        };
+        (format!("{max_mb} MB"), source_tag(max_overridden))
+    };
+    ctx.print_kv(
+        &t!("cli-instance-label-memory", "Memory"),
+        &mem_val,
+        Some(&mem_src),
+    );
+
+    let resolve_bool = |opt: Option<bool>, fallback: bool| {
+        if custom {
+            opt.unwrap_or(fallback)
+        } else {
+            fallback
+        }
+    };
+    let mut flags = Vec::new();
+    if resolve_bool(cfg.force_wayland, global.force_wayland) {
+        flags.push(t!("cli-instance-flag-wayland", "Wayland"));
+    }
+    if resolve_bool(cfg.use_discrete_gpu, global.use_discrete_gpu) {
+        flags.push(t!("cli-instance-flag-dgpu", "Discrete GPU"));
+    }
+    if resolve_bool(cfg.fullscreen, global.fullscreen) {
+        flags.push(t!("cli-instance-flag-fullscreen", "Fullscreen"));
+    }
+    if cfg.skip_integrity_check {
+        flags.push(t!("cli-instance-flag-skip-integrity", "Skip integrity"));
+    }
+    if cfg.skip_java_compatibility_check {
+        flags.push(t!("cli-instance-flag-skip-java", "Skip Java check"));
+    }
+
+    if !flags.is_empty() {
+        ctx.print_kv(
+            &t!("cli-instance-label-options", "Options"),
+            &flags.join(", "),
+            None,
+        );
+    }
+
+    if !cfg.extra_jvm_args.is_empty() {
+        ctx.print_kv(
+            &t!("cli-instance-label-jvm-args", "JVM Args"),
+            &cfg.extra_jvm_args.join(" "),
+            None,
+        );
+    }
+
+    let eff_wrapper = if custom {
+        cfg.wrapper_command
+            .as_deref()
+            .unwrap_or(&global.wrapper_command)
+    } else {
+        &global.wrapper_command
+    };
+    if !eff_wrapper.is_empty() {
+        ctx.print_kv(
+            &t!("cli-instance-label-wrapper", "Wrapper"),
+            &eff_wrapper.join(" "),
+            None,
+        );
+    }
+
+    Ok(())
 }
 
 pub fn run_info(ctx: &CliContext, args: &InfoArgs) -> anyhow::Result<()> {
@@ -313,63 +571,16 @@ pub fn run_info(ctx: &CliContext, args: &InfoArgs) -> anyhow::Result<()> {
     let instance = resolve_instance(&mgr, args.instance.as_deref(), ctx)?;
     let active = mgr.config.active_id.as_deref() == Some(instance.id());
 
+    let stats = collect_instance_stats(&instance);
+
     let output = InfoOutput {
         active,
         dir: instance.dir.clone(),
+        stats,
         config: instance.config.clone(),
     };
 
-    ctx.output(&output, || {
-        ctx.finish_outro(&output.config.name)?;
-
-        let active_badge = output
-            .active
-            .then(|| t!("cli-instance-badge-active", "active"));
-        ctx.print_kv(
-            &t!("cli-instance-label-id", "ID"),
-            &output.config.id,
-            active_badge.as_deref(),
-        );
-        ctx.print_kv(
-            &t!("cli-instance-label-name", "Name"),
-            &output.config.name,
-            None,
-        );
-        ctx.print_kv(
-            &t!("cli-instance-label-version", "Version"),
-            &output.config.game_version,
-            None,
-        );
-        ctx.print_kv(
-            &t!("cli-instance-label-loader", "Loader"),
-            output.config.mod_loader.label(),
-            output.config.mod_loader_version.as_deref(),
-        );
-        ctx.print_kv(
-            &t!("cli-instance-label-dir", "Directory"),
-            &output.dir.display().to_string(),
-            None,
-        );
-
-        if output.config.custom_settings {
-            if let Some(java) = &output.config.java {
-                ctx.print_kv(
-                    &t!("cli-instance-label-java", "Java"),
-                    &java.display().to_string(),
-                    None,
-                );
-            }
-            if let Some(max_mem) = output.config.max_memory_mb {
-                ctx.print_kv(
-                    &t!("cli-instance-label-memory", "Memory"),
-                    &format!("{max_mem} MB"),
-                    None,
-                );
-            }
-        }
-
-        Ok(())
-    })
+    ctx.output(&output, || print_instance_info(ctx, &output))
 }
 
 #[derive(Serialize)]
@@ -419,7 +630,7 @@ pub fn run_list(ctx: &CliContext, args: &ListArgs) -> anyhow::Result<()> {
     ctx.output(&items, || {
         if args.quiet {
             for item in &items {
-                ui::write_stdout(&item.id)?;
+                ctx.write_stdout(&item.id)?;
             }
             return Ok(());
         }
@@ -486,7 +697,7 @@ pub fn run_list(ctx: &CliContext, args: &ListArgs) -> anyhow::Result<()> {
             ]);
         }
 
-        ui::write_stdout(&table.to_string())
+        ctx.write_stdout(&table.to_string())
     })
 }
 
