@@ -6,10 +6,10 @@ on:
       version:
         required: true
         type: string
-      arch_artifact:
+      package:
         required: false
-        type: string
-        default: "pkg-arch"
+        type: boolean
+        default: true
   workflow_dispatch:
     inputs:
       version:
@@ -17,7 +17,11 @@ on:
         required: false
         default: ""
         type: string
-
+      package:
+        description: "Build .AppImage and upload artifact"
+        required: false
+        default: true
+        type: boolean
 permissions:
   contents: read
 
@@ -41,38 +45,51 @@ jobs:
           fi
           echo "version=${VER}" >> "${GITHUB_OUTPUT}"
 
-      - name: Download Arch package artifact
-        if: inputs.arch_artifact != ''
-        uses: actions/download-artifact@v8
-        with:
-          name: ${{ inputs.arch_artifact }}
-          path: arch-pkg
-    
-      - name: Install AppImage tooling
-        run: |
-          pacman -Syu --noconfirm \
-            curl file binutils patchelf desktop-file-utils \
-            vulkan-icd-loader mesa gnome-keyring zsync openssl \
-            xorg-server-xvfb
-      
-      # Download the prebuilt Arch package from upstream to save build time
-      - name: Install from Arch package
-        if: inputs.arch_artifact != ''
-        run: |
-          pacman -U --noconfirm arch-pkg/*.pkg.tar.zst
-
-      - name: Build and install locally (standalone workflow_dispatch)
-        if: inputs.arch_artifact == ''
+      - name: Verify required secrets
+        if: inputs.package
         env:
           CLIENT_ID: ${{ secrets.CLIENT_ID }}
           CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
         run: |
-          set -euo pipefail
           test -n "${CLIENT_ID:-}" || { echo "Missing CLIENT_ID secret" >&2; exit 1; }
           test -n "${CURSEFORGE_API_KEY:-}" || { echo "Missing CURSEFORGE_API_KEY secret" >&2; exit 1; }
-          pacman -S --noconfirm base-devel rust cargo pkgconf gtk4 libadwaita glib2-devel libxml2 hicolor-icon-theme
-          cargo build --release --locked -p craftport-gui --features update-check
-          install -Dm755 target/release/craft-port /usr/bin/craft-port
+
+      - name: Install build dependencies and AppImage tooling
+        run: |
+          pacman -Syu --noconfirm \
+            base-devel rust cargo pkgconf gtk4 libadwaita \
+            glib2-devel libxml2 hicolor-icon-theme gnome-keyring \
+            curl file binutils patchelf desktop-file-utils \
+            vulkan-icd-loader mesa zsync xorg-server-xvfb
+      
+      - name: Get Rust version
+        id: rustc
+        run: echo "ver=$(rustc -Vv | sha256sum | cut -c1-12)" >> "${GITHUB_OUTPUT}"
+
+      - name: Cache Cargo registry and target
+        uses: actions/cache@v6
+        with:
+          path: |
+            .ci-cache/cargo-home/registry/index
+            .ci-cache/cargo-home/registry/cache
+            .ci-cache/cargo-home/git/db
+            .ci-cache/target
+          key: appimage-cargo-x86_64-${{ steps.rustc.outputs.ver }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            appimage-cargo-x86_64-${{ steps.rustc.outputs.ver }}-
+      
+      - name: Build and install craft-port
+        env:
+          CARGO_HOME: ${{ github.workspace }}/.ci-cache/cargo-home
+          CARGO_TARGET_DIR: ${{ github.workspace }}/.ci-cache/target
+          CLIENT_ID: ${{ secrets.CLIENT_ID }}
+          CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${CARGO_HOME}" "${CARGO_TARGET_DIR}"
+          cargo build --release --locked -p craftport-gui --no-default-features --features tls-rustls,update-check
+          ! readelf -d "${CARGO_TARGET_DIR}/release/craft-port" | grep -E 'NEEDED.*(libssl|libcrypto)'
+          install -Dm755 "${CARGO_TARGET_DIR}/release/craft-port" /usr/bin/craft-port
           install -Dm644 data/io.github.craftportapp.CraftPort.desktop \
             /usr/share/applications/io.github.craftportapp.CraftPort.desktop
           install -Dm644 data/io.github.craftportapp.CraftPort.metainfo.xml \
@@ -96,6 +113,7 @@ jobs:
           bash packaging/appimage/build.sh
 
       - name: Upload AppImage artifact
+        if: inputs.package
         uses: actions/upload-artifact@v7
         with:
           name: pkg-appimage
