@@ -9,6 +9,8 @@ use clap::{
     },
 };
 use craftport_common::Language;
+use craftport_core::{InstancesSortBy, SortOrder};
+use serde::Serialize;
 
 /// Straight up copied from cargo's help colors.
 const HELP_STYLES: Styles = Styles::styled()
@@ -113,6 +115,9 @@ pub enum Commands {
     /// Open the interactive terminal menu
     #[command(visible_alias = "i")]
     Interactive,
+    /// Manage Minecraft instances
+    #[command(visible_alias = "inst")]
+    Instance(InstanceArgs),
 }
 
 #[derive(Debug, Args, Default)]
@@ -136,6 +141,150 @@ pub struct LaunchArgs {
     /// Launch even if required manual modpack downloads are still missing
     #[arg(long)]
     pub bypass_manual: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct InstanceArgs {
+    #[command(subcommand)]
+    pub command: InstanceCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum InstanceCommand {
+    /// List all instances
+    #[command(visible_alias = "ls")]
+    List(ListArgs),
+    /// Show detailed information about an instance
+    #[command(visible_alias = "show")]
+    Info(InfoArgs),
+    /// Print the path to an instance directory or config file
+    #[command(visible_alias = "dir")]
+    Path(PathArgs),
+    /// Rename an instance's display name
+    Rename(RenameArgs),
+    /// Delete an instance and its files
+    #[command(visible_alias = "rm")]
+    Delete(DeleteArgs),
+    /// Show or switch the active instance
+    Active(ActiveArgs),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum SortByChoice {
+    LastPlayed,
+    Name,
+    Created,
+}
+
+impl From<SortByChoice> for InstancesSortBy {
+    fn from(value: SortByChoice) -> Self {
+        match value {
+            SortByChoice::Created => InstancesSortBy::Created,
+            SortByChoice::LastPlayed => InstancesSortBy::LastPlayed,
+            SortByChoice::Name => InstancesSortBy::Name,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum SortOrderChoice {
+    #[value(name = "asc", alias = "ascending")]
+    Ascending,
+    #[value(name = "desc", alias = "descending")]
+    Descending,
+}
+
+impl From<SortOrderChoice> for SortOrder {
+    fn from(value: SortOrderChoice) -> Self {
+        match value {
+            SortOrderChoice::Ascending => SortOrder::Ascending,
+            SortOrderChoice::Descending => SortOrder::Descending,
+        }
+    }
+}
+
+#[derive(Debug, Args, Default)]
+pub struct ListArgs {
+    /// Sort instances by field (uses saved preference if omitted)
+    #[arg(long, value_enum)]
+    pub sort: Option<SortByChoice>,
+
+    /// Sort direction (uses saved preference if omitted)
+    #[arg(long, value_enum)]
+    pub order: Option<SortOrderChoice>,
+
+    /// Print only instance IDs, one per line
+    #[arg(short, long)]
+    pub quiet: bool,
+}
+
+#[derive(Debug, Args, Default)]
+pub struct InfoArgs {
+    /// Instance ID or name (prompts interactively if omitted)
+    #[arg(value_name = "INSTANCE")]
+    pub instance: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ValueEnum, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PathKind {
+    #[default]
+    Root,
+    Saves,
+    Mods,
+    #[value(name = "resourcepacks", alias = "resource-packs")]
+    Resourcepacks,
+    #[value(name = "shaderpacks", alias = "shader-packs")]
+    Shaderpacks,
+    Schematics,
+    Screenshots,
+    Logs,
+    Natives,
+    Config,
+}
+
+#[derive(Debug, Args, Default)]
+pub struct PathArgs {
+    /// Instance ID or name (prompts interactively if omitted)
+    #[arg(value_name = "INSTANCE")]
+    pub instance: Option<String>,
+
+    /// Target subdirectory or file within the instance
+    #[arg(short, long, value_enum, default_value_t = PathKind::Root)]
+    pub kind: PathKind,
+
+    /// Create the target directory if it does not exist
+    #[arg(long)]
+    pub ensure: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct RenameArgs {
+    /// Instance ID or name
+    #[arg(value_name = "INSTANCE")]
+    pub instance: String,
+
+    /// New display name for the instance
+    #[arg(value_name = "NEW_NAME")]
+    pub name: String,
+}
+
+#[derive(Debug, Args, Default)]
+pub struct DeleteArgs {
+    /// Instance ID or name (prompts interactively if omitted)
+    #[arg(value_name = "INSTANCE")]
+    pub instance: Option<String>,
+
+    /// Skip confirmation prompt (required in non-interactive mode)
+    #[arg(short, long)]
+    pub yes: bool,
+}
+
+#[derive(Debug, Args, Default)]
+pub struct ActiveArgs {
+    /// Instance ID or name to set as active (shows current active instance if omitted)
+    #[arg(value_name = "INSTANCE")]
+    pub instance: Option<String>,
 }
 
 #[cfg(test)]

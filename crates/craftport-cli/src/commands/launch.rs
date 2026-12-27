@@ -19,7 +19,11 @@ use serde::Serialize;
 use tracing::warn;
 use uuid::Uuid;
 
-use crate::{cli::LaunchArgs, commands::CliContext, ui};
+use crate::{
+    cli::LaunchArgs,
+    commands::{CliContext, instance::resolve_instance},
+    ui,
+};
 
 #[derive(Serialize)]
 struct LaunchOutput {
@@ -30,82 +34,6 @@ struct LaunchOutput {
     detached: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     exit_code: Option<i32>,
-}
-
-fn resolve_instance(
-    mgr: &InstanceManager,
-    query: Option<&str>,
-    ctx: &CliContext,
-) -> anyhow::Result<Instance> {
-    let Some(query) = query else {
-        if !ctx.interactive {
-            bail!(t!(
-                "cli-launch-error-instance-required",
-                "Instance ID or name is required in non-interactive mode"
-            ));
-        }
-
-        let instances = mgr.sorted_instances();
-        if instances.is_empty() {
-            bail!(t!("cli-launch-error-no-instances", "No instances found"));
-        }
-
-        ctx.mark_prompt_open();
-        let mut prompt = cliclack::select(t!("cli-launch-prompt-instance", "Select an instance"))
-            .filter_mode()
-            .max_rows(10);
-
-        for inst in &instances {
-            let hint = match inst.config.mod_loader {
-                ModLoader::Vanilla => inst.config.game_version.clone(),
-                loader => format!("{} · {}", inst.config.game_version, loader.label()),
-            };
-            prompt = prompt.item(inst.id().to_owned(), &inst.config.name, hint);
-        }
-
-        let selected_id = prompt.interact()?;
-        return mgr.instance(&selected_id).cloned().ok_or_else(|| {
-            anyhow::anyhow!(t!(
-                "cli-launch-error-instance-not-found",
-                "Instance '{query}' not found",
-                query = selected_id
-            ))
-        });
-    };
-
-    // Return immediately if matched by ID (ID is unique)
-    if let Some(inst) = mgr.instance(query) {
-        return Ok(inst.clone());
-    }
-
-    let matches: Vec<&Instance> = mgr
-        .sorted_instances()
-        .into_iter()
-        .filter(|inst| inst.config.name.eq_ignore_ascii_case(query))
-        .collect();
-
-    // Also treat as a direct match if there is a unique name
-    match matches.as_slice() {
-        [] => bail!(t!(
-            "cli-launch-error-instance-not-found",
-            "Instance '{query}' not found",
-            query = query
-        )),
-        [single] => Ok((*single).clone()),
-        multiple => {
-            let ids = multiple
-                .iter()
-                .map(|inst| inst.id())
-                .collect::<Vec<_>>()
-                .join(", ");
-            bail!(t!(
-                "cli-launch-error-instance-ambiguous",
-                "Multiple instances match '{query}'; specify one of these IDs: {ids}",
-                query = query,
-                ids = ids
-            ))
-        }
-    }
 }
 
 fn resolve_account(
@@ -544,11 +472,7 @@ pub async fn run(ctx: &CliContext, args: &LaunchArgs) -> anyhow::Result<()> {
         None => {
             output.exit_code = Some(0);
             ctx.output(&output, || {
-                ctx.print_ok(&t!(
-                    "cli-launch-exited",
-                    "Minecraft exited
-                    cleanly"
-                ));
+                ctx.print_ok(&t!("cli-launch-exited", "Minecraft exited cleanly"));
                 Ok(())
             })
         }

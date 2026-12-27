@@ -21,7 +21,7 @@ craftport-i18n = { workspace = true }
 clap = { workspace = true }
 cliclack = { workspace = true }
 indicatif = { workspace = true }
-# comfy-table = { workspace = true }
+comfy-table = { workspace = true }
 owo-colors = { workspace = true }
 console = { workspace = true }
 

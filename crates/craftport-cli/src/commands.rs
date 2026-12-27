@@ -13,6 +13,7 @@ use serde::Serialize;
 
 use crate::ui;
 
+pub mod instance;
 pub mod interactive;
 pub mod launch;
 

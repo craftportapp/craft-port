@@ -124,6 +124,7 @@ pub fn try_run_from_env(mode: EntryMode) -> Option<ExitCode> {
 
     let result = match cli.command {
         Some(cli::Commands::Launch(args)) => rt.block_on(commands::launch::run(&ctx, &args)),
+        Some(cli::Commands::Instance(args)) => rt.block_on(commands::instance::run(&ctx, &args)),
         Some(cli::Commands::Interactive) | None => rt.block_on(commands::interactive::run(&ctx)),
     };
 

@@ -143,6 +143,90 @@ cache-error-system-time = 系统时钟错误：{ $arg0 }
 cli-error-init-config = 初始化启动器配置失败：{ $err }
 # Source: Failed to initialize Tokio runtime: { $err }
 cli-error-init-runtime = 初始化 Tokio 运行时失败：{ $err }
+
+# Source: No active instance selected
+# cli-instance-active-none = No active instance selected
+
+
+# Source: Active instance set to { $name } ({ $id })
+# cli-instance-active-set = Active instance set to { $name } ({ $id })
+
+
+# Source: active
+# cli-instance-badge-active = active
+
+
+# Source: ID
+# cli-instance-col-id = ID
+
+
+# Source: Loader
+# cli-instance-col-loader = Loader
+
+
+# Source: Name
+# cli-instance-col-name = Name
+
+
+# Source: Version
+# cli-instance-col-version = Version
+
+
+# Source: Delete instance '{ $name }' ({ $id }) and all its files?
+# cli-instance-confirm-delete = Delete instance '{ $name }' ({ $id }) and all its files?
+
+
+# Source: Deletion cancelled
+# cli-instance-delete-cancelled = Deletion cancelled
+
+
+# Source: Deleted instance '{ $name }' ({ $id })
+# cli-instance-deleted = Deleted instance '{ $name }' ({ $id })
+
+
+# Source: Pass --yes to delete an instance in non-interactive mode
+# cli-instance-error-delete-confirm = Pass --yes to delete an instance in non-interactive mode
+
+
+# Source: Active instance
+# cli-instance-label-active = Active instance
+
+
+# Source: Directory
+# cli-instance-label-dir = Directory
+
+
+# Source: ID
+# cli-instance-label-id = ID
+
+
+# Source: Java
+# cli-instance-label-java = Java
+
+
+# Source: Loader
+# cli-instance-label-loader = Loader
+
+
+# Source: Memory
+# cli-instance-label-memory = Memory
+
+
+# Source: Name
+# cli-instance-label-name = Name
+
+
+# Source: Version
+# cli-instance-label-version = Version
+
+
+# Source: No instances found
+# cli-instance-list-empty = No instances found
+
+
+# Source: Renamed instance '{ $old }' to '{ $new }'
+# cli-instance-renamed = Renamed instance '{ $old }' to '{ $new }'
+
 # Source: Exit
 cli-interactive-action-exit = 退出
 # Source: Launch an instance
