@@ -10,7 +10,7 @@ use std::{
     process::Command,
 };
 
-use craftport_common::arch::Arch;
+use craftport_common::{arch::Arch, fs::host_path};
 use serde::{Deserialize, Serialize};
 use tracing::debug;
 
@@ -246,11 +246,11 @@ fn java_from_dir(
 
 fn java_from_pattern(seen: &mut HashSet<PathBuf>) -> Vec<JavaInstallation> {
     let mut dirs = vec![
-        PathBuf::from("/usr/lib/jvm"),
-        PathBuf::from("/usr/java"),
-        PathBuf::from("/usr/lib64/jvm"),
-        PathBuf::from("/opt/java"),
-        PathBuf::from("/opt/jdk"),
+        host_path(&["usr", "lib", "jvm"]),
+        host_path(&["usr", "java"]),
+        host_path(&["usr", "lib64", "jvm"]),
+        host_path(&["opt", "java"]),
+        host_path(&["opt", "jdk"]),
     ];
 
     if let Some(home) = env::var_os("HOME") {

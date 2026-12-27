@@ -7,15 +7,31 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use craftport_common::fs::host_path;
+
 // Every sane driver uses Mesa and "DRI_PRIME=1".
 // NVIDIA, however, requires a scavenger hunt across distro-specific directories.
-const DEFAULT_EGL_VENDOR_DIRS: &[&str] = &[
-    "/etc/glvnd/egl_vendor.d",
-    "/usr/share/glvnd/egl_vendor.d",
-    "/usr/lib/x86_64-linux-gnu/GL/glvnd/egl_vendor.d",
-    "/usr/lib/aarch64-linux-gnu/GL/glvnd/egl_vendor.d",
-    "/usr/lib/x86_64-linux-gnu/glvnd/egl_vendor.d",
-    "/usr/lib/aarch64-linux-gnu/glvnd/egl_vendor.d",
+const DEFAULT_EGL_VENDOR_DIRS: &[&[&str]] = &[
+    &["etc", "glvnd", "egl_vendor.d"],
+    &["usr", "share", "glvnd", "egl_vendor.d"],
+    &[
+        "usr",
+        "lib",
+        "x86_64-linux-gnu",
+        "GL",
+        "glvnd",
+        "egl_vendor.d",
+    ],
+    &[
+        "usr",
+        "lib",
+        "aarch64-linux-gnu",
+        "GL",
+        "glvnd",
+        "egl_vendor.d",
+    ],
+    &["usr", "lib", "x86_64-linux-gnu", "glvnd", "egl_vendor.d"],
+    &["usr", "lib", "aarch64-linux-gnu", "glvnd", "egl_vendor.d"],
 ];
 
 fn egl_vendor_search_dirs() -> Vec<PathBuf> {
@@ -29,7 +45,10 @@ fn egl_vendor_search_dirs() -> Vec<PathBuf> {
         }
     }
 
-    DEFAULT_EGL_VENDOR_DIRS.iter().map(PathBuf::from).collect()
+    DEFAULT_EGL_VENDOR_DIRS
+        .iter()
+        .map(|s| host_path(s))
+        .collect()
 }
 
 fn find_nvidia_egl_vendor_json(dirs: &[PathBuf]) -> Option<String> {
@@ -116,7 +135,7 @@ impl DiscreteGpuEnv {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use craftport_common::fs::TempDirGuard;
+    use craftport_common::{fs::TempDirGuard, test_util::TempEnv};
 
     #[test]
     fn test_find_nvidia_egl_vendor_json_fast_path_and_priority() {
@@ -239,5 +258,33 @@ mod tests {
             env,
             BTreeMap::from([("DRI_PRIME".to_string(), "1".to_string())])
         );
+    }
+
+    #[test]
+    fn test_egl_vendor_search_dirs_defaults_and_env_override() {
+        let expected_defaults = vec![
+            PathBuf::from("/etc/glvnd/egl_vendor.d"),
+            PathBuf::from("/usr/share/glvnd/egl_vendor.d"),
+            PathBuf::from("/usr/lib/x86_64-linux-gnu/GL/glvnd/egl_vendor.d"),
+            PathBuf::from("/usr/lib/aarch64-linux-gnu/GL/glvnd/egl_vendor.d"),
+            PathBuf::from("/usr/lib/x86_64-linux-gnu/glvnd/egl_vendor.d"),
+            PathBuf::from("/usr/lib/aarch64-linux-gnu/glvnd/egl_vendor.d"),
+        ];
+
+        let mut env = TempEnv::lock_blocking();
+        env.remove("__EGL_VENDOR_LIBRARY_DIRS");
+        assert_eq!(egl_vendor_search_dirs(), expected_defaults);
+
+        env.set("__EGL_VENDOR_LIBRARY_DIRS", "/custom/a::/custom/b:");
+        assert_eq!(
+            egl_vendor_search_dirs(),
+            vec![PathBuf::from("/custom/a"), PathBuf::from("/custom/b")]
+        );
+
+        env.set("__EGL_VENDOR_LIBRARY_DIRS", "");
+        assert_eq!(egl_vendor_search_dirs(), expected_defaults);
+
+        env.set("__EGL_VENDOR_LIBRARY_DIRS", "::");
+        assert_eq!(egl_vendor_search_dirs(), expected_defaults);
     }
 }

@@ -191,6 +191,17 @@ pub fn is_safe_filename(name: &str) -> bool {
     )
 }
 
+/// Builds an absolute host path at runtime so AppImage bundlers (e.g. `quick-sharun`)
+/// do not binary-patch contiguous `/usr/...` literals in `.rodata`.
+/// That's just a bit too heavy-handed.
+pub fn host_path(segments: &[&str]) -> PathBuf {
+    let mut path = PathBuf::from("/");
+    for segment in segments {
+        path.push(segment.trim_start_matches('/'));
+    }
+    path
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -483,5 +494,31 @@ mod tests {
                 "expected filename '{invalid:?}' to be unsafe"
             );
         }
+    }
+
+    #[test]
+    fn test_host_path() {
+        assert_eq!(host_path(&[]), PathBuf::from("/"));
+        assert_eq!(host_path(&["usr", "lib"]), PathBuf::from("/usr/lib"));
+        assert_eq!(
+            host_path(&["usr", "lib", "jvm"]),
+            PathBuf::from("/usr/lib/jvm")
+        );
+        assert_eq!(
+            host_path(&["etc", "glvnd", "egl_vendor.d"]),
+            PathBuf::from("/etc/glvnd/egl_vendor.d")
+        );
+
+        // Leading slashes must be trimmed so later segments cannot replace the prefix.
+        assert_eq!(
+            host_path(&["/usr", "/lib", "///jvm"]),
+            PathBuf::from("/usr/lib/jvm")
+        );
+
+        // Empty or slash-only segments should not corrupt the constructed path.
+        assert_eq!(
+            host_path(&["", "usr", "/", "///", "lib"]),
+            PathBuf::from("/usr/lib")
+        );
     }
 }

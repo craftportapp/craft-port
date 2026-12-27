@@ -3,18 +3,20 @@
 
 use std::{fs::File, path::Path, process::Command, sync::OnceLock};
 
-const HOST_PROBE_BINARIES: &[&str] = &[
+use crate::fs::host_path;
+
+const HOST_PROBE_BINARIES: &[&[&str]] = &[
     // The one path even NixOS and Flatpak agree on.
-    "/usr/bin/env",
-    "/bin/sh",
-    "/usr/bin/sh",
-    "/bin/ls",
-    "/usr/bin/ls",
+    &["usr", "bin", "env"],
+    &["bin", "sh"],
+    &["usr", "bin", "sh"],
+    &["bin", "ls"],
+    &["usr", "bin", "ls"],
 ];
 
 fn detect_host_libc() -> Libc {
-    for path in HOST_PROBE_BINARIES {
-        if let Some(libc) = Libc::from_elf(Path::new(path)) {
+    for segments in HOST_PROBE_BINARIES {
+        if let Some(libc) = Libc::from_elf(&host_path(segments)) {
             return libc;
         }
     }
@@ -239,5 +241,22 @@ mod tests {
         let second = Libc::current();
         assert_eq!(first, second);
         assert_eq!(first.is_musl(), first == Libc::Musl);
+    }
+
+    #[test]
+    fn test_host_probe_binaries_paths() {
+        let resolved: Vec<std::path::PathBuf> =
+            HOST_PROBE_BINARIES.iter().copied().map(host_path).collect();
+
+        assert_eq!(
+            resolved,
+            vec![
+                std::path::PathBuf::from("/usr/bin/env"),
+                std::path::PathBuf::from("/bin/sh"),
+                std::path::PathBuf::from("/usr/bin/sh"),
+                std::path::PathBuf::from("/bin/ls"),
+                std::path::PathBuf::from("/usr/bin/ls"),
+            ]
+        );
     }
 }
