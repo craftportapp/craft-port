@@ -255,6 +255,7 @@ pub fn group_versions_by_game_version(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::sample_version;
 
     #[test]
     fn test_project_type_curseforge_class_id() {
@@ -316,8 +317,6 @@ mod tests {
         );
         assert!(serde_json::from_str::<ProjectHost>("\"CurseForge\"").is_err());
     }
-
-    use crate::test_util::sample_version;
 
     #[test]
     fn test_release_type_label() {

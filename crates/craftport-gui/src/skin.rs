@@ -163,7 +163,7 @@ impl SkinCache {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::encode_png;
+    use crate::test_util::{encode_png, sample_png_bytes};
     use craftport_common::fs::TempDirGuard;
     use craftport_common::test_util::{test_http_client, test_tokio_runtime};
     use gtk::gdk::prelude::{TextureExt, TextureExtManual};
@@ -388,11 +388,7 @@ mod tests {
         let rt = test_tokio_runtime();
 
         let valid_png = sample_skin_png(64, 64, [20, 40, 60, 255], [0, 0, 0, 0]);
-        let bad_dim_png = encode_png(&image::RgbaImage::from_pixel(
-            32,
-            32,
-            image::Rgba([255, 0, 0, 255]),
-        ));
+        let bad_dim_png = sample_png_bytes(32, 32, [255, 0, 0, 255]);
 
         rt.block_on(async {
             let server = MockServer::start().await;

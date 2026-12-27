@@ -11,7 +11,7 @@ use craftport_minecraft::{ProjectHost, ReleaseType};
 use crate::{
     Instance, LauncherDirs, ModLoader,
     crash::{CrashContext, ExitReason},
-    java::{self, JavaInstallation},
+    java::{JavaInfo, JavaInstallation, JavaSource},
     mods::lookup::ModRemoteInfo,
 };
 
@@ -27,11 +27,11 @@ pub fn mock_java_entry(
     path: impl Into<PathBuf>,
     major: u32,
     version: &str,
-    source: java::JavaSource,
+    source: JavaSource,
 ) -> JavaInstallation {
     JavaInstallation {
         path: path.into(),
-        info: crate::java::JavaInfo {
+        info: JavaInfo {
             version: version.to_string(),
             major_version: major,
             vendor: Some("MockVendor".to_string()),

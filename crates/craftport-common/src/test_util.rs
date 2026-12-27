@@ -78,6 +78,9 @@ pub fn test_tokio_runtime() -> tokio::runtime::Runtime {
         .expect("failed to build test tokio runtime")
 }
 
+/// Runs `test_name` in an isolated single-threaded subprocess unless `guard_env` is already set.
+/// Environment variables are applied in order: `remove_env`, then `guard_env = "1"`,
+/// then `set_env`, so callers can override `guard_env` with a custom sentinel value.
 pub fn run_in_isolated_subprocess_with_env(
     test_name: &str,
     guard_env: &str,
@@ -119,6 +122,8 @@ pub fn run_in_isolated_subprocess_with_env(
     Some(output)
 }
 
+/// Isolates a GTK test in a single-threaded subprocess guarded by `GTK_LOCK` so concurrent
+/// `gtk::init()` calls across libtest threads cannot collide on the same Xvfb display.
 pub fn run_in_gtk_subprocess_with_env(
     test_name: &str,
     guard_env: &str,
@@ -132,6 +137,7 @@ pub fn run_in_gtk_subprocess_with_env(
 
     run_in_isolated_subprocess_with_env(test_name, guard_env, set_env, remove_env).is_some()
 }
+
 pub fn run_in_gtk_subprocess(test_name: &str, guard_env: &str) -> bool {
     run_in_gtk_subprocess_with_env(test_name, guard_env, &[], &[])
 }
