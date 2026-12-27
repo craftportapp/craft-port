@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use craftport_common::{arch::Arch, elf::is_compatible_elf_so, platform::Libc};
+use craftport_common::{arch::Arch, elf::is_compatible_elf_so, fs::host_path, platform::Libc};
 use craftport_minecraft::VersionMetadata;
 use tracing::{debug, info, warn};
 
@@ -88,46 +88,54 @@ pub fn build_search_dirs(
     // multiarch (Debian / Ubuntu)
     // Prevent glibc pollution under musl
     if !Libc::current().is_musl() {
-        let multiarch_dirs: &[&str] = match (arch, is_64bit) {
-            (Some(Arch::X64), true) => &["/usr/lib/x86_64-linux-gnu", "/lib/x86_64-linux-gnu"],
-            (Some(Arch::X64), false) => &["/usr/lib/i386-linux-gnu", "/lib/i386-linux-gnu"],
-            (Some(Arch::Aarch64), true) => {
-                &["/usr/lib/aarch64-linux-gnu", "/lib/aarch64-linux-gnu"]
-            }
-            (Some(Arch::Aarch64), false) => {
-                &["/usr/lib/arm-linux-gnueabihf", "/lib/arm-linux-gnueabihf"]
-            }
+        let multiarch_dirs: &[&[&str]] = match (arch, is_64bit) {
+            (Some(Arch::X64), true) => &[
+                &["usr", "lib", "x86_64-linux-gnu"],
+                &["lib", "x86_64-linux-gnu"],
+            ],
+            (Some(Arch::X64), false) => &[
+                &["usr", "lib", "i386-linux-gnu"],
+                &["lib", "i386-linux-gnu"],
+            ],
+            (Some(Arch::Aarch64), true) => &[
+                &["usr", "lib", "aarch64-linux-gnu"],
+                &["lib", "aarch64-linux-gnu"],
+            ],
+            (Some(Arch::Aarch64), false) => &[
+                &["usr", "lib", "arm-linux-gnueabihf"],
+                &["lib", "arm-linux-gnueabihf"],
+            ],
             (None, _) => &[],
         };
 
-        for dir in multiarch_dirs {
-            push_unique(PathBuf::from(dir));
+        for segments in multiarch_dirs {
+            push_unique(host_path(segments));
         }
     }
 
     // Fedora / openSUSE / Arch / Alpine / Void / Gentoo etc.
-    let standard_dirs: &[&str] = if is_64bit {
+    let standard_dirs: &[&[&str]] = if is_64bit {
         &[
-            "/usr/lib64",
-            "/lib64",
-            "/usr/lib",
-            "/lib",
-            "/usr/local/lib64",
-            "/usr/local/lib",
+            &["usr", "lib64"],
+            &["lib64"],
+            &["usr", "lib"],
+            &["lib"],
+            &["usr", "local", "lib64"],
+            &["usr", "local", "lib"],
         ]
     } else {
         &[
-            "/usr/lib32",
-            "/lib32",
-            "/usr/lib",
-            "/lib",
-            "/usr/local/lib32",
-            "/usr/local/lib",
+            &["usr", "lib32"],
+            &["lib32"],
+            &["usr", "lib"],
+            &["lib"],
+            &["usr", "local", "lib32"],
+            &["usr", "local", "lib"],
         ]
     };
 
-    for dir in standard_dirs {
-        push_unique(PathBuf::from(dir));
+    for segments in standard_dirs {
+        push_unique(host_path(segments));
     }
 
     dirs

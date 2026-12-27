@@ -52,7 +52,8 @@ jobs:
         run: |
           pacman -Syu --noconfirm \
             curl file binutils patchelf desktop-file-utils \
-            vulkan-icd-loader mesa gnome-keyring zsync openssl
+            vulkan-icd-loader mesa gnome-keyring zsync openssl \
+            xorg-server-xvfb
       
       # Download the prebuilt Arch package from upstream to save build time
       - name: Install from Arch package
