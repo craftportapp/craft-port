@@ -63,13 +63,12 @@ jobs:
       package: ${{ needs.get-version.outputs.package == 'true' }}
 
   build-appimage:
-    needs: [get-version, build-arch]
-    if: needs.get-version.outputs.package == 'true'
+    needs: get-version
     uses: ./.github/workflows/build-appimage.yaml
     secrets: inherit
     with:
       version: ${{ needs.get-version.outputs.version }}
-      arch_artifact: pkg-arch
+      package: ${{ needs.get-version.outputs.package == 'true' }}
 
   build-deb:
     needs: get-version
