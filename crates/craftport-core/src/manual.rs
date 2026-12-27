@@ -335,42 +335,13 @@ pub fn reconcile_required(game_dir: &Path) -> Result<bool> {
 mod tests {
     use super::*;
     use craftport_common::fs::TempDirGuard;
-    use craftport_minecraft::ManualDownloadReason;
-
-    fn sha1_hex(bytes: &[u8]) -> String {
-        let mut hasher = Sha1::new();
-        hasher.update(bytes);
-        hex::encode(hasher.finalize())
-    }
+    use craftport_common::hash::sha1_hex;
+    use craftport_minecraft::test_util::sample_manual_entry as sample_entry;
 
     fn md5_hex(bytes: &[u8]) -> String {
         let mut hasher = Md5::new();
         hasher.update(bytes);
         hex::encode(hasher.finalize())
-    }
-
-    fn sample_entry(
-        project_id: u64,
-        file_id: u64,
-        file_name: Option<&str>,
-        target_dir: &str,
-        file_length: Option<u64>,
-        sha1: Option<String>,
-        md5: Option<String>,
-    ) -> ManualModpackFile {
-        ManualModpackFile {
-            project_id,
-            file_id,
-            project_name: Some(format!("Project {project_id}")),
-            file_name: file_name.map(str::to_string),
-            target_dir: target_dir.to_string(),
-            page_url: format!("https://www.curseforge.com/projects/{project_id}/files/{file_id}"),
-            required: true,
-            reason: ManualDownloadReason::DistributionDisabled,
-            file_length,
-            sha1,
-            md5,
-        }
     }
 
     #[test]

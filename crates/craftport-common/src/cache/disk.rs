@@ -187,8 +187,8 @@ where
 #[cfg(test)]
 mod tests {
     use crate::fs::TempDirGuard;
+    use crate::hash::sha1_hex;
     use crate::test_util::test_http_client;
-    use sha1::{Digest, Sha1};
     use wiremock::matchers::{body_json, header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -263,9 +263,7 @@ mod tests {
     #[test]
     fn test_verify_sha1() {
         let content = b"hello minecraft";
-        let mut hasher = Sha1::new();
-        hasher.update(content);
-        let valid_sha1 = hex::encode(hasher.finalize());
+        let valid_sha1 = sha1_hex(content);
 
         assert!(verify_sha1(content, &valid_sha1, "test-target").is_ok());
         // Verify case insensitivity
@@ -306,9 +304,7 @@ mod tests {
         let payload = r#"{"name":"test_entry","count":42}"#;
         fs::write(&cache_file, payload).expect("failed to write payload");
 
-        let mut hasher = Sha1::new();
-        hasher.update(payload.as_bytes());
-        let expected_sha1 = hex::encode(hasher.finalize());
+        let expected_sha1 = sha1_hex(payload.as_bytes());
 
         let client = test_http_client();
         let parsed: serde_json::Value = fetch_verified_json(

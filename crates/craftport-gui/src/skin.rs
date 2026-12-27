@@ -163,19 +163,12 @@ impl SkinCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::{encode_png, sample_png_bytes};
     use craftport_common::fs::TempDirGuard;
     use craftport_common::test_util::{test_http_client, test_tokio_runtime};
     use gtk::gdk::prelude::{TextureExt, TextureExtManual};
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
-
-    fn encode_png(img: &image::RgbaImage) -> Vec<u8> {
-        let mut out = Vec::new();
-        let mut cursor = std::io::Cursor::new(&mut out);
-        img.write_to(&mut cursor, image::ImageFormat::Png)
-            .expect("failed to encode sample PNG");
-        out
-    }
 
     /// Creates a synthetic Minecraft skin PNG with distinct face and hat pixels.
     /// - Face region `(8*scale, 8*scale, 8*scale, 8*scale)` is filled with `face_rgba`.
@@ -395,11 +388,7 @@ mod tests {
         let rt = test_tokio_runtime();
 
         let valid_png = sample_skin_png(64, 64, [20, 40, 60, 255], [0, 0, 0, 0]);
-        let bad_dim_png = encode_png(&image::RgbaImage::from_pixel(
-            32,
-            32,
-            image::Rgba([255, 0, 0, 255]),
-        ));
+        let bad_dim_png = sample_png_bytes(32, 32, [255, 0, 0, 255]);
 
         rt.block_on(async {
             let server = MockServer::start().await;

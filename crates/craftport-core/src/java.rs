@@ -436,6 +436,7 @@ pub fn remove_managed_java_dir(java_path: &Path, runtimes_dir: &Path) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::mock_java_entry as make_installation;
 
     #[test]
     fn test_parse_modern_java_output() {
@@ -550,25 +551,6 @@ Property settings:
                 assert!(reason.contains("Failed to parse major version"));
             }
             _ => panic!("Unexpected error variant: {err:?}"),
-        }
-    }
-
-    fn make_installation(
-        path: impl Into<PathBuf>,
-        major: u32,
-        version: &str,
-        source: JavaSource,
-    ) -> JavaInstallation {
-        JavaInstallation {
-            path: path.into(),
-            info: JavaInfo {
-                version: version.to_string(),
-                major_version: major,
-                vendor: Some("TestVendor".to_string()),
-                is_64bit: true,
-                arch: None,
-            },
-            source,
         }
     }
 

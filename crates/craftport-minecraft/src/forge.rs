@@ -704,31 +704,11 @@ impl NeoForgeManifest {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::create_test_zip;
     use craftport_common::fs::TempDirGuard;
     use craftport_common::test_util::test_http_client;
-    use std::io::Write;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
-    use zip::write::{SimpleFileOptions, ZipWriter};
-
-    fn create_test_zip(path: &Path, entries: &[(&str, &[u8])]) {
-        let file = File::create(path).expect("failed to create zip file");
-        let mut zip = ZipWriter::new(file);
-        let options = SimpleFileOptions::default();
-
-        for (name, content) in entries {
-            if name.ends_with('/') {
-                zip.add_directory(*name, options)
-                    .expect("failed to add directory to zip");
-            } else {
-                zip.start_file(*name, options)
-                    .expect("failed to start zip file");
-                zip.write_all(content)
-                    .expect("failed to write zip file content");
-            }
-        }
-        zip.finish().expect("failed to finish zip file");
-    }
 
     #[test]
     fn test_forge_promos_deserialization_and_methods() {

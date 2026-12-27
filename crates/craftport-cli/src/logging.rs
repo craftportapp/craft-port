@@ -83,39 +83,18 @@ mod tests {
         env_var: &str,
         extra_env: &[(&str, &str)],
     ) -> Option<std::process::Output> {
-        if std::env::var_os(env_var).is_some() {
-            return None;
-        }
-
-        let exe = std::env::current_exe().expect("failed to resolve current test executable");
-        let mut cmd = std::process::Command::new(exe);
-        cmd.env(env_var, "1")
-            .env_remove("RUST_LOG")
-            .env_remove("NO_COLOR")
-            .env_remove("CLICOLOR")
-            .env_remove("CLICOLOR_FORCE")
-            .env_remove("FORCE_COLOR");
-        for &(key, val) in extra_env {
-            cmd.env(key, val);
-        }
-        let output = cmd
-            .args(["--exact", test_name, "--test-threads=1", "--nocapture"])
-            .output()
-            .expect("failed to spawn isolated logging test subprocess");
-
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            output.status.success(),
-            "isolated logging test subprocess failed (status: {:?}):\nstdout:\n{stdout}\nstderr:\n{stderr}",
-            output.status,
-        );
-        assert!(
-            stdout.contains("1 passed;"),
-            "expected isolated subprocess to execute '{test_name}', got stdout:\n{stdout}"
-        );
-
-        Some(output)
+        craftport_common::test_util::run_in_isolated_subprocess_with_env(
+            test_name,
+            env_var,
+            extra_env,
+            &[
+                "RUST_LOG",
+                "NO_COLOR",
+                "CLICOLOR",
+                "CLICOLOR_FORCE",
+                "FORCE_COLOR",
+            ],
+        )
     }
 
     #[test]

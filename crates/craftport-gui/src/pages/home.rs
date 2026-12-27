@@ -1504,39 +1504,10 @@ mod tests {
         assert_eq!(format!("{cmd:?}"), format!("ShowToast({msg:?})"));
     }
 
-    fn run_in_gtk_subprocess(test_name: &str, guard_env: &str) -> bool {
-        // Isolate GTK initialization in a single-test subprocess so it does not
-        // collide with other tests calling `gtk::init()` on different libtest threads.
-        if std::env::var_os(guard_env).is_some() {
-            return false;
-        }
-
-        let _gtk_lock = craftport_common::test_util::GTK_LOCK.lock();
-        let exe = std::env::current_exe().expect("failed to resolve current test executable");
-        let output = std::process::Command::new(exe)
-            .env(guard_env, "1")
-            .args(["--exact", test_name, "--test-threads=1", "--nocapture"])
-            .output()
-            .expect("failed to spawn isolated GTK test subprocess");
-
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            output.status.success(),
-            "isolated GTK test subprocess failed (status: {:?}):\nstdout:\n{stdout}\nstderr:\n{stderr}",
-            output.status,
-        );
-        assert!(
-            stdout.contains("1 passed;"),
-            "expected isolated subprocess to execute '{test_name}', got stdout:\n{stdout}",
-        );
-
-        true
-    }
-
     #[test]
     fn test_home_page_model_methods() {
-        use std::path::PathBuf;
+        use craftport_common::test_util::run_in_gtk_subprocess;
+        use craftport_core::test_util::{make_test_instance, mock_dirs};
 
         if run_in_gtk_subprocess(
             "pages::home::tests::test_home_page_model_methods",
@@ -1549,11 +1520,7 @@ mod tests {
 
         let mgr_state = Arc::new(SharedState::new());
         let accounts_state = Arc::new(SharedState::new());
-        let dirs = LauncherDirs::with_paths(
-            PathBuf::from("/mock/config"),
-            PathBuf::from("/mock/data"),
-            PathBuf::from("/mock/cache"),
-        );
+        let dirs = mock_dirs();
 
         let mut page = HomePage {
             mgr: Arc::clone(&mgr_state),
@@ -1581,19 +1548,11 @@ mod tests {
 
         // 2. Populate instances and test active_instance_index / refresh_models / status fields
         let dummy_dir = Path::new("/mock/instances");
-        let mut inst1 =
-            craftport_core::instance::Instance::new("inst_1", "Instance One", "1.20.1", dummy_dir)
-                .unwrap();
+        let mut inst1 = make_test_instance("inst_1", "Instance One", "1.20.1", dummy_dir);
         inst1.config.created_at = 100;
         inst1.config.last_play_at = 200;
 
-        let mut inst2 = craftport_core::instance::Instance::new(
-            "inst_2",
-            "Fabric Instance",
-            "1.21.1",
-            dummy_dir,
-        )
-        .unwrap();
+        let mut inst2 = make_test_instance("inst_2", "Fabric Instance", "1.21.1", dummy_dir);
         inst2.config.mod_loader = craftport_core::ModLoader::Fabric;
         inst2.config.created_at = 300;
         inst2.config.last_play_at = 100;
@@ -1690,7 +1649,8 @@ mod tests {
     #[cfg(feature = "update-check")]
     #[test]
     fn test_home_update_banner_sync() {
-        use std::path::PathBuf;
+        use craftport_common::test_util::run_in_gtk_subprocess;
+        use craftport_core::test_util::mock_dirs;
 
         if run_in_gtk_subprocess(
             "pages::home::tests::test_home_update_banner_sync",
@@ -1701,11 +1661,7 @@ mod tests {
 
         gtk::init().expect("gtk::init failed in isolated test subprocess");
 
-        let dirs = LauncherDirs::with_paths(
-            PathBuf::from("/mock/config"),
-            PathBuf::from("/mock/data"),
-            PathBuf::from("/mock/cache"),
-        );
+        let dirs = mock_dirs();
 
         let config = Arc::new(SharedState::<LauncherConfig>::new());
         config.write().auto_check_updates = true;

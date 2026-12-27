@@ -261,30 +261,19 @@ pub fn show_crash_dialog(parent: &impl IsA<gtk::Widget>, ctx: CrashContext) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use craftport_core::ModLoader;
+    use craftport_common::test_util::strip_bidi_isolates;
     use std::path::PathBuf;
     use std::time::UNIX_EPOCH;
 
-    fn strip_bidi_isolates(s: &str) -> String {
-        s.chars()
-            .filter(|&c| c != '\u{2068}' && c != '\u{2069}')
-            .collect()
-    }
-
     fn mock_crash_context(exit_reason: ExitReason) -> CrashContext {
         CrashContext {
-            instance_id: "fabric-1-21".to_string(),
-            instance_name: "Fabric 1.21".to_string(),
-            game_version: "1.21.1".to_string(),
-            mod_loader: ModLoader::Fabric,
-            mod_loader_version: Some("0.16.5".to_string()),
-            game_dir: PathBuf::from("/mock/game"),
-            launcher_logs_dir: PathBuf::from("/mock/logs"),
-            spawn_time: UNIX_EPOCH,
             pid: Some(1234),
-            java_version: "21.0.4".to_string(),
-            max_memory_mb: 4096,
             exit_reason,
+            ..craftport_core::test_util::mock_crash_context(
+                PathBuf::from("/mock/game"),
+                PathBuf::from("/mock/logs"),
+                UNIX_EPOCH,
+            )
         }
     }
 

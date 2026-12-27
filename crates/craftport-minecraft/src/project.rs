@@ -255,6 +255,7 @@ pub fn group_versions_by_game_version(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::sample_version;
 
     #[test]
     fn test_project_type_curseforge_class_id() {
@@ -315,28 +316,6 @@ mod tests {
             ProjectHost::CurseForge
         );
         assert!(serde_json::from_str::<ProjectHost>("\"CurseForge\"").is_err());
-    }
-
-    fn sample_version(
-        id: &str,
-        release_type: ReleaseType,
-        game_versions: &[&str],
-        loaders: &[&str],
-    ) -> AssetVersion {
-        AssetVersion {
-            host: ProjectHost::Modrinth,
-            id: id.to_string(),
-            project_id: "proj1".to_string(),
-            name: format!("Version {id}"),
-            version_number: id.to_string(),
-            release_type,
-            game_versions: game_versions.iter().map(|s| (*s).to_string()).collect(),
-            loaders: loaders.iter().map(|s| (*s).to_string()).collect(),
-            date_published: "2026-01-01T00:00:00Z".to_string(),
-            downloads: 100,
-            primary_file: None,
-            dependencies: Vec::new(),
-        }
     }
 
     #[test]

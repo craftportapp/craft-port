@@ -26,3 +26,4 @@ wiremock = { workspace = true }
 default = ["tls-native"]
 tls-native = ["craftport-common/tls-native"]
 tls-rustls = ["craftport-common/tls-rustls"]
+test-util = ["craftport-common/test-util"]

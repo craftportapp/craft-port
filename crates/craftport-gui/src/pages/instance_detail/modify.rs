@@ -635,34 +635,6 @@ mod tests {
         assert!(ModifyPage::has_saves_in(&saves_dir));
     }
 
-    fn run_in_gtk_subprocess(test_name: &str, guard_env: &str) -> bool {
-        if std::env::var_os(guard_env).is_some() {
-            return false;
-        }
-
-        let _gtk_lock = craftport_common::test_util::GTK_LOCK.lock();
-        let exe = std::env::current_exe().expect("failed to resolve current test executable");
-        let output = std::process::Command::new(exe)
-            .env(guard_env, "1")
-            .args(["--exact", test_name, "--test-threads=1", "--nocapture"])
-            .output()
-            .expect("failed to spawn isolated GTK test subprocess");
-
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            output.status.success(),
-            "isolated GTK test subprocess failed (status: {:?}):\nstdout:\n{stdout}\nstderr:\n{stderr}",
-            output.status,
-        );
-        assert!(
-            stdout.contains("1 passed;"),
-            "expected isolated subprocess to execute '{test_name}', got stdout:\n{stdout}",
-        );
-
-        true
-    }
-
     fn pump_main_context() {
         let ctx = gtk::glib::MainContext::default();
         while ctx.pending() {
@@ -672,7 +644,7 @@ mod tests {
 
     #[test]
     fn test_modify_page_update_lifecycle() {
-        if run_in_gtk_subprocess(
+        if craftport_common::test_util::run_in_gtk_subprocess(
             "pages::instance_detail::modify::tests::test_modify_page_update_lifecycle",
             "CRAFTPORT_MODIFY_GTK_TEST_CHILD",
         ) {

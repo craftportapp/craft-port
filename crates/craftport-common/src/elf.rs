@@ -198,17 +198,11 @@ pub fn read_elf_interp(reader: &mut (impl Read + Seek)) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, io::Cursor};
+    use std::io::Cursor;
 
     use super::*;
     use crate::fs::TempDirGuard;
-
-    fn write_bytes(path: &Path, bytes: &[u8]) {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).expect("failed to create parent directory");
-        }
-        fs::write(path, bytes).expect("failed to write test file");
-    }
+    use crate::test_util::write_bytes;
 
     fn make_elf_header(class: u8, data: u8, e_type: u16, e_machine: u16) -> [u8; 20] {
         let mut header = [0u8; 20];

@@ -250,17 +250,8 @@ impl InstanceManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::{make_test_instance, save_test_instance};
     use craftport_common::fs::TempDirGuard;
-
-    fn save_test_instance(
-        id: &str,
-        name: &str,
-        game_version: &str,
-        versions_dir: &std::path::Path,
-    ) {
-        let instance = Instance::new(id, name, game_version, versions_dir).unwrap();
-        instance.save_config().unwrap();
-    }
 
     #[test]
     fn test_manager_config_file_path() {
@@ -594,8 +585,7 @@ mod tests {
 
     fn make_memory_instance(id: &str, name: &str, created_at: u64, last_play_at: u64) -> Instance {
         let mut instance =
-            Instance::new(id, name, "1.21.1", std::path::Path::new("/mock/versions"))
-                .expect("should create in-memory instance");
+            make_test_instance(id, name, "1.21.1", std::path::Path::new("/mock/versions"));
         instance.config.created_at = created_at;
         instance.config.last_play_at = last_play_at;
         instance

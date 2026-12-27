@@ -16,6 +16,8 @@ pub mod mods;
 pub mod native_libs;
 pub mod system;
 pub mod task;
+#[cfg(any(test, feature = "test-util"))]
+pub mod test_util;
 #[cfg(feature = "update-check")]
 pub mod update;
 

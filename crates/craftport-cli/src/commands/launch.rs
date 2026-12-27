@@ -559,20 +559,15 @@ pub async fn run(ctx: &CliContext, args: &LaunchArgs) -> anyhow::Result<()> {
 mod tests {
     use super::*;
     use craftport_common::fs::TempDirGuard;
-    use craftport_core::{LauncherConfig, LauncherDirs};
-    use std::path::PathBuf;
+    use craftport_core::LauncherConfig;
+    use craftport_core::test_util::{make_test_instance, mock_dirs};
 
     fn non_interactive_ctx() -> CliContext {
-        let dirs = LauncherDirs::with_paths(
-            PathBuf::from("/mock/config"),
-            PathBuf::from("/mock/data"),
-            PathBuf::from("/mock/cache"),
-        );
-        CliContext::new(dirs, LauncherConfig::default(), true)
+        CliContext::new(mock_dirs(), LauncherConfig::default(), true)
     }
 
     fn make_instance(base_dir: &std::path::Path, id: &str, name: &str) -> Instance {
-        Instance::new(id, name, "1.21.4", base_dir).expect("instance should construct")
+        make_test_instance(id, name, "1.21.4", base_dir)
     }
 
     #[test]

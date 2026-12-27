@@ -8,6 +8,7 @@ default = ["tls-native"]
 tls-native = ["craftport-common/tls-native"]
 tls-rustls = ["craftport-common/tls-rustls"]
 update-check = []
+test-util = ["craftport-common/test-util"]
 
 [dependencies]
 craftport-minecraft = { workspace = true }
@@ -37,4 +38,5 @@ semver = { workspace = true }
 
 [dev-dependencies]
 craftport-common = { workspace = true, features = ["test-util"] }
+craftport-minecraft = { workspace = true, features = ["test-util"] }
 wiremock = { workspace = true }

@@ -894,9 +894,11 @@ impl Instance {
 
 #[cfg(test)]
 mod tests {
+    use crate::test_util::{mock_dirs, mock_dirs_in, save_test_instance};
     use craftport_common::fs::TempDirGuard;
     use craftport_common::hash::sha1_hex;
     use craftport_common::test_util::test_http_client;
+    use craftport_minecraft::test_util::make_test_metadata;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -1543,18 +1545,6 @@ game_version = "1.20.1"
         assert_eq!(loaded.saves_dir(), renamed_dir.join("saves"));
     }
 
-    fn save_test_instance(
-        id: &str,
-        name: &str,
-        game_version: &str,
-        version_dir: &Path,
-    ) -> Instance {
-        let instance =
-            Instance::new(id, name, game_version, version_dir).expect("should create instance");
-        instance.save_config().expect("should save instance config");
-        instance
-    }
-
     #[test]
     fn test_instance_new_is_in_memory_until_saved() {
         let temp = TempDirGuard::create_in_temp("instance_in_memory")
@@ -1778,7 +1768,7 @@ game_version = "1.20.1"
     fn sample_version_metadata() -> VersionMetadata {
         use craftport_minecraft::{
             AssetIndexInfo, DownloadFile, Library, LibraryArtifact, LibraryDownloads,
-            VersionDownloads, VersionType,
+            VersionDownloads,
         };
 
         let lib = Library {
@@ -1801,11 +1791,6 @@ game_version = "1.20.1"
         };
 
         VersionMetadata {
-            id: "1.21.1".to_string(),
-            version_type: VersionType::Release,
-            main_class: "net.minecraft.client.main.Main".to_string(),
-            minecraft_arguments: None,
-            arguments: None,
             assets: Some("17".to_string()),
             asset_index: AssetIndexInfo {
                 id: "17".to_string(),
@@ -1822,8 +1807,7 @@ game_version = "1.20.1"
                 },
                 server: None,
             },
-            java_version: None,
-            libraries: vec![lib],
+            ..make_test_metadata(vec![lib])
         }
     }
 
@@ -1833,11 +1817,7 @@ game_version = "1.20.1"
 
         let temp = TempDirGuard::create_in_temp("instance_fetch_metadata")
             .expect("failed to create temp test dir");
-        let dirs = LauncherDirs::with_paths(
-            temp.path().join("config"),
-            temp.path().join("data"),
-            temp.path().join("cache"),
-        );
+        let dirs = mock_dirs_in(temp.path());
 
         let instance = save_test_instance("cached_inst", "Cached", "1.21.1", &dirs.versions_dir());
 
@@ -1891,11 +1871,7 @@ game_version = "1.20.1"
         use craftport_minecraft::AssetObject;
         use std::collections::HashMap;
 
-        let dirs = LauncherDirs::with_paths(
-            PathBuf::from("/mock/config"),
-            PathBuf::from("/mock/data"),
-            PathBuf::from("/mock/cache"),
-        );
+        let dirs = mock_dirs();
         let instance = Instance::new(
             "dl_inst",
             "Download Instance",
@@ -2004,11 +1980,7 @@ game_version = "1.20.1"
 
         let temp = TempDirGuard::create_in_temp("instance_prepare_runtime")
             .expect("failed to create temp test dir");
-        let dirs = LauncherDirs::with_paths(
-            temp.path().join("config"),
-            temp.path().join("data"),
-            temp.path().join("cache"),
-        );
+        let dirs = mock_dirs_in(temp.path());
 
         let instance =
             save_test_instance("runtime_inst", "Runtime", "1.21.1", &dirs.versions_dir());
@@ -2096,11 +2068,7 @@ game_version = "1.20.1"
 
         let temp = TempDirGuard::create_in_temp("instance_prepare_runtime_no_assets")
             .expect("failed to create temp test dir");
-        let dirs = LauncherDirs::with_paths(
-            temp.path().join("config"),
-            temp.path().join("data"),
-            temp.path().join("cache"),
-        );
+        let dirs = mock_dirs_in(temp.path());
 
         let instance = save_test_instance(
             "runtime_no_assets",
@@ -2160,11 +2128,7 @@ game_version = "1.20.1"
 
         let temp = TempDirGuard::create_in_temp("instance_prepare_runtime_no_lwjgl")
             .expect("failed to create temp test dir");
-        let dirs = LauncherDirs::with_paths(
-            temp.path().join("config"),
-            temp.path().join("data"),
-            temp.path().join("cache"),
-        );
+        let dirs = mock_dirs_in(temp.path());
 
         let mut instance = save_test_instance(
             "runtime_no_lwjgl",
@@ -2257,11 +2221,7 @@ game_version = "1.20.1"
     fn test_instance_load_metadata() {
         let temp = TempDirGuard::create_in_temp("instance_load_metadata")
             .expect("failed to create temp test dir");
-        let dirs = LauncherDirs::with_paths(
-            temp.path().join("config"),
-            temp.path().join("data"),
-            temp.path().join("cache"),
-        );
+        let dirs = mock_dirs_in(temp.path());
 
         let instance = save_test_instance("test_meta", "Meta Test", "1.21.1", &dirs.versions_dir());
 
@@ -2292,11 +2252,7 @@ game_version = "1.20.1"
     fn test_instance_abnormal_mark_lifecycle() {
         let temp = TempDirGuard::create_in_temp("instance_abnormal")
             .expect("failed to create temp test dir");
-        let dirs = LauncherDirs::with_paths(
-            temp.path().join("config"),
-            temp.path().join("data"),
-            temp.path().join("cache"),
-        );
+        let dirs = mock_dirs_in(temp.path());
 
         let instance = save_test_instance(
             "test_abnormal",
@@ -2325,11 +2281,7 @@ game_version = "1.20.1"
     fn test_instance_check_integrity() {
         let temp = TempDirGuard::create_in_temp("instance_integrity")
             .expect("failed to create temp test dir");
-        let dirs = LauncherDirs::with_paths(
-            temp.path().join("config"),
-            temp.path().join("data"),
-            temp.path().join("cache"),
-        );
+        let dirs = mock_dirs_in(temp.path());
 
         let instance = save_test_instance(
             "test_integrity",
@@ -2458,11 +2410,7 @@ game_version = "1.20.4"
     fn test_instance_check_integrity_skipped() {
         let temp = TempDirGuard::create_in_temp("instance_integrity_skipped")
             .expect("failed to create temp test dir");
-        let dirs = LauncherDirs::with_paths(
-            temp.path().join("config"),
-            temp.path().join("data"),
-            temp.path().join("cache"),
-        );
+        let dirs = mock_dirs_in(temp.path());
 
         let mut instance = save_test_instance(
             "test_integrity_skip",
@@ -2507,11 +2455,7 @@ game_version = "1.20.4"
     fn test_instance_load_metadata_with_and_without_loader() {
         let temp = TempDirGuard::create_in_temp("instance_load_metadata")
             .expect("failed to create temp test dir");
-        let dirs = LauncherDirs::with_paths(
-            temp.path().join("config"),
-            temp.path().join("data"),
-            temp.path().join("cache"),
-        );
+        let dirs = mock_dirs_in(temp.path());
 
         let instance = save_test_instance(
             "test_load_meta",
@@ -2576,11 +2520,7 @@ game_version = "1.20.4"
     fn test_instance_load_vanilla_metadata_ignores_loader_json() {
         let temp = TempDirGuard::create_in_temp("instance_load_vanilla_meta")
             .expect("failed to create temp test dir");
-        let dirs = LauncherDirs::with_paths(
-            temp.path().join("config"),
-            temp.path().join("data"),
-            temp.path().join("cache"),
-        );
+        let dirs = mock_dirs_in(temp.path());
 
         let instance = save_test_instance(
             "vanilla_meta_inst",
@@ -2647,11 +2587,7 @@ game_version = "1.20.4"
     fn test_instance_resolve_metadata_mod_loader_without_loader_json() {
         let temp = TempDirGuard::create_in_temp("metadata_no_loader_json")
             .expect("failed to create temp test dir");
-        let dirs = LauncherDirs::with_paths(
-            temp.path().join("config"),
-            temp.path().join("data"),
-            temp.path().join("cache"),
-        );
+        let dirs = mock_dirs_in(temp.path());
 
         let mut instance = save_test_instance(
             "modded_missing_loader",
@@ -2921,11 +2857,7 @@ game_version = "1.20.4"
     async fn test_refresh_and_load_metadata_updates_when_sha1_changes_and_applies_loader_patch() {
         let temp = TempDirGuard::create_in_temp("refresh_meta_update")
             .expect("failed to create temp test dir");
-        let dirs = LauncherDirs::with_paths(
-            temp.path().join("config"),
-            temp.path().join("data"),
-            temp.path().join("cache"),
-        );
+        let dirs = mock_dirs_in(temp.path());
         let instance = save_test_instance(
             "inst_refresh",
             "Refresh Inst",
@@ -3018,11 +2950,7 @@ game_version = "1.20.4"
     async fn test_refresh_and_load_metadata_skips_download_when_sha1_matches() {
         let temp = TempDirGuard::create_in_temp("refresh_meta_sha1_match")
             .expect("failed to create temp test dir");
-        let dirs = LauncherDirs::with_paths(
-            temp.path().join("config"),
-            temp.path().join("data"),
-            temp.path().join("cache"),
-        );
+        let dirs = mock_dirs_in(temp.path());
         let instance =
             save_test_instance("inst_cached", "Cached Inst", "1.21.1", &dirs.versions_dir());
 
@@ -3083,11 +3011,7 @@ game_version = "1.20.4"
     async fn test_refresh_and_load_metadata_falls_back_when_version_missing_from_manifest() {
         let temp = TempDirGuard::create_in_temp("refresh_meta_missing_ver")
             .expect("failed to create temp test dir");
-        let dirs = LauncherDirs::with_paths(
-            temp.path().join("config"),
-            temp.path().join("data"),
-            temp.path().join("cache"),
-        );
+        let dirs = mock_dirs_in(temp.path());
         let instance = save_test_instance(
             "inst_custom_ver",
             "Custom Version Inst",
@@ -3154,11 +3078,7 @@ game_version = "1.20.4"
     async fn test_refresh_and_load_metadata_falls_back_on_network_error() {
         let temp = TempDirGuard::create_in_temp("refresh_meta_net_err")
             .expect("failed to create temp test dir");
-        let dirs = LauncherDirs::with_paths(
-            temp.path().join("config"),
-            temp.path().join("data"),
-            temp.path().join("cache"),
-        );
+        let dirs = mock_dirs_in(temp.path());
         let instance = save_test_instance(
             "inst_offline",
             "Offline Inst",
@@ -3214,11 +3134,7 @@ game_version = "1.20.4"
     async fn test_refresh_and_load_metadata_propagates_loader_patch_error() {
         let temp = TempDirGuard::create_in_temp("refresh_meta_bad_loader")
             .expect("failed to create temp test dir");
-        let dirs = LauncherDirs::with_paths(
-            temp.path().join("config"),
-            temp.path().join("data"),
-            temp.path().join("cache"),
-        );
+        let dirs = mock_dirs_in(temp.path());
         let instance = save_test_instance(
             "inst_bad_loader",
             "Bad Loader Inst",

@@ -341,37 +341,15 @@ mod tests {
             None => {}
         }
 
-        let exe = std::env::current_exe().expect("failed to resolve current test executable");
         for (mode, extra_env) in [
             ("always", ("NO_COLOR", "1")),
             ("never", ("CLICOLOR_FORCE", "1")),
         ] {
-            let output = std::process::Command::new(&exe)
-                .env(ENV_VAR, mode)
-                .env_remove("NO_COLOR")
-                .env_remove("CLICOLOR")
-                .env_remove("CLICOLOR_FORCE")
-                .env_remove("FORCE_COLOR")
-                .env(extra_env.0, extra_env.1)
-                .args([
-                    "--exact",
-                    "cli::tests::test_color_choice_apply_always_and_never",
-                    "--test-threads=1",
-                    "--nocapture",
-                ])
-                .output()
-                .expect("failed to spawn isolated color test subprocess");
-
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            assert!(
-                output.status.success(),
-                "isolated color test subprocess ({mode}) failed (status: {:?}):\nstdout:\n{stdout}\nstderr:\n{stderr}",
-                output.status,
-            );
-            assert!(
-                stdout.contains("1 passed;"),
-                "expected isolated subprocess ({mode}) to execute test, got stdout:\n{stdout}"
+            craftport_common::test_util::run_in_isolated_subprocess_with_env(
+                "cli::tests::test_color_choice_apply_always_and_never",
+                ENV_VAR,
+                &[(ENV_VAR, mode), extra_env],
+                &["NO_COLOR", "CLICOLOR", "CLICOLOR_FORCE", "FORCE_COLOR"],
             );
         }
     }

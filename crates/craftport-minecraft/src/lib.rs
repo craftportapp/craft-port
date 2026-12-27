@@ -20,6 +20,9 @@ pub mod project;
 pub mod rule;
 pub mod version;
 
+#[cfg(any(test, feature = "test-util"))]
+pub mod test_util;
+
 pub use asset::{AssetIndex, AssetObject, RESOURCES_BASE_URL};
 pub use cache::DEFAULT_MANIFEST_TTL;
 pub use error::{MinecraftError, Result};

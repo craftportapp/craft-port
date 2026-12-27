@@ -379,6 +379,7 @@ pub fn modpack_loader(instance: &Instance) -> Result<Option<ModpackLoader>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::make_test_instance;
     use craftport_common::fs::TempDirGuard;
     use craftport_common::hash::sha1_hex;
     use craftport_common::test_util::test_http_client;
@@ -386,7 +387,7 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     fn create_test_instance(base_dir: &std::path::Path, id: &str) -> Instance {
-        Instance::new(id, "Test Pack", "1.21.1", base_dir).expect("should create test instance")
+        make_test_instance(id, "Test Pack", "1.21.1", base_dir)
     }
 
     #[test]

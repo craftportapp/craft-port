@@ -1451,26 +1451,38 @@ mod tests {
         assert_eq!(active_install.lock().as_deref(), Some("other_inst"));
     }
 
+    async fn wait_for_finish(
+        sub: &mut craftport_core::task::TaskSubscription,
+    ) -> craftport_core::task::TaskSnapshot {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let ev = sub.next().await.expect("subscription closed unexpectedly");
+                if let craftport_core::task::TaskEvent::Upsert(snap) = ev
+                    && snap.state.is_finished()
+                {
+                    return snap;
+                }
+            }
+        })
+        .await
+        .expect("timed out waiting for modify task to finish")
+    }
+
     #[test]
     fn test_spawn_modify_instance_to_vanilla_and_concurrency() {
         use craftport_common::test_util::{test_http_client, test_tokio_runtime};
-        use craftport_core::task::{TaskEvent, TaskState};
-        use std::time::Duration;
+        use craftport_core::task::TaskState;
+        use craftport_core::test_util::{make_test_instance, mock_dirs_in};
 
         let rt = test_tokio_runtime();
 
         rt.block_on(async {
             let temp = TempDirGuard::create_in_temp("spawn_modify_vanilla")
                 .expect("failed to create temp test dir");
-            let dirs = LauncherDirs::with_paths(
-                temp.path().join("config"),
-                temp.path().join("data"),
-                temp.path().join("cache"),
-            );
+            let dirs = mock_dirs_in(temp.path());
 
             let mut inst =
-                Instance::new("fabric_inst", "Fabric Inst", "1.21.1", &dirs.versions_dir())
-                    .expect("should construct fabric_inst");
+                make_test_instance("fabric_inst", "Fabric Inst", "1.21.1", &dirs.versions_dir());
             inst.config.mod_loader = ModLoader::Fabric;
             inst.config.mod_loader_version = Some("0.16.10".to_string());
             inst.save_config().expect("should save initial config");
@@ -1498,23 +1510,6 @@ mod tests {
                 config: Arc::clone(&config),
                 active_install: Arc::clone(&active_install),
             };
-
-            async fn wait_for_finish(
-                sub: &mut craftport_core::task::TaskSubscription,
-            ) -> craftport_core::task::TaskSnapshot {
-                tokio::time::timeout(Duration::from_secs(5), async {
-                    loop {
-                        let ev = sub.next().await.expect("subscription closed unexpectedly");
-                        if let TaskEvent::Upsert(snap) = ev
-                            && snap.state.is_finished()
-                        {
-                            return snap;
-                        }
-                    }
-                })
-                .await
-                .expect("timed out waiting for modify task to finish")
-            }
 
             // 1. Concurrent active_install rejects modification and leaves instance intact
             *active_install.lock() = Some("other_task".to_string());
@@ -1612,12 +1607,13 @@ mod tests {
     fn test_spawn_modify_instance_switch_game_version() {
         use craftport_common::hash::sha1_hex;
         use craftport_common::test_util::{test_http_client, test_tokio_runtime};
-        use craftport_core::task::{TaskEvent, TaskState};
+        use craftport_core::task::TaskState;
+        use craftport_core::test_util::mock_dirs_in;
+        use craftport_minecraft::test_util::make_test_metadata;
         use craftport_minecraft::{
             AssetIndexInfo, DownloadFile, Library, LibraryArtifact, LibraryDownloads,
             VersionDownloads, VersionType,
         };
-        use std::time::Duration;
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -1626,11 +1622,7 @@ mod tests {
         rt.block_on(async {
             let temp = TempDirGuard::create_in_temp("spawn_modify_switch_version")
                 .expect("failed to create temp test dir");
-            let dirs = LauncherDirs::with_paths(
-                temp.path().join("config"),
-                temp.path().join("data"),
-                temp.path().join("cache"),
-            );
+            let dirs = mock_dirs_in(temp.path());
 
             let server = MockServer::start().await;
             let base_url = server.uri();
@@ -1645,9 +1637,6 @@ mod tests {
             let valid_metadata = VersionMetadata {
                 id: "1.21.4".to_string(),
                 version_type: VersionType::Snapshot,
-                main_class: "net.minecraft.client.main.Main".to_string(),
-                minecraft_arguments: None,
-                arguments: None,
                 assets: Some("17".to_string()),
                 asset_index: AssetIndexInfo {
                     id: "17".to_string(),
@@ -1664,8 +1653,7 @@ mod tests {
                     },
                     server: None,
                 },
-                java_version: None,
-                libraries: vec![Library {
+                ..make_test_metadata(vec![Library {
                     name: "com.example:testlib:1.0".to_string(),
                     downloads: Some(LibraryDownloads {
                         artifact: Some(LibraryArtifact {
@@ -1682,7 +1670,7 @@ mod tests {
                     natives: None,
                     rules: None,
                     extract: None,
-                }],
+                }])
             };
             let valid_metadata_bytes =
                 serde_json::to_vec(&valid_metadata).expect("serialize valid metadata");
@@ -1690,10 +1678,6 @@ mod tests {
 
             let broken_metadata = VersionMetadata {
                 id: "1.21.5".to_string(),
-                version_type: VersionType::Release,
-                main_class: "net.minecraft.client.main.Main".to_string(),
-                minecraft_arguments: None,
-                arguments: None,
                 assets: Some("18".to_string()),
                 asset_index: AssetIndexInfo {
                     id: "18".to_string(),
@@ -1710,8 +1694,7 @@ mod tests {
                     },
                     server: None,
                 },
-                java_version: None,
-                libraries: Vec::new(),
+                ..make_test_metadata(Vec::new())
             };
             let broken_metadata_bytes =
                 serde_json::to_vec(&broken_metadata).expect("serialize broken metadata");
@@ -1769,23 +1752,6 @@ mod tests {
                 config: Arc::clone(&config),
                 active_install: Arc::clone(&active_install),
             };
-
-            async fn wait_for_finish(
-                sub: &mut craftport_core::task::TaskSubscription,
-            ) -> craftport_core::task::TaskSnapshot {
-                tokio::time::timeout(Duration::from_secs(5), async {
-                    loop {
-                        let ev = sub.next().await.expect("subscription closed unexpectedly");
-                        if let TaskEvent::Upsert(snap) = ev
-                            && snap.state.is_finished()
-                        {
-                            return snap;
-                        }
-                    }
-                })
-                .await
-                .expect("timed out waiting for modify task to finish")
-            }
 
             // 1. Mid-flight failure leaves existing files, config, and natives intact and cleans staging
             spawn_modify_instance(

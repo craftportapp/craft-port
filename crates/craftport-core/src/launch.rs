@@ -830,24 +830,34 @@ pub fn suggested_max_memory_mb(available_bytes: u64, is_64bit: bool) -> Option<u
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::java::{self, JavaInfo};
+    use crate::java;
+    use crate::test_util::{make_test_instance, mock_dirs, mock_java_entry};
+    use craftport_minecraft::test_util::make_test_metadata;
     use craftport_minecraft::{
-        ArgumentEntry, Arguments, AssetIndexInfo, DownloadFile, JavaVersionInfo, Library, OsRule,
-        Rule, RuleAction, VersionDownloads, VersionMetadata, VersionType,
+        ArgumentEntry, Arguments, JavaVersionInfo, Library, OsRule, Rule, RuleAction,
+        VersionMetadata,
     };
     use std::path::{Path, PathBuf};
 
     fn mock_java(path: &str, major: u32) -> JavaInstallation {
-        JavaInstallation {
-            path: PathBuf::from(path),
-            info: JavaInfo {
-                version: format!("{major}.0.1"),
-                major_version: major,
-                vendor: Some("Adoptium".to_string()),
-                is_64bit: true,
-                arch: None,
-            },
-            source: java::JavaSource::Discovered,
+        mock_java_entry(
+            path,
+            major,
+            &format!("{major}.0.1"),
+            java::JavaSource::Discovered,
+        )
+    }
+
+    fn mock_lib(name: &str, rules: Option<Vec<Rule>>) -> Library {
+        Library {
+            name: name.to_string(),
+            downloads: None,
+            url: None,
+            sha1: None,
+            size: None,
+            natives: None,
+            rules,
+            extract: None,
         }
     }
 
@@ -893,37 +903,19 @@ mod tests {
 
         VersionMetadata {
             id: id.to_string(),
-            version_type: VersionType::Release,
-            main_class: "net.minecraft.client.main.Main".to_string(),
             minecraft_arguments,
             arguments,
             assets: Some("17".to_string()),
-            asset_index: AssetIndexInfo {
-                id: "17".to_string(),
-                sha1: "abc123sha1".to_string(),
-                size: 100,
-                total_size: 200,
-                url: "https://example.com/asset.json".to_string(),
-            },
-            downloads: VersionDownloads {
-                client: DownloadFile {
-                    sha1: "client_sha1".to_string(),
-                    size: 1000,
-                    url: "https://example.com/client.jar".to_string(),
-                },
-                server: None,
-            },
             java_version: java_major.map(|major_version| JavaVersionInfo {
                 component: "java-runtime".to_string(),
                 major_version,
             }),
-            libraries: Vec::new(),
+            ..make_test_metadata(Vec::new())
         }
     }
 
     fn mock_instance(id: &str) -> Instance {
-        let base_dir = Path::new("/mock/data/instances");
-        Instance::new(id, id, "1.21", base_dir).expect("failed to create mock instance")
+        make_test_instance(id, id, "1.21", Path::new("/mock/data/instances"))
     }
 
     #[test]
@@ -933,26 +925,12 @@ mod tests {
             auto_memory: false,
             ..Default::default()
         };
-        let dirs = LauncherDirs::with_paths(
-            PathBuf::from("/mock/config"),
-            PathBuf::from("/mock/data"),
-            PathBuf::from("/mock/cache"),
-        );
+        let dirs = mock_dirs();
         let metadata = mock_version_metadata("1.21.1", false, Some(21));
         let account = Account::new_offline("Steve").expect("failed to create account");
 
         let java_path = PathBuf::from("/mock/java/bin/java");
-        let java = JavaInstallation {
-            path: java_path.clone(),
-            info: JavaInfo {
-                version: "17".to_string(),
-                major_version: 17,
-                vendor: None,
-                is_64bit: true,
-                arch: None,
-            },
-            source: java::JavaSource::Discovered,
-        };
+        let java = mock_java("/mock/java/bin/java", 17);
         let access_token = "0".to_string();
 
         let cmd = LaunchCommand::build(
@@ -1014,11 +992,7 @@ mod tests {
     fn test_launch_command_build_microsoft_account() {
         let instance = mock_instance("ms_inst");
         let global_config = LauncherConfig::default();
-        let dirs = LauncherDirs::with_paths(
-            PathBuf::from("/mock/config"),
-            PathBuf::from("/mock/data"),
-            PathBuf::from("/mock/cache"),
-        );
+        let dirs = mock_dirs();
         let mut metadata = mock_version_metadata("1.21.1", false, Some(21));
         if let Some(args) = &mut metadata.arguments {
             args.game
@@ -1034,18 +1008,7 @@ mod tests {
         let hex_uuid = "4566e69fc90748ee8d71d7ba5aaafced";
         let account =
             Account::new_microsoft("Steve", hex_uuid, None).expect("failed to create account");
-        let java_path = PathBuf::from("/mock/java/bin/java");
-        let java = JavaInstallation {
-            path: java_path.clone(),
-            info: JavaInfo {
-                version: "17".to_string(),
-                major_version: 17,
-                vendor: None,
-                is_64bit: true,
-                arch: None,
-            },
-            source: java::JavaSource::Discovered,
-        };
+        let java = mock_java("/mock/java/bin/java", 17);
         let access_token = "mock_msa_access_token_xyz".to_string();
 
         let cmd = LaunchCommand::build(
@@ -1090,25 +1053,11 @@ mod tests {
             auto_memory: false,
             ..Default::default()
         };
-        let dirs = LauncherDirs::with_paths(
-            PathBuf::from("/mock/config"),
-            PathBuf::from("/mock/data"),
-            PathBuf::from("/mock/cache"),
-        );
+        let dirs = mock_dirs();
         let metadata = mock_version_metadata("1.12.2", true, Some(8));
         let account = Account::new_offline("Alex").expect("failed to create account");
         let java_path = PathBuf::from("/mock/java8/bin/java");
-        let java = JavaInstallation {
-            path: java_path.clone(),
-            info: JavaInfo {
-                version: "1.8".to_string(),
-                major_version: 8,
-                vendor: None,
-                is_64bit: true,
-                arch: None,
-            },
-            source: java::JavaSource::Discovered,
-        };
+        let java = mock_java_entry(&java_path, 8, "1.8", java::JavaSource::Discovered);
         let access_token = "0".to_string();
 
         let cmd = LaunchCommand::build(
@@ -1161,25 +1110,10 @@ mod tests {
             auto_memory: false,
             ..Default::default()
         };
-        let dirs = LauncherDirs::with_paths(
-            PathBuf::from("/mock/config"),
-            PathBuf::from("/mock/data"),
-            PathBuf::from("/mock/cache"),
-        );
+        let dirs = mock_dirs();
         let metadata = mock_version_metadata("1.21.1", false, Some(21));
         let account = Account::new_offline("Steve").unwrap();
-        let java_path = PathBuf::from("/mock/bin/java");
-        let java = JavaInstallation {
-            path: java_path.clone(),
-            info: JavaInfo {
-                version: "17".to_string(),
-                major_version: 17,
-                vendor: None,
-                is_64bit: true,
-                arch: None,
-            },
-            source: java::JavaSource::Discovered,
-        };
+        let java = mock_java("/mock/bin/java", 17);
         let access_token = "0".to_string();
 
         let cmd = LaunchCommand::build(
@@ -1231,25 +1165,10 @@ mod tests {
             auto_memory: false,
             ..Default::default()
         };
-        let dirs = LauncherDirs::with_paths(
-            PathBuf::from("/mock/config"),
-            PathBuf::from("/mock/data"),
-            PathBuf::from("/mock/cache"),
-        );
+        let dirs = mock_dirs();
         let metadata = mock_version_metadata("1.21.1", false, Some(21));
         let account = Account::new_offline("Steve").unwrap();
-        let java_path = PathBuf::from("/mock/bin/java");
-        let java = JavaInstallation {
-            path: java_path.clone(),
-            info: JavaInfo {
-                version: "17".to_string(),
-                major_version: 17,
-                vendor: None,
-                is_64bit: true,
-                arch: None,
-            },
-            source: java::JavaSource::Discovered,
-        };
+        let java = mock_java("/mock/bin/java", 17);
         let access_token = "0".to_string();
 
         let cmd = LaunchCommand::build(
@@ -1274,25 +1193,10 @@ mod tests {
             vec!["-XX:+UseG1GC".to_string(), "-Dcustom.prop=true".to_string()];
 
         let global_config = LauncherConfig::default();
-        let dirs = LauncherDirs::with_paths(
-            PathBuf::from("/mock/config"),
-            PathBuf::from("/mock/data"),
-            PathBuf::from("/mock/cache"),
-        );
+        let dirs = mock_dirs();
         let metadata = mock_version_metadata("1.21.1", false, Some(21));
         let account = Account::new_offline("Steve").unwrap();
-        let java_path = PathBuf::from("/mock/bin/java");
-        let java = JavaInstallation {
-            path: java_path.clone(),
-            info: JavaInfo {
-                version: "17".to_string(),
-                major_version: 17,
-                vendor: None,
-                is_64bit: true,
-                arch: None,
-            },
-            source: java::JavaSource::Discovered,
-        };
+        let java = mock_java("/mock/bin/java", 17);
         let access_token = "0".to_string();
 
         let cmd = LaunchCommand::build(
@@ -1921,11 +1825,7 @@ mod tests {
     #[test]
     fn test_launch_command_fullscreen_flag_precedence_and_dedup() {
         let mut instance = mock_instance("fullscreen_inst");
-        let dirs = LauncherDirs::with_paths(
-            PathBuf::from("/mock/config"),
-            PathBuf::from("/mock/data"),
-            PathBuf::from("/mock/cache"),
-        );
+        let dirs = mock_dirs();
         let account = Account::new_offline("Steve").expect("failed to create account");
         let java = mock_java("/mock/java/bin/java", 21);
 
@@ -2012,11 +1912,7 @@ mod tests {
             max_memory_mb: 4096,
             ..Default::default()
         };
-        let dirs = LauncherDirs::with_paths(
-            PathBuf::from("/mock/config"),
-            PathBuf::from("/mock/data"),
-            PathBuf::from("/mock/cache"),
-        );
+        let dirs = mock_dirs();
         let metadata = mock_version_metadata("1.21.1", false, Some(21));
         let account = Account::new_offline("Steve").expect("failed to create account");
         let java = mock_java("/mock/java/bin/java", 21);
@@ -2212,26 +2108,9 @@ mod tests {
 
     #[test]
     fn test_launch_command_system_allocator_jvm_arg() {
-        fn mock_lib(name: &str, rules: Option<Vec<Rule>>) -> Library {
-            Library {
-                name: name.to_string(),
-                downloads: None,
-                url: None,
-                sha1: None,
-                size: None,
-                natives: None,
-                rules,
-                extract: None,
-            }
-        }
-
         const ALLOCATOR_ARG: &str = "-Dorg.lwjgl.system.allocator=system";
 
-        let dirs = LauncherDirs::with_paths(
-            PathBuf::from("/mock/config"),
-            PathBuf::from("/mock/data"),
-            PathBuf::from("/mock/cache"),
-        );
+        let dirs = mock_dirs();
         let account = Account::new_offline("Steve").expect("failed to create account");
         let java = mock_java("/mock/java/bin/java", 21);
 
@@ -2567,24 +2446,9 @@ mod tests {
 
     #[test]
     fn test_launch_command_custom_classpath_and_disable_default_lwjgl() {
-        fn mock_lib(name: &str) -> Library {
-            Library {
-                name: name.to_string(),
-                downloads: None,
-                url: None,
-                sha1: None,
-                size: None,
-                natives: None,
-                rules: None,
-                extract: None,
-            }
-        }
+        let mock_lib = |name: &str| mock_lib(name, None);
 
-        let dirs = LauncherDirs::with_paths(
-            PathBuf::from("/mock/config"),
-            PathBuf::from("/mock/data"),
-            PathBuf::from("/mock/cache"),
-        );
+        let dirs = mock_dirs();
         let account = Account::new_offline("Steve").expect("failed to create account");
         let java = mock_java("/mock/java/bin/java", 21);
 
@@ -2661,11 +2525,7 @@ mod tests {
 
     #[test]
     fn test_launch_command_custom_lwjgl_library_path() {
-        let dirs = LauncherDirs::with_paths(
-            PathBuf::from("/mock/config"),
-            PathBuf::from("/mock/data"),
-            PathBuf::from("/mock/cache"),
-        );
+        let dirs = mock_dirs();
         let account = Account::new_offline("Steve").expect("failed to create account");
         let java = mock_java("/mock/java/bin/java", 21);
         let metadata = mock_version_metadata("1.21.4", false, Some(21));
@@ -2788,11 +2648,7 @@ mod tests {
 
     #[test]
     fn test_launch_command_build_wrapper_command() {
-        let dirs = LauncherDirs::with_paths(
-            PathBuf::from("/mock/config"),
-            PathBuf::from("/mock/data"),
-            PathBuf::from("/mock/cache"),
-        );
+        let dirs = mock_dirs();
         let account = Account::new_offline("Steve").expect("failed to create account");
         let java = mock_java("/mock/java/bin/java", 21);
         let metadata = mock_version_metadata("1.21.4", false, Some(21));

@@ -174,80 +174,32 @@ pub fn prepare_runtime_sync(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::java::{JavaInfo, JavaSource};
+    use crate::java::JavaSource;
+    use crate::test_util::{mock_dirs_in, mock_java_entry};
     use craftport_common::arch::Arch;
     use craftport_common::fs::TempDirGuard;
     use craftport_common::language::Language;
     use craftport_common::test_util::test_http_client;
-    use craftport_minecraft::{
-        AssetIndexInfo, AssetObject, DownloadFile, Library, LibraryArtifact, LibraryDownloads,
-        VersionDownloads, VersionType,
+    use craftport_minecraft::test_util::{
+        create_test_zip, make_modern_linux_native, make_test_metadata,
     };
+    use craftport_minecraft::{AssetObject, Library};
     use std::collections::HashMap;
     use std::fs;
     use std::path::PathBuf;
 
     fn test_metadata(libraries: Vec<Library>) -> VersionMetadata {
-        VersionMetadata {
-            id: "1.21.4".to_string(),
-            version_type: VersionType::Release,
-            main_class: "net.minecraft.client.main.Main".to_string(),
-            minecraft_arguments: None,
-            arguments: None,
-            assets: Some("19".to_string()),
-            asset_index: AssetIndexInfo {
-                id: "19".to_string(),
-                sha1: "abc123".to_string(),
-                size: 100,
-                total_size: 200,
-                url: "https://example.com/19.json".to_string(),
-            },
-            downloads: VersionDownloads {
-                client: DownloadFile {
-                    sha1: "client_sha1".to_string(),
-                    size: 1000,
-                    url: "https://example.com/client.jar".to_string(),
-                },
-                server: None,
-            },
-            java_version: None,
-            libraries,
-        }
-    }
-
-    fn linux_native_library(name: &str, path: &str) -> Library {
-        Library {
-            name: name.to_string(),
-            downloads: Some(LibraryDownloads {
-                artifact: Some(LibraryArtifact {
-                    path: Some(path.to_string()),
-                    sha1: "dummy_sha1".to_string(),
-                    size: 128,
-                    url: format!("https://example.com/{path}"),
-                }),
-                classifiers: None,
-            }),
-            url: None,
-            sha1: None,
-            size: None,
-            natives: None,
-            rules: None,
-            extract: None,
-        }
+        let mut metadata = make_test_metadata(libraries);
+        metadata.id = "1.21.4".to_string();
+        metadata.assets = Some("19".to_string());
+        metadata.asset_index.id = "19".to_string();
+        metadata
     }
 
     fn test_java(arch: Option<Arch>) -> JavaInstallation {
-        JavaInstallation {
-            path: PathBuf::from("/mock/java/bin/java"),
-            info: JavaInfo {
-                version: "21.0.2".to_string(),
-                major_version: 21,
-                vendor: Some("Adoptium".to_string()),
-                is_64bit: true,
-                arch,
-            },
-            source: JavaSource::Discovered,
-        }
+        let mut java = mock_java_entry("/mock/java/bin/java", 21, "21.0.2", JavaSource::Discovered);
+        java.info.arch = arch;
+        java
     }
 
     #[test]
@@ -286,11 +238,7 @@ mod tests {
     async fn test_load_version_metadata_skip_integrity_check_reads_local_only() {
         let temp = TempDirGuard::create_in_temp("pipeline_load_metadata")
             .expect("failed to create temp test dir");
-        let dirs = LauncherDirs::with_paths(
-            temp.path().join("config"),
-            temp.path().join("data"),
-            temp.path().join("cache"),
-        );
+        let dirs = mock_dirs_in(temp.path());
         let mut instance = Instance::new("inst-1", "Inst 1", "1.21.4", &dirs.versions_dir())
             .expect("instance should construct");
         instance.config.skip_integrity_check = true;
@@ -318,7 +266,7 @@ mod tests {
 
     #[test]
     fn test_apply_java_native_patch_none_and_aarch64() {
-        let lwjgl_lib = linux_native_library(
+        let lwjgl_lib = make_modern_linux_native(
             "org.lwjgl:lwjgl:3.3.1:natives-linux",
             "org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1-natives-linux.jar",
         );
@@ -350,11 +298,7 @@ mod tests {
     async fn test_plan_asset_sync_skip_integrity_check_local_and_missing() {
         let temp = TempDirGuard::create_in_temp("pipeline_plan_asset_sync")
             .expect("failed to create temp test dir");
-        let dirs = LauncherDirs::with_paths(
-            temp.path().join("config"),
-            temp.path().join("data"),
-            temp.path().join("cache"),
-        );
+        let dirs = mock_dirs_in(temp.path());
         let mut instance = Instance::new("inst-assets", "Assets", "1.21.4", &dirs.versions_dir())
             .expect("instance should construct");
         instance.config.skip_integrity_check = true;
@@ -414,11 +358,7 @@ mod tests {
     fn test_prepare_runtime_sync_language_and_freetype_warning() {
         let temp = TempDirGuard::create_in_temp("pipeline_prepare_runtime")
             .expect("failed to create temp test dir");
-        let dirs = LauncherDirs::with_paths(
-            temp.path().join("config"),
-            temp.path().join("data"),
-            temp.path().join("cache"),
-        );
+        let dirs = mock_dirs_in(temp.path());
 
         let mut objects = HashMap::new();
         objects.insert(
@@ -443,16 +383,9 @@ mod tests {
                 .expect("native jar should have parent dir"),
         )
         .expect("create native library parent dir");
-        {
-            let file = fs::File::create(&native_jar_path).expect("create native jar");
-            let mut zip = zip::ZipWriter::new(file);
-            zip.start_file("libfreetype.so", zip::write::SimpleFileOptions::default())
-                .expect("start zip entry");
-            std::io::Write::write_all(&mut zip, b"dummy native").expect("write zip entry");
-            zip.finish().expect("finish native jar");
-        }
+        create_test_zip(&native_jar_path, &[("libfreetype.so", b"dummy native")]);
 
-        let vulnerable_meta = test_metadata(vec![linux_native_library(
+        let vulnerable_meta = test_metadata(vec![make_modern_linux_native(
             "org.lwjgl:lwjgl-freetype:3.3.3:natives-linux",
             native_rel_path,
         )]);

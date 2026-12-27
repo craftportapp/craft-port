@@ -43,17 +43,11 @@ pub async fn run(ctx: &CliContext) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use craftport_core::{LauncherConfig, LauncherDirs};
-    use std::path::PathBuf;
+    use craftport_core::{LauncherConfig, test_util::mock_dirs};
 
     #[tokio::test]
     async fn test_interactive_run_rejects_non_interactive_context() {
-        let dirs = LauncherDirs::with_paths(
-            PathBuf::from("/mock/config"),
-            PathBuf::from("/mock/data"),
-            PathBuf::from("/mock/cache"),
-        );
-        let ctx = CliContext::new(dirs, LauncherConfig::default(), true);
+        let ctx = CliContext::new(mock_dirs(), LauncherConfig::default(), true);
 
         let err = run(&ctx)
             .await

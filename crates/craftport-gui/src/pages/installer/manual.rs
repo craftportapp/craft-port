@@ -1086,51 +1086,32 @@ impl Component for ManualPage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use craftport_minecraft::ManualDownloadReason;
+    use craftport_common::test_util::run_in_gtk_subprocess;
+    use craftport_minecraft::test_util::sample_manual_entry;
 
     fn sample_manual_file(project_id: u64, file_id: u64, required: bool) -> ManualModpackFile {
+        let file_name = format!("mod-{project_id}.jar");
         ManualModpackFile {
-            project_id,
-            file_id,
             project_name: Some(format!("Mod {project_id}")),
-            file_name: Some(format!("mod-{project_id}.jar")),
-            target_dir: "mods".to_string(),
-            page_url: format!("https://www.curseforge.com/projects/{project_id}/files/{file_id}"),
             required,
-            reason: ManualDownloadReason::DistributionDisabled,
-            file_length: Some(1024),
-            sha1: Some("deadbeef".to_string()),
-            md5: None,
+            ..sample_manual_entry(
+                project_id,
+                file_id,
+                Some(&file_name),
+                "mods",
+                Some(1024),
+                Some("deadbeef".to_string()),
+                None,
+            )
         }
     }
 
     #[test]
     fn test_manual_page_helpers() {
-        if std::env::var_os("CRAFTPORT_MANUAL_GTK_TEST_CHILD").is_none() {
-            let _gtk_lock = craftport_common::test_util::GTK_LOCK.lock();
-            let exe = std::env::current_exe().expect("failed to resolve current test executable");
-            let output = std::process::Command::new(exe)
-                .env("CRAFTPORT_MANUAL_GTK_TEST_CHILD", "1")
-                .args([
-                    "--exact",
-                    "pages::installer::manual::tests::test_manual_page_helpers",
-                    "--test-threads=1",
-                    "--nocapture",
-                ])
-                .output()
-                .expect("failed to spawn isolated GTK test subprocess");
-
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            assert!(
-                output.status.success(),
-                "isolated GTK test subprocess failed (status: {:?}):\nstdout:\n{stdout}\nstderr:\n{stderr}",
-                output.status,
-            );
-            assert!(
-                stdout.contains("1 passed;"),
-                "expected isolated subprocess to execute test_manual_page_helpers, got stdout:\n{stdout}",
-            );
+        if run_in_gtk_subprocess(
+            "pages::installer::manual::tests::test_manual_page_helpers",
+            "CRAFTPORT_MANUAL_GTK_TEST_CHILD",
+        ) {
             return;
         }
 
