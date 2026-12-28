@@ -3,8 +3,17 @@
 
 use std::{io::Write, time::Duration};
 
+use comfy_table::{Cell, ContentArrangement, Table, presets};
+use craftport_core::ModLoader;
 use indicatif::{ProgressBar, ProgressStyle};
 use owo_colors::{OwoColorize, Stream, Style};
+
+const STYLE_TITLE: Style = Style::new().cyan().bold();
+const STYLE_SECTION: Style = Style::new().green().bold();
+const STYLE_OK: Style = Style::new().green().bold();
+const STYLE_WARN: Style = Style::new().yellow().bold();
+const STYLE_ERR: Style = Style::new().red().bold();
+const STYLE_TAG: Style = Style::new().magenta(); // color5 is the tertiary color in many terminal color schemes
 
 /// Braille dots, pretty cool.
 pub fn spinner_style() -> ProgressStyle {
@@ -49,21 +58,43 @@ pub fn format_kv(label: &str, value: &str, detail: Option<&str>) -> String {
 pub fn format_ok(msg: &str) -> String {
     format!(
         "{} {msg}",
-        "✓".if_supports_color(Stream::Stderr, |t| t.style(Style::new().green().bold()))
+        "✓".if_supports_color(Stream::Stderr, |t| t.style(STYLE_OK))
     )
 }
 pub fn format_warn(msg: &str) -> String {
     format!(
         "{} {msg}",
-        "▲".if_supports_color(Stream::Stderr, |t| t.style(Style::new().yellow().bold()))
+        "▲".if_supports_color(Stream::Stderr, |t| t.style(STYLE_WARN))
     )
 }
 
 pub fn format_err(msg: &str) -> String {
     format!(
         "{} {msg}",
-        "✗".if_supports_color(Stream::Stderr, |t| t.style(Style::new().red().bold()))
+        "✗".if_supports_color(Stream::Stderr, |t| t.style(STYLE_ERR))
     )
+}
+
+pub fn format_title(text: &str) -> String {
+    text.if_supports_color(Stream::Stderr, |t| t.style(STYLE_TITLE))
+        .to_string()
+}
+
+pub fn format_section(text: &str) -> String {
+    text.if_supports_color(Stream::Stderr, |t| t.style(STYLE_SECTION))
+        .to_string()
+}
+
+pub fn format_active_badge(text: &str) -> String {
+    format!("({text})")
+        .if_supports_color(Stream::Stderr, |t| t.style(STYLE_OK))
+        .to_string()
+}
+
+pub fn format_tag_badge(text: &str) -> String {
+    format!("({text})")
+        .if_supports_color(Stream::Stderr, |t| t.style(STYLE_TAG))
+        .to_string()
 }
 
 pub fn write_stdout(text: &str) -> anyhow::Result<()> {
@@ -88,6 +119,61 @@ pub fn print_error(json: bool, msg: &str) {
     } else {
         write_stderr(&format_err(msg));
     }
+}
+
+pub fn new_table() -> Table {
+    let mut table = Table::new();
+    table
+        .load_style(presets::UTF8_BORDERS_ONLY.with_rounded_corners())
+        .set_content_arrangement(ContentArrangement::Dynamic);
+    if console::colors_enabled() {
+        table.enforce_styling();
+    }
+    table
+}
+
+pub fn table_header(text: &str) -> Cell {
+    let cell = Cell::new(text);
+    if console::colors_enabled() {
+        cell.fg(comfy_table::Color::Cyan)
+            .add_attribute(comfy_table::Attribute::Bold)
+    } else {
+        cell
+    }
+}
+
+pub fn table_active_marker(active: bool) -> Cell {
+    let cell = Cell::new(if active { "*" } else { "" });
+    if active && console::colors_enabled() {
+        cell.fg(comfy_table::Color::Green)
+            .add_attribute(comfy_table::Attribute::Bold)
+    } else {
+        cell
+    }
+}
+
+pub fn table_cell(text: &str, emphasize: bool) -> Cell {
+    let cell = Cell::new(text);
+    if emphasize && console::colors_enabled() {
+        cell.add_attribute(comfy_table::Attribute::Bold)
+    } else {
+        cell
+    }
+}
+
+pub fn table_loader_cell(loader: ModLoader) -> Cell {
+    let cell = Cell::new(loader.label());
+    if !console::colors_enabled() {
+        return cell;
+    }
+    let color = match loader {
+        ModLoader::Vanilla => comfy_table::Color::DarkGrey,
+        ModLoader::Fabric => comfy_table::Color::Green,
+        ModLoader::Forge => comfy_table::Color::Yellow,
+        ModLoader::NeoForge => comfy_table::Color::Red,
+        ModLoader::Quilt => comfy_table::Color::Magenta,
+    };
+    cell.fg(color)
 }
 
 #[cfg(test)]

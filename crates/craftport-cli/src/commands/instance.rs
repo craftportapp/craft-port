@@ -4,13 +4,11 @@
 use std::path::PathBuf;
 
 use anyhow::bail;
-use comfy_table::{Attribute, Cell, Color, ContentArrangement, Table, presets};
 use craftport_core::{
     CoreError, Instance, InstanceConfig, InstanceManager, ModLoader, manual, mods,
 };
 use craftport_i18n::{LocalizedResultExt, t};
 use craftport_minecraft::VersionType;
-use owo_colors::{OwoColorize, Stream, Style};
 use serde::Serialize;
 
 use crate::{
@@ -19,6 +17,7 @@ use crate::{
         PathKind, RenameArgs,
     },
     commands::CliContext,
+    ui::{self, format_section, new_table, table_header},
 };
 
 pub(crate) fn resolve_instance(
@@ -362,29 +361,23 @@ fn print_instance_info(ctx: &CliContext, output: &InfoOutput) -> anyhow::Result<
     let cfg = &output.config;
     let global = &ctx.config;
 
-    let mut title = format!(
-        "{}",
-        cfg.name
-            .if_supports_color(Stream::Stderr, |t| t.style(Style::new().cyan().bold()))
-    );
+    let mut title = ui::format_title(&cfg.name);
+
     if output.active {
-        let badge = format!("({})", t!("cli-instance-badge-active", "active"));
         title.push(' ');
-        title.push_str(
-            &badge
-                .if_supports_color(Stream::Stderr, |t| t.style(Style::new().green().bold()))
-                .to_string(),
-        );
+        title.push_str(&ui::format_active_badge(&t!(
+            "cli-instance-badge-active",
+            "active"
+        )));
     }
     if cfg.is_modpack {
-        let badge = format!("({})", t!("cli-instance-badge-modpack", "modpack"));
         title.push(' ');
-        title.push_str(
-            &badge
-                .if_supports_color(Stream::Stderr, |t| t.magenta())
-                .to_string(),
-        );
+        title.push_str(&ui::format_tag_badge(&t!(
+            "cli-instance-badge-modpack",
+            "modpack"
+        )));
     }
+
     ctx.write_stderr(&title);
 
     // Overview
@@ -440,11 +433,10 @@ fn print_instance_info(ctx: &CliContext, output: &InfoOutput) -> anyhow::Result<
 
     // Settings section
     ctx.write_stderr("");
-    ctx.write_stderr(
-        &t!("cli-instance-section-settings", "Settings")
-            .if_supports_color(Stream::Stderr, |t| t.style(Style::new().green().bold()))
-            .to_string(),
-    );
+    ctx.write_stderr(&format_section(&t!(
+        "cli-instance-section-settings",
+        "Settings"
+    )));
 
     let custom = cfg.custom_settings;
     let source_tag = |overridden: bool| {
@@ -640,60 +632,23 @@ pub fn run_list(ctx: &CliContext, args: &ListArgs) -> anyhow::Result<()> {
             return Ok(());
         }
 
-        let use_color = console::colors_enabled();
-        let mut table = Table::new();
-        table
-            .load_style(presets::UTF8_FULL_CONDENSED)
-            .set_content_arrangement(ContentArrangement::Dynamic);
-        if use_color {
-            table.enforce_styling();
-        }
-
-        let header = |text: &str| {
-            let cell = Cell::new(text);
-            if use_color {
-                cell.fg(Color::Cyan).add_attribute(Attribute::Bold)
-            } else {
-                cell
-            }
-        };
+        let mut table = new_table();
 
         table.set_header([
-            Cell::new(""),
-            header(&t!("cli-instance-col-name", "Name")),
-            header(&t!("cli-instance-col-id", "ID")),
-            header(&t!("cli-instance-col-version", "Version")),
-            header(&t!("cli-instance-col-loader", "Loader")),
+            ui::table_cell("", false),
+            table_header(&t!("cli-instance-col-name", "Name")),
+            table_header(&t!("cli-instance-col-id", "ID")),
+            table_header(&t!("cli-instance-col-version", "Version")),
+            table_header(&t!("cli-instance-col-loader", "Loader")),
         ]);
 
         for item in &items {
-            let mut star = Cell::new(if item.active { "*" } else { "" });
-            let mut id_cell = Cell::new(&item.id);
-            let mut name_cell = Cell::new(&item.name);
-            let mut loader_cell = Cell::new(item.mod_loader.label());
-
-            if use_color {
-                if item.active {
-                    star = star.fg(Color::Green).add_attribute(Attribute::Bold);
-                    id_cell = id_cell.add_attribute(Attribute::Bold);
-                    name_cell = name_cell.add_attribute(Attribute::Bold);
-                }
-                let loader_color = match item.mod_loader {
-                    ModLoader::Vanilla => Color::DarkGrey,
-                    ModLoader::Fabric => Color::Green,
-                    ModLoader::Forge => Color::Yellow,
-                    ModLoader::NeoForge => Color::Red,
-                    ModLoader::Quilt => Color::Magenta,
-                };
-                loader_cell = loader_cell.fg(loader_color);
-            }
-
             table.add_row([
-                star,
-                name_cell,
-                id_cell,
-                Cell::new(&item.game_version),
-                loader_cell,
+                ui::table_active_marker(item.active),
+                ui::table_cell(&item.name, item.active),
+                ui::table_cell(&item.id, item.active),
+                ui::table_cell(&item.game_version, false),
+                ui::table_loader_cell(item.mod_loader),
             ]);
         }
 
