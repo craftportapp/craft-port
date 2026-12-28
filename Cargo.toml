@@ -94,8 +94,15 @@ owo-colors = { version = "4", features = ["supports-colors"] }
 console = "0.16"
 
 [profile.release]
+opt-level = "s"
+panic = "abort"
 lto = "thin"
 strip = true
+
+[profile.dist]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
 
 # Greedy Rust is endlessly eating up my hard drive.
 [profile.dev]
