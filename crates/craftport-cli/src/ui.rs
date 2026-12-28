@@ -126,7 +126,7 @@ pub fn new_table() -> Table {
     table
         .load_style(presets::UTF8_BORDERS_ONLY.with_rounded_corners())
         .set_content_arrangement(ContentArrangement::Dynamic);
-    if console::colors_enabled() {
+    if console::colors_enabled_stderr() {
         table.enforce_styling();
     }
     table
@@ -134,7 +134,7 @@ pub fn new_table() -> Table {
 
 pub fn table_header(text: &str) -> Cell {
     let cell = Cell::new(text);
-    if console::colors_enabled() {
+    if console::colors_enabled_stderr() {
         cell.fg(comfy_table::Color::Cyan)
             .add_attribute(comfy_table::Attribute::Bold)
     } else {
@@ -144,7 +144,7 @@ pub fn table_header(text: &str) -> Cell {
 
 pub fn table_active_marker(active: bool) -> Cell {
     let cell = Cell::new(if active { "*" } else { "" });
-    if active && console::colors_enabled() {
+    if active && console::colors_enabled_stderr() {
         cell.fg(comfy_table::Color::Green)
             .add_attribute(comfy_table::Attribute::Bold)
     } else {
@@ -154,7 +154,7 @@ pub fn table_active_marker(active: bool) -> Cell {
 
 pub fn table_cell(text: &str, emphasize: bool) -> Cell {
     let cell = Cell::new(text);
-    if emphasize && console::colors_enabled() {
+    if emphasize && console::colors_enabled_stderr() {
         cell.add_attribute(comfy_table::Attribute::Bold)
     } else {
         cell
@@ -163,7 +163,7 @@ pub fn table_cell(text: &str, emphasize: bool) -> Cell {
 
 pub fn table_loader_cell(loader: ModLoader) -> Cell {
     let cell = Cell::new(loader.label());
-    if !console::colors_enabled() {
+    if !console::colors_enabled_stderr() {
         return cell;
     }
     let color = match loader {

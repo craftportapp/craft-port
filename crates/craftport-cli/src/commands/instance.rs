@@ -457,8 +457,7 @@ fn print_instance_info(ctx: &CliContext, output: &InfoOutput) -> anyhow::Result<
         None,
     );
 
-    let java_overridden = custom && cfg.java.is_some();
-    let eff_java = if java_overridden {
+    let eff_java = if custom {
         cfg.java.as_ref()
     } else {
         global.default_java.as_ref()
@@ -470,7 +469,7 @@ fn print_instance_info(ctx: &CliContext, output: &InfoOutput) -> anyhow::Result<
     ctx.print_kv(
         &t!("cli-instance-label-java", "Java"),
         &java_val,
-        Some(&source_tag(java_overridden)),
+        Some(&source_tag(custom)),
     );
 
     let auto_mem_overridden = custom && cfg.auto_memory.is_some();
@@ -652,7 +651,8 @@ pub fn run_list(ctx: &CliContext, args: &ListArgs) -> anyhow::Result<()> {
             ]);
         }
 
-        ctx.write_stdout(&table.to_string())
+        ctx.write_stderr(&table.to_string());
+        Ok(())
     })
 }
 

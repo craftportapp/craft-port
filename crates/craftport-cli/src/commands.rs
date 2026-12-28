@@ -1,6 +1,10 @@
 // SPDX-FileCopyrightText: 2026 The Craft Port Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+//! Do not apply colors directly in individual commands; handle I/O through `ctx`
+//! or use the components in the `ui` module instead.
+//! Do not print errors directly in commands; propagate them upward via error handling.
+
 use std::{
     io::IsTerminal,
     sync::atomic::{AtomicBool, Ordering},
