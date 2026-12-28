@@ -179,4 +179,98 @@ mod tests {
         assert!(helper_ctx.json);
         assert!(!helper_ctx.has_intro());
     }
+
+    #[test]
+    fn test_cli_context_prompt_close_and_json_mode_helpers() {
+        const ENV_VAR: &str = "CRAFTPORT_CLI_CTX_HELPERS_TEST_MODE";
+        match std::env::var(ENV_VAR).ok().as_deref() {
+            Some("json") => {
+                let ctx = CliContext::new(mock_dirs(), LauncherConfig::default(), true, true);
+
+                let pb = ctx.spinner("Hidden spinner");
+                assert!(pb.is_hidden(), "spinner must be hidden in JSON mode");
+                pb.finish_and_clear();
+
+                // Human stderr helpers must stay silent in JSON mode.
+                ctx.print_kv("Key", "Value", Some("detail"));
+                ctx.print_ok("OK message");
+                ctx.print_warn("Warning message");
+                ctx.write_stderr("Direct stderr message");
+
+                let payload = serde_json::json!({ "ok": true, "count": 2 });
+                let mut human_called = false;
+                ctx.output(&payload, || {
+                    human_called = true;
+                    Ok(())
+                })
+                .expect("JSON output should succeed");
+                assert!(!human_called, "human closure must not run in JSON mode");
+                return;
+            }
+            Some("human") => {
+                let ctx = CliContext::new(mock_dirs(), LauncherConfig::default(), true, false);
+                ctx.mark_prompt_open();
+                assert!(ctx.has_intro());
+                ctx.close_prompt();
+                assert!(!ctx.has_intro());
+
+                ctx.mark_prompt_open();
+                let pb = ctx.spinner("Working...");
+                assert!(
+                    !ctx.has_intro(),
+                    "spinner in human mode should close any open prompt"
+                );
+                pb.finish_and_clear();
+
+                let payload = serde_json::json!({ "ignored": true });
+                let mut human_called = false;
+                ctx.output(&payload, || {
+                    human_called = true;
+                    ctx.print_ok("Human output marker");
+                    Ok(())
+                })
+                .expect("human output should succeed");
+                assert!(human_called, "human closure must run in non-JSON mode");
+                return;
+            }
+            Some(other) => panic!("unexpected {ENV_VAR} value: {other}"),
+            None => {}
+        }
+
+        let json_out = craftport_common::test_util::run_in_isolated_subprocess_with_env(
+            "commands::tests::test_cli_context_prompt_close_and_json_mode_helpers",
+            ENV_VAR,
+            &[(ENV_VAR, "json")],
+            &[],
+        )
+        .expect("parent should receive subprocess output");
+        let json_stderr = String::from_utf8_lossy(&json_out.stderr);
+        assert!(
+            json_stderr.trim().is_empty(),
+            "JSON mode helpers should not write to stderr, got:\n{json_stderr}"
+        );
+        let json_stdout = String::from_utf8_lossy(&json_out.stdout);
+        assert!(
+            json_stdout.contains("\"ok\": true") && json_stdout.contains("\"count\": 2"),
+            "expected pretty JSON on stdout, got:\n{json_stdout}"
+        );
+
+        let human_out = craftport_common::test_util::run_in_isolated_subprocess_with_env(
+            "commands::tests::test_cli_context_prompt_close_and_json_mode_helpers",
+            ENV_VAR,
+            &[(ENV_VAR, "human")],
+            &[],
+        )
+        .expect("parent should receive subprocess output");
+        let human_stderr = String::from_utf8_lossy(&human_out.stderr);
+        assert!(
+            human_stderr.contains("Human output marker"),
+            "expected human output on stderr, got:\n{human_stderr}"
+        );
+        let human_stdout = String::from_utf8_lossy(&human_out.stdout);
+        assert!(
+            !human_stdout.contains("\"ignored\""),
+            "human mode should not emit JSON payload to stdout, got:\n{human_stdout}"
+        );
+    }
 }

@@ -215,4 +215,129 @@ mod tests {
         assert_eq!(pb.message(), "Loading...");
         pb.finish_and_clear();
     }
+
+    #[test]
+    fn test_format_title_section_and_badges() {
+        assert!(format_title("Survival").contains("Survival"));
+        assert!(format_section("Settings").contains("Settings"));
+
+        let active = format_active_badge("active");
+        assert!(active.contains("(active)"), "got: {active:?}");
+
+        let tag = format_tag_badge("modpack");
+        assert!(tag.contains("(modpack)"), "got: {tag:?}");
+    }
+
+    #[test]
+    fn test_print_error_json_and_plain_modes() {
+        const ENV_VAR: &str = "CRAFTPORT_CLI_UI_PRINT_ERROR_TEST_MODE";
+        match std::env::var(ENV_VAR).ok().as_deref() {
+            Some("json") => {
+                print_error(true, "Something \"quoted\" failed");
+                return;
+            }
+            Some("plain") => {
+                crate::cli::ColorChoice::Never.apply();
+                print_error(false, "Plain failure");
+                return;
+            }
+            Some(other) => panic!("unexpected {ENV_VAR} value: {other}"),
+            None => {}
+        }
+
+        let json_out = craftport_common::test_util::run_in_isolated_subprocess_with_env(
+            "ui::tests::test_print_error_json_and_plain_modes",
+            ENV_VAR,
+            &[(ENV_VAR, "json")],
+            &[],
+        )
+        .expect("parent should receive subprocess output");
+        let json_stderr = String::from_utf8_lossy(&json_out.stderr);
+        let parsed: serde_json::Value = serde_json::from_str(json_stderr.trim())
+            .unwrap_or_else(|err| panic!("expected JSON error on stderr: {err}\n{json_stderr}"));
+        assert_eq!(parsed["error"], "Something \"quoted\" failed");
+
+        let plain_out = craftport_common::test_util::run_in_isolated_subprocess_with_env(
+            "ui::tests::test_print_error_json_and_plain_modes",
+            ENV_VAR,
+            &[(ENV_VAR, "plain")],
+            &[],
+        )
+        .expect("parent should receive subprocess output");
+        let plain_stderr = String::from_utf8_lossy(&plain_out.stderr);
+        assert!(
+            plain_stderr.contains('✗') && plain_stderr.contains("Plain failure"),
+            "expected formatted error on stderr, got:\n{plain_stderr}"
+        );
+        assert!(
+            !plain_stderr.contains('\x1b'),
+            "ColorChoice::Never should not emit ANSI codes, got:\n{plain_stderr}"
+        );
+    }
+
+    #[test]
+    fn test_table_helpers_respect_stderr_color_choice() {
+        const ENV_VAR: &str = "CRAFTPORT_CLI_UI_TABLE_COLOR_TEST_MODE";
+        match std::env::var(ENV_VAR).ok().as_deref() {
+            Some("always") | Some("never") => {
+                let expect_ansi = std::env::var(ENV_VAR).ok().as_deref() == Some("always");
+                if expect_ansi {
+                    crate::cli::ColorChoice::Always.apply();
+                } else {
+                    crate::cli::ColorChoice::Never.apply();
+                }
+
+                let mut table = new_table();
+                table.set_header([
+                    table_cell("", false),
+                    table_header("Name"),
+                    table_header("Loader"),
+                ]);
+                for (idx, loader) in [
+                    ModLoader::Vanilla,
+                    ModLoader::Fabric,
+                    ModLoader::Forge,
+                    ModLoader::NeoForge,
+                    ModLoader::Quilt,
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let active = idx == 0;
+                    table.add_row([
+                        table_active_marker(active),
+                        table_cell(&format!("inst-{idx}"), active),
+                        table_loader_cell(loader),
+                    ]);
+                }
+
+                let rendered = table.to_string();
+                assert!(rendered.contains("Name") && rendered.contains("Loader"));
+                assert!(rendered.contains('*'));
+                for label in ["Vanilla", "Fabric", "Forge", "NeoForge", "Quilt"] {
+                    assert!(rendered.contains(label), "missing loader label {label}");
+                }
+                assert_eq!(
+                    rendered.contains("\x1b["),
+                    expect_ansi,
+                    "unexpected ANSI presence (expected={expect_ansi}):\n{rendered}"
+                );
+                return;
+            }
+            Some(other) => panic!("unexpected {ENV_VAR} value: {other}"),
+            None => {}
+        }
+
+        for (mode, extra_env) in [
+            ("always", ("NO_COLOR", "1")),
+            ("never", ("CLICOLOR_FORCE", "1")),
+        ] {
+            craftport_common::test_util::run_in_isolated_subprocess_with_env(
+                "ui::tests::test_table_helpers_respect_stderr_color_choice",
+                ENV_VAR,
+                &[(ENV_VAR, mode), extra_env],
+                &["NO_COLOR", "CLICOLOR", "CLICOLOR_FORCE", "FORCE_COLOR"],
+            );
+        }
+    }
 }

@@ -666,3 +666,896 @@ pub async fn run(ctx: &CliContext, args: &InstanceArgs) -> anyhow::Result<()> {
         InstanceCommand::Active(args) => run_active(ctx, args),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cli::{ColorChoice, SortByChoice, SortOrderChoice};
+    use craftport_common::{
+        Language,
+        fs::TempDirGuard,
+        test_util::{strip_bidi_isolates, write_bytes},
+    };
+    use craftport_core::{
+        InstancesSortBy, LauncherConfig, SortOrder,
+        test_util::{mock_dirs_in, save_test_instance},
+    };
+    use craftport_i18n::apply_language;
+    use craftport_minecraft::{ManualDownloadReason, ManualModpackFile};
+
+    fn ctx_in(temp: &TempDirGuard, config: LauncherConfig, json: bool) -> CliContext {
+        CliContext::new(mock_dirs_in(temp.path()), config, true, json)
+    }
+
+    fn extract_test_stdout<'a>(raw: &'a str, test_name: &str) -> &'a str {
+        let start_marker = format!("test {test_name} ... ");
+        let after_start = raw
+            .split_once(&start_marker)
+            .map(|(_, rest)| rest)
+            .unwrap_or_else(|| panic!("missing start marker '{start_marker}' in:\n{raw}"));
+        let before_result = after_start
+            .split_once("\ntest result:")
+            .map(|(body, _)| body)
+            .unwrap_or_else(|| panic!("missing test result marker in:\n{raw}"));
+        before_result
+            .strip_suffix("ok\n")
+            .or_else(|| before_result.strip_suffix("ok\r\n"))
+            .unwrap_or_else(|| panic!("missing trailing 'ok' in:\n{before_result}"))
+    }
+
+    #[test]
+    fn test_run_path_all_kinds_ensure_and_json() {
+        const ENV_VAR: &str = "CRAFTPORT_CLI_INSTANCE_PATH_TEST_MODE";
+        const TEST_NAME: &str =
+            "commands::instance::tests::test_run_path_all_kinds_ensure_and_json";
+
+        match std::env::var(ENV_VAR).ok().as_deref() {
+            Some("json_mods") => {
+                let temp = TempDirGuard::create_in_temp("cli_inst_path_json")
+                    .expect("failed to create tempdir");
+                let ctx = ctx_in(&temp, LauncherConfig::default(), true);
+                let inst = save_test_instance("alpha", "Alpha", "1.21.4", &ctx.dirs.versions_dir());
+                assert!(!inst.mods_dir().exists());
+
+                run_path(
+                    &ctx,
+                    &PathArgs {
+                        instance: Some("alpha".to_string()),
+                        kind: PathKind::Mods,
+                        ensure: true,
+                    },
+                )
+                .expect("run_path --ensure should succeed");
+                assert!(inst.mods_dir().is_dir());
+                return;
+            }
+            Some("human_config") => {
+                let temp = TempDirGuard::create_in_temp("cli_inst_path_human")
+                    .expect("failed to create tempdir");
+                let ctx = ctx_in(&temp, LauncherConfig::default(), false);
+                let inst = save_test_instance("alpha", "Alpha", "1.21.4", &ctx.dirs.versions_dir());
+
+                run_path(
+                    &ctx,
+                    &PathArgs {
+                        instance: Some("alpha".to_string()),
+                        kind: PathKind::Config,
+                        ensure: true,
+                    },
+                )
+                .expect("run_path config --ensure should succeed");
+                assert!(
+                    inst.config_file().is_file(),
+                    "--ensure on PathKind::Config must keep craftport.toml as a file"
+                );
+                return;
+            }
+            Some("all_kinds") => {
+                let temp = TempDirGuard::create_in_temp("cli_inst_path_kinds")
+                    .expect("failed to create tempdir");
+                let ctx = ctx_in(&temp, LauncherConfig::default(), true);
+                let inst = save_test_instance("alpha", "Alpha", "1.21.4", &ctx.dirs.versions_dir());
+
+                let dir_kinds = [
+                    (PathKind::Root, inst.game_dir().to_path_buf()),
+                    (PathKind::Saves, inst.saves_dir()),
+                    (PathKind::Mods, inst.mods_dir()),
+                    (PathKind::Resourcepacks, inst.resourcepacks_dir()),
+                    (PathKind::Shaderpacks, inst.shaderpacks_dir()),
+                    (PathKind::Schematics, inst.schematics_dir()),
+                    (PathKind::Screenshots, inst.screenshots_dir()),
+                    (PathKind::Logs, inst.logs_dir()),
+                    (PathKind::Natives, inst.natives_dir()),
+                ];
+
+                for (kind, expected_dir) in dir_kinds {
+                    run_path(
+                        &ctx,
+                        &PathArgs {
+                            instance: Some("alpha".to_string()),
+                            kind,
+                            ensure: false,
+                        },
+                    )
+                    .unwrap_or_else(|err| panic!("run_path({kind:?}, ensure=false) failed: {err}"));
+                    if kind != PathKind::Root {
+                        assert!(
+                            !expected_dir.exists(),
+                            "{kind:?} should not be created when ensure=false"
+                        );
+                    }
+
+                    run_path(
+                        &ctx,
+                        &PathArgs {
+                            instance: Some("alpha".to_string()),
+                            kind,
+                            ensure: true,
+                        },
+                    )
+                    .unwrap_or_else(|err| panic!("run_path({kind:?}, ensure=true) failed: {err}"));
+                    assert!(
+                        expected_dir.is_dir(),
+                        "{kind:?} directory should exist after ensure=true"
+                    );
+                }
+                return;
+            }
+            Some(other) => panic!("unexpected {ENV_VAR} value: {other}"),
+            None => {}
+        }
+
+        // Verify every PathKind with and without --ensure inside a subprocess to keep stdout clean.
+        craftport_common::test_util::run_in_isolated_subprocess_with_env(
+            TEST_NAME,
+            ENV_VAR,
+            &[(ENV_VAR, "all_kinds")],
+            &[],
+        );
+
+        let json_out = craftport_common::test_util::run_in_isolated_subprocess_with_env(
+            TEST_NAME,
+            ENV_VAR,
+            &[(ENV_VAR, "json_mods")],
+            &[],
+        )
+        .expect("parent should receive subprocess output");
+        let json_stdout = String::from_utf8_lossy(&json_out.stdout);
+        let body = extract_test_stdout(&json_stdout, TEST_NAME);
+        let parsed: serde_json::Value = serde_json::from_str(body.trim())
+            .unwrap_or_else(|err| panic!("expected JSON on stdout: {err}\n{body}"));
+        assert_eq!(parsed["id"], "alpha");
+        assert_eq!(parsed["kind"], "mods");
+        assert!(
+            parsed["path"]
+                .as_str()
+                .is_some_and(|p| p.ends_with("/alpha/mods") || p.ends_with("\\alpha\\mods")),
+            "unexpected path JSON: {parsed}"
+        );
+        assert!(String::from_utf8_lossy(&json_out.stderr).trim().is_empty());
+
+        let human_out = craftport_common::test_util::run_in_isolated_subprocess_with_env(
+            TEST_NAME,
+            ENV_VAR,
+            &[(ENV_VAR, "human_config")],
+            &[],
+        )
+        .expect("parent should receive subprocess output");
+        let human_stdout = String::from_utf8_lossy(&human_out.stdout);
+        let path_line = extract_test_stdout(&human_stdout, TEST_NAME).trim();
+        assert!(
+            path_line.ends_with("craftport.toml"),
+            "expected config file path on stdout, got: {path_line:?}"
+        );
+        assert!(String::from_utf8_lossy(&human_out.stderr).trim().is_empty());
+    }
+
+    #[test]
+    fn test_run_active_get_set_and_json() {
+        const ENV_VAR: &str = "CRAFTPORT_CLI_INSTANCE_ACTIVE_TEST_MODE";
+        const TEST_NAME: &str = "commands::instance::tests::test_run_active_get_set_and_json";
+
+        match std::env::var(ENV_VAR).ok().as_deref() {
+            Some("none_json") => {
+                let temp = TempDirGuard::create_in_temp("cli_inst_active_none_json")
+                    .expect("failed to create tempdir");
+                let ctx = ctx_in(&temp, LauncherConfig::default(), true);
+                run_active(&ctx, &ActiveArgs { instance: None })
+                    .expect("run_active with no instances should succeed");
+                return;
+            }
+            Some("none_human") => {
+                apply_language(Language::English);
+                ColorChoice::Never.apply();
+                let temp = TempDirGuard::create_in_temp("cli_inst_active_none_human")
+                    .expect("failed to create tempdir");
+                let ctx = ctx_in(&temp, LauncherConfig::default(), false);
+                run_active(&ctx, &ActiveArgs { instance: None })
+                    .expect("run_active with no active instance should succeed");
+                return;
+            }
+            Some("set_json") => {
+                let temp = TempDirGuard::create_in_temp("cli_inst_active_set_json")
+                    .expect("failed to create tempdir");
+                let ctx = ctx_in(&temp, LauncherConfig::default(), true);
+                save_test_instance("alpha", "Alpha Pack", "1.21.4", &ctx.dirs.versions_dir());
+                save_test_instance("beta", "Beta Pack", "1.20.1", &ctx.dirs.versions_dir());
+
+                run_active(
+                    &ctx,
+                    &ActiveArgs {
+                        instance: Some("beta pack".to_string()),
+                    },
+                )
+                .expect("setting active instance by name should succeed");
+
+                let reloaded =
+                    InstanceManager::load(ctx.dirs.versions_dir(), ctx.dirs.config_dir().into())
+                        .expect("should reload manager");
+                assert_eq!(reloaded.config.active_id.as_deref(), Some("beta"));
+                return;
+            }
+            Some("get_json") => {
+                let temp = TempDirGuard::create_in_temp("cli_inst_active_get_json")
+                    .expect("failed to create tempdir");
+                let ctx = ctx_in(&temp, LauncherConfig::default(), true);
+                save_test_instance("alpha", "Alpha Pack", "1.21.4", &ctx.dirs.versions_dir());
+                let mut mgr =
+                    InstanceManager::load(ctx.dirs.versions_dir(), ctx.dirs.config_dir().into())
+                        .expect("should load manager");
+                mgr.set_active_instance("alpha")
+                    .expect("should set active instance");
+                mgr.save().expect("should save manager");
+
+                run_active(&ctx, &ActiveArgs { instance: None })
+                    .expect("querying active instance should succeed");
+                return;
+            }
+            Some(other) => panic!("unexpected {ENV_VAR} value: {other}"),
+            None => {}
+        }
+
+        let none_json_out = craftport_common::test_util::run_in_isolated_subprocess_with_env(
+            TEST_NAME,
+            ENV_VAR,
+            &[(ENV_VAR, "none_json")],
+            &[],
+        )
+        .expect("parent should receive subprocess output");
+        let none_json_stdout = String::from_utf8_lossy(&none_json_out.stdout);
+        let parsed_none: serde_json::Value =
+            serde_json::from_str(extract_test_stdout(&none_json_stdout, TEST_NAME).trim())
+                .expect("expected valid JSON null");
+        assert!(parsed_none.is_null(), "expected null, got: {parsed_none}");
+
+        let none_human_out = craftport_common::test_util::run_in_isolated_subprocess_with_env(
+            TEST_NAME,
+            ENV_VAR,
+            &[(ENV_VAR, "none_human")],
+            &[],
+        )
+        .expect("parent should receive subprocess output");
+        let none_human_stderr = String::from_utf8_lossy(&none_human_out.stderr);
+        assert!(
+            none_human_stderr.contains("No active instance selected"),
+            "expected warning on stderr, got:\n{none_human_stderr}"
+        );
+        let none_human_stdout = String::from_utf8_lossy(&none_human_out.stdout);
+        assert!(
+            extract_test_stdout(&none_human_stdout, TEST_NAME)
+                .trim()
+                .is_empty()
+        );
+
+        let set_json_out = craftport_common::test_util::run_in_isolated_subprocess_with_env(
+            TEST_NAME,
+            ENV_VAR,
+            &[(ENV_VAR, "set_json")],
+            &[],
+        )
+        .expect("parent should receive subprocess output");
+        let set_stdout = String::from_utf8_lossy(&set_json_out.stdout);
+        let parsed_set: serde_json::Value =
+            serde_json::from_str(extract_test_stdout(&set_stdout, TEST_NAME).trim())
+                .expect("expected valid JSON object");
+        assert_eq!(parsed_set["id"], "beta");
+        assert_eq!(parsed_set["name"], "Beta Pack");
+
+        let get_json_out = craftport_common::test_util::run_in_isolated_subprocess_with_env(
+            TEST_NAME,
+            ENV_VAR,
+            &[(ENV_VAR, "get_json")],
+            &[],
+        )
+        .expect("parent should receive subprocess output");
+        let get_stdout = String::from_utf8_lossy(&get_json_out.stdout);
+        let parsed_get: serde_json::Value =
+            serde_json::from_str(extract_test_stdout(&get_stdout, TEST_NAME).trim())
+                .expect("expected valid JSON object");
+        assert_eq!(parsed_get["id"], "alpha");
+        assert_eq!(parsed_get["name"], "Alpha Pack");
+    }
+
+    #[test]
+    fn test_run_rename_trims_validates_and_persists() {
+        const ENV_VAR: &str = "CRAFTPORT_CLI_INSTANCE_RENAME_TEST_MODE";
+        const TEST_NAME: &str =
+            "commands::instance::tests::test_run_rename_trims_validates_and_persists";
+
+        if std::env::var(ENV_VAR).ok().as_deref() == Some("json") {
+            let temp = TempDirGuard::create_in_temp("cli_inst_rename_json")
+                .expect("failed to create tempdir");
+            let ctx = ctx_in(&temp, LauncherConfig::default(), true);
+            save_test_instance("alpha", "Old Name", "1.21.4", &ctx.dirs.versions_dir());
+
+            run_rename(
+                &ctx,
+                &RenameArgs {
+                    instance: "alpha".to_string(),
+                    name: "  Trimmed Name  ".to_string(),
+                },
+            )
+            .expect("rename should succeed");
+
+            let reloaded =
+                InstanceManager::load(ctx.dirs.versions_dir(), ctx.dirs.config_dir().into())
+                    .expect("should reload manager");
+            assert_eq!(
+                reloaded
+                    .instance("alpha")
+                    .expect("instance exists")
+                    .config
+                    .name,
+                "Trimmed Name"
+            );
+            return;
+        }
+
+        // Invalid names must fail without modifying persisted config.
+        let temp = TempDirGuard::create_in_temp("cli_inst_rename_invalid")
+            .expect("failed to create tempdir");
+        let ctx = ctx_in(&temp, LauncherConfig::default(), true);
+        save_test_instance("alpha", "Original", "1.21.4", &ctx.dirs.versions_dir());
+
+        for bad_name in ["   ", "Line\nBreak", "Tab\tChar"] {
+            let err = run_rename(
+                &ctx,
+                &RenameArgs {
+                    instance: "alpha".to_string(),
+                    name: bad_name.to_string(),
+                },
+            );
+            assert!(err.is_err(), "rename with {bad_name:?} should fail");
+        }
+
+        let reloaded = InstanceManager::load(ctx.dirs.versions_dir(), ctx.dirs.config_dir().into())
+            .expect("should reload manager");
+        assert_eq!(
+            reloaded
+                .instance("alpha")
+                .expect("instance exists")
+                .config
+                .name,
+            "Original"
+        );
+
+        let out = craftport_common::test_util::run_in_isolated_subprocess_with_env(
+            TEST_NAME,
+            ENV_VAR,
+            &[(ENV_VAR, "json")],
+            &[],
+        )
+        .expect("parent should receive subprocess output");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let parsed: serde_json::Value =
+            serde_json::from_str(extract_test_stdout(&stdout, TEST_NAME).trim())
+                .expect("expected valid JSON");
+        assert_eq!(parsed["id"], "alpha");
+        assert_eq!(parsed["old_name"], "Old Name");
+        assert_eq!(parsed["name"], "Trimmed Name");
+    }
+
+    #[test]
+    fn test_run_delete_requires_yes_and_updates_active() {
+        const ENV_VAR: &str = "CRAFTPORT_CLI_INSTANCE_DELETE_TEST_MODE";
+        const TEST_NAME: &str =
+            "commands::instance::tests::test_run_delete_requires_yes_and_updates_active";
+
+        if std::env::var(ENV_VAR).ok().as_deref() == Some("json") {
+            let temp = TempDirGuard::create_in_temp("cli_inst_delete_json")
+                .expect("failed to create tempdir");
+            let ctx = ctx_in(&temp, LauncherConfig::default(), true);
+            let alpha = save_test_instance("alpha", "Alpha", "1.21.4", &ctx.dirs.versions_dir());
+            let beta = save_test_instance("beta", "Beta", "1.20.1", &ctx.dirs.versions_dir());
+
+            let mut mgr =
+                InstanceManager::load(ctx.dirs.versions_dir(), ctx.dirs.config_dir().into())
+                    .expect("should load manager");
+            mgr.set_active_instance("alpha")
+                .expect("should set active instance");
+            mgr.save().expect("should save manager");
+
+            run_delete(
+                &ctx,
+                &DeleteArgs {
+                    instance: Some("alpha".to_string()),
+                    yes: true,
+                },
+            )
+            .expect("delete with --yes should succeed");
+
+            assert!(!alpha.game_dir().exists(), "deleted dir should be removed");
+            assert!(beta.game_dir().is_dir(), "remaining instance should remain");
+
+            let reloaded =
+                InstanceManager::load(ctx.dirs.versions_dir(), ctx.dirs.config_dir().into())
+                    .expect("should reload manager");
+            assert!(reloaded.instance("alpha").is_none());
+            assert_eq!(reloaded.config.active_id.as_deref(), Some("beta"));
+            return;
+        }
+
+        // Non-interactive delete without --yes must fail and keep files intact.
+        let temp = TempDirGuard::create_in_temp("cli_inst_delete_guard")
+            .expect("failed to create tempdir");
+        let ctx = ctx_in(&temp, LauncherConfig::default(), true);
+        let alpha = save_test_instance("alpha", "Alpha", "1.21.4", &ctx.dirs.versions_dir());
+
+        let err = run_delete(
+            &ctx,
+            &DeleteArgs {
+                instance: Some("alpha".to_string()),
+                yes: false,
+            },
+        );
+        assert!(
+            err.is_err(),
+            "non-interactive delete without --yes must fail"
+        );
+        assert!(
+            alpha.game_dir().is_dir(),
+            "instance directory must not be deleted when confirmation is missing"
+        );
+
+        let out = craftport_common::test_util::run_in_isolated_subprocess_with_env(
+            TEST_NAME,
+            ENV_VAR,
+            &[(ENV_VAR, "json")],
+            &[],
+        )
+        .expect("parent should receive subprocess output");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let parsed: serde_json::Value =
+            serde_json::from_str(extract_test_stdout(&stdout, TEST_NAME).trim())
+                .expect("expected valid JSON");
+        assert_eq!(parsed["deleted_id"], "alpha");
+        assert_eq!(parsed["deleted_name"], "Alpha");
+        assert_eq!(parsed["active_id"], "beta");
+    }
+
+    #[test]
+    fn test_collect_instance_stats_mods_saves_and_manual_downloads() {
+        let temp =
+            TempDirGuard::create_in_temp("cli_inst_stats").expect("failed to create tempdir");
+        let inst = save_test_instance("alpha", "Alpha", "1.21.4", temp.path());
+
+        // 2 enabled mods + 1 disabled mod + 1 unrelated non-mod file.
+        write_bytes(&inst.mods_dir().join("sodium.jar"), b"fake-jar-1");
+        write_bytes(&inst.mods_dir().join("lithium.jar"), b"fake-jar-2");
+        write_bytes(&inst.mods_dir().join("iris.jar.disabled"), b"fake-jar-3");
+        write_bytes(&inst.mods_dir().join("notes.txt"), b"ignored");
+
+        // 2 save directories + 1 regular file that should not be counted.
+        std::fs::create_dir_all(inst.saves_dir().join("Survival")).expect("create save 1");
+        std::fs::create_dir_all(inst.saves_dir().join("Creative")).expect("create save 2");
+        write_bytes(&inst.saves_dir().join("readme.txt"), b"not a world");
+
+        // 2 missing manual downloads persisted in manual_downloads.json.
+        let manual_files = vec![
+            ManualModpackFile {
+                project_id: 100,
+                file_id: 1001,
+                project_name: Some("Restricted Mod A".to_string()),
+                file_name: Some("mod-a.jar".to_string()),
+                target_dir: "mods".to_string(),
+                page_url: "https://example.com/a".to_string(),
+                required: true,
+                reason: ManualDownloadReason::DistributionDisabled,
+                file_length: Some(999),
+                sha1: Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_string()),
+                md5: None,
+            },
+            ManualModpackFile {
+                project_id: 200,
+                file_id: 2002,
+                project_name: Some("Restricted Pack B".to_string()),
+                file_name: Some("pack-b.zip".to_string()),
+                target_dir: "resourcepacks".to_string(),
+                page_url: "https://example.com/b".to_string(),
+                required: false,
+                reason: ManualDownloadReason::MetadataNotFound,
+                file_length: Some(888),
+                sha1: None,
+                md5: None,
+            },
+        ];
+        manual::save(inst.game_dir(), &manual_files).expect("save manual downloads manifest");
+
+        let stats = collect_instance_stats(&inst);
+        assert_eq!(stats.mods.total, 3);
+        assert_eq!(stats.mods.enabled, 2);
+        assert_eq!(stats.mods.disabled, 1);
+        assert_eq!(stats.saves_count, 2);
+        assert_eq!(stats.pending_manual_downloads, 2);
+    }
+
+    #[test]
+    fn test_run_info_json_and_human_effective_settings() {
+        const ENV_VAR: &str = "CRAFTPORT_CLI_INSTANCE_INFO_TEST_MODE";
+        const TEST_NAME: &str =
+            "commands::instance::tests::test_run_info_json_and_human_effective_settings";
+
+        match std::env::var(ENV_VAR).ok().as_deref() {
+            Some("json") => {
+                let temp = TempDirGuard::create_in_temp("cli_inst_info_json")
+                    .expect("failed to create tempdir");
+                let ctx = ctx_in(&temp, LauncherConfig::default(), true);
+                let mut inst =
+                    save_test_instance("alpha", "Alpha Pack", "1.21.4", &ctx.dirs.versions_dir());
+                inst.config.mod_loader = ModLoader::Fabric;
+                inst.config.mod_loader_version = Some("0.16.10".to_string());
+                inst.config.is_modpack = true;
+                inst.save_config().expect("save updated config");
+                write_bytes(&inst.mods_dir().join("a.jar"), b"mod");
+                std::fs::create_dir_all(inst.saves_dir().join("World")).expect("create save");
+
+                let mut mgr =
+                    InstanceManager::load(ctx.dirs.versions_dir(), ctx.dirs.config_dir().into())
+                        .expect("load manager");
+                mgr.set_active_instance("alpha").expect("set active");
+                mgr.save().expect("save manager");
+
+                run_info(
+                    &ctx,
+                    &InfoArgs {
+                        instance: Some("alpha".to_string()),
+                    },
+                )
+                .expect("run_info JSON should succeed");
+                return;
+            }
+            Some("custom_auto_java") => {
+                apply_language(Language::English);
+                ColorChoice::Never.apply();
+                let temp = TempDirGuard::create_in_temp("cli_inst_info_custom_auto_java")
+                    .expect("failed to create tempdir");
+                let global = LauncherConfig {
+                    default_java: Some(PathBuf::from("/usr/lib/jvm/global-java-21/bin/java")),
+                    auto_memory: true,
+                    ..Default::default()
+                };
+                let ctx = ctx_in(&temp, global, false);
+                let mut inst =
+                    save_test_instance("alpha", "Custom Auto", "1.21.4", &ctx.dirs.versions_dir());
+                // Regression: custom_settings = true with java = None means Auto (custom),
+                // NOT falling back to global.default_java.
+                inst.config.custom_settings = true;
+                inst.config.java = None;
+                inst.save_config().expect("save config");
+
+                run_info(
+                    &ctx,
+                    &InfoArgs {
+                        instance: Some("alpha".to_string()),
+                    },
+                )
+                .expect("run_info human should succeed");
+                return;
+            }
+            Some("custom_overrides") => {
+                apply_language(Language::English);
+                ColorChoice::Never.apply();
+                let temp = TempDirGuard::create_in_temp("cli_inst_info_custom_overrides")
+                    .expect("failed to create tempdir");
+                let global = LauncherConfig {
+                    default_java: Some(PathBuf::from("/usr/lib/jvm/global-java/bin/java")),
+                    auto_memory: true,
+                    max_memory_mb: 4096,
+                    force_wayland: false,
+                    use_discrete_gpu: false,
+                    fullscreen: false,
+                    ..Default::default()
+                };
+                let ctx = ctx_in(&temp, global, false);
+                let mut inst =
+                    save_test_instance("beta", "Modded Pack", "1.21.4", &ctx.dirs.versions_dir());
+                inst.config.version_type = Some(VersionType::Release);
+                inst.config.mod_loader = ModLoader::Fabric;
+                inst.config.mod_loader_version = Some("0.16.10".to_string());
+                inst.config.is_modpack = true;
+                inst.config.custom_settings = true;
+                inst.config.java = Some(PathBuf::from("/opt/java21/bin/java"));
+                inst.config.auto_memory = Some(false);
+                inst.config.max_memory_mb = Some(8192);
+                inst.config.force_wayland = Some(true);
+                inst.config.use_discrete_gpu = Some(true);
+                inst.config.fullscreen = Some(true);
+                inst.config.skip_integrity_check = true;
+                inst.config.skip_java_compatibility_check = true;
+                inst.config.extra_jvm_args = vec!["-XX:+UseZGC".to_string()];
+                inst.config.wrapper_command = vec!["gamemoderun".to_string()].into();
+                inst.save_config().expect("save config");
+
+                let mut mgr =
+                    InstanceManager::load(ctx.dirs.versions_dir(), ctx.dirs.config_dir().into())
+                        .expect("load manager");
+                mgr.set_active_instance("beta").expect("set active");
+                mgr.save().expect("save manager");
+
+                manual::save(
+                    inst.game_dir(),
+                    &[ManualModpackFile {
+                        project_id: 1,
+                        file_id: 2,
+                        project_name: None,
+                        file_name: Some("missing.jar".to_string()),
+                        target_dir: "mods".to_string(),
+                        page_url: "https://example.com".to_string(),
+                        required: true,
+                        reason: ManualDownloadReason::DistributionDisabled,
+                        file_length: Some(10),
+                        sha1: None,
+                        md5: None,
+                    }],
+                )
+                .expect("save manual download");
+
+                run_info(
+                    &ctx,
+                    &InfoArgs {
+                        instance: Some("beta".to_string()),
+                    },
+                )
+                .expect("run_info human overrides should succeed");
+                return;
+            }
+            Some(other) => panic!("unexpected {ENV_VAR} value: {other}"),
+            None => {}
+        }
+
+        // 1. JSON mode output structure.
+        let json_out = craftport_common::test_util::run_in_isolated_subprocess_with_env(
+            TEST_NAME,
+            ENV_VAR,
+            &[(ENV_VAR, "json")],
+            &[],
+        )
+        .expect("parent should receive subprocess output");
+        let json_stdout = String::from_utf8_lossy(&json_out.stdout);
+        let parsed: serde_json::Value =
+            serde_json::from_str(extract_test_stdout(&json_stdout, TEST_NAME).trim())
+                .expect("expected valid info JSON");
+        assert_eq!(parsed["id"], "alpha");
+        assert_eq!(parsed["name"], "Alpha Pack");
+        assert_eq!(parsed["active"], true);
+        assert_eq!(parsed["is_modpack"], true);
+        assert_eq!(parsed["mod_loader"], "fabric");
+        assert_eq!(parsed["mod_loader_version"], "0.16.10");
+        assert_eq!(parsed["mods"]["total"], 1);
+        assert_eq!(parsed["mods"]["enabled"], 1);
+        assert_eq!(parsed["mods"]["disabled"], 0);
+        assert_eq!(parsed["saves_count"], 1);
+        assert_eq!(parsed["pending_manual_downloads"], 0);
+        assert!(parsed["dir"].as_str().is_some());
+
+        // 2. Regression check: custom_settings = true && java = None -> Auto (custom).
+        let auto_java_out = craftport_common::test_util::run_in_isolated_subprocess_with_env(
+            TEST_NAME,
+            ENV_VAR,
+            &[(ENV_VAR, "custom_auto_java")],
+            &[],
+        )
+        .expect("parent should receive subprocess output");
+        let auto_java_stderr = String::from_utf8_lossy(&auto_java_out.stderr);
+        assert!(
+            auto_java_stderr.contains("Java: Auto (custom)"),
+            "expected 'Java: Auto (custom)' on stderr, got:\n{auto_java_stderr}"
+        );
+        assert!(
+            !auto_java_stderr.contains("global-java-21"),
+            "custom_settings=true with java=None must not display global.default_java:\n{auto_java_stderr}"
+        );
+
+        // 3. Full custom overrides, badges, flags, and warnings on stderr.
+        let overrides_out = craftport_common::test_util::run_in_isolated_subprocess_with_env(
+            TEST_NAME,
+            ENV_VAR,
+            &[(ENV_VAR, "custom_overrides")],
+            &[],
+        )
+        .expect("parent should receive subprocess output");
+        let overrides_stderr = strip_bidi_isolates(&String::from_utf8_lossy(&overrides_out.stderr));
+        let overrides_stdout = String::from_utf8_lossy(&overrides_out.stdout);
+        assert!(
+            extract_test_stdout(&overrides_stdout, TEST_NAME)
+                .trim()
+                .is_empty(),
+            "human info output should stay off stdout"
+        );
+        for expected in [
+            "Modded Pack (active) (modpack)",
+            "Mode: Custom",
+            "Java: /opt/java21/bin/java (custom)",
+            "Memory: 8192 MB (custom)",
+            "Wayland, Discrete GPU, Fullscreen, Skip integrity, Skip Java check",
+            "JVM Args: -XX:+UseZGC",
+            "Wrapper: gamemoderun",
+            "1 manual download(s) missing",
+        ] {
+            assert!(
+                overrides_stderr.contains(expected),
+                "expected {expected:?} in stderr:\n{overrides_stderr}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_run_list_sorting_quiet_empty_and_output_streams() {
+        const ENV_VAR: &str = "CRAFTPORT_CLI_INSTANCE_LIST_TEST_MODE";
+        const TEST_NAME: &str =
+            "commands::instance::tests::test_run_list_sorting_quiet_empty_and_output_streams";
+
+        match std::env::var(ENV_VAR).ok().as_deref() {
+            Some("empty") => {
+                apply_language(Language::English);
+                ColorChoice::Never.apply();
+                let temp = TempDirGuard::create_in_temp("cli_inst_list_empty")
+                    .expect("failed to create tempdir");
+                let ctx = ctx_in(&temp, LauncherConfig::default(), false);
+                run_list(&ctx, &ListArgs::default()).expect("empty list should succeed");
+                return;
+            }
+            Some("quiet_sorted") => {
+                let temp = TempDirGuard::create_in_temp("cli_inst_list_quiet")
+                    .expect("failed to create tempdir");
+                let ctx = ctx_in(&temp, LauncherConfig::default(), false);
+                save_test_instance("inst-b", "Bravo", "1.21.4", &ctx.dirs.versions_dir());
+                save_test_instance("inst-a", "Alpha", "1.20.1", &ctx.dirs.versions_dir());
+
+                // Persist an initial sort preference to confirm --sort/--order does not overwrite it.
+                let mut mgr =
+                    InstanceManager::load(ctx.dirs.versions_dir(), ctx.dirs.config_dir().into())
+                        .expect("load manager");
+                mgr.config.sort_by = InstancesSortBy::LastPlayed;
+                mgr.config.sort_order = SortOrder::Descending;
+                mgr.save().expect("save manager");
+
+                run_list(
+                    &ctx,
+                    &ListArgs {
+                        sort: Some(SortByChoice::Name),
+                        order: Some(SortOrderChoice::Ascending),
+                        quiet: true,
+                    },
+                )
+                .expect("quiet list should succeed");
+
+                let reloaded =
+                    InstanceManager::load(ctx.dirs.versions_dir(), ctx.dirs.config_dir().into())
+                        .expect("reload manager");
+                assert_eq!(reloaded.config.sort_by, InstancesSortBy::LastPlayed);
+                assert_eq!(reloaded.config.sort_order, SortOrder::Descending);
+                return;
+            }
+            Some("table_stderr") => {
+                apply_language(Language::English);
+                ColorChoice::Never.apply();
+                let temp = TempDirGuard::create_in_temp("cli_inst_list_table")
+                    .expect("failed to create tempdir");
+                let ctx = ctx_in(&temp, LauncherConfig::default(), false);
+                save_test_instance("alpha", "Alpha Pack", "1.21.4", &ctx.dirs.versions_dir());
+                let mut mgr =
+                    InstanceManager::load(ctx.dirs.versions_dir(), ctx.dirs.config_dir().into())
+                        .expect("load manager");
+                mgr.set_active_instance("alpha").expect("set active");
+                mgr.save().expect("save manager");
+
+                run_list(&ctx, &ListArgs::default()).expect("table list should succeed");
+                return;
+            }
+            Some("json") => {
+                let temp = TempDirGuard::create_in_temp("cli_inst_list_json")
+                    .expect("failed to create tempdir");
+                let ctx = ctx_in(&temp, LauncherConfig::default(), true);
+                save_test_instance("inst-a", "Alpha", "1.21.4", &ctx.dirs.versions_dir());
+                save_test_instance("inst-b", "Bravo", "1.20.1", &ctx.dirs.versions_dir());
+
+                run_list(
+                    &ctx,
+                    &ListArgs {
+                        sort: Some(SortByChoice::Name),
+                        order: Some(SortOrderChoice::Descending),
+                        quiet: false,
+                    },
+                )
+                .expect("JSON list should succeed");
+                return;
+            }
+            Some(other) => panic!("unexpected {ENV_VAR} value: {other}"),
+            None => {}
+        }
+
+        // 1. Empty instance list emits warning on stderr and nothing on stdout.
+        let empty_out = craftport_common::test_util::run_in_isolated_subprocess_with_env(
+            TEST_NAME,
+            ENV_VAR,
+            &[(ENV_VAR, "empty")],
+            &[],
+        )
+        .expect("parent should receive subprocess output");
+        assert!(String::from_utf8_lossy(&empty_out.stderr).contains("No instances found"));
+        let empty_stdout = String::from_utf8_lossy(&empty_out.stdout);
+        assert!(
+            extract_test_stdout(&empty_stdout, TEST_NAME)
+                .trim()
+                .is_empty()
+        );
+
+        // 2. --quiet prints sorted IDs on stdout without altering saved sort preferences.
+        let quiet_out = craftport_common::test_util::run_in_isolated_subprocess_with_env(
+            TEST_NAME,
+            ENV_VAR,
+            &[(ENV_VAR, "quiet_sorted")],
+            &[],
+        )
+        .expect("parent should receive subprocess output");
+        let quiet_stdout = String::from_utf8_lossy(&quiet_out.stdout);
+        let lines: Vec<&str> = extract_test_stdout(&quiet_stdout, TEST_NAME)
+            .lines()
+            .collect();
+        assert_eq!(lines, vec!["inst-a", "inst-b"]);
+        assert!(String::from_utf8_lossy(&quiet_out.stderr).trim().is_empty());
+
+        // 3. Human table goes to stderr, leaving stdout clean.
+        let table_out = craftport_common::test_util::run_in_isolated_subprocess_with_env(
+            TEST_NAME,
+            ENV_VAR,
+            &[(ENV_VAR, "table_stderr")],
+            &[],
+        )
+        .expect("parent should receive subprocess output");
+        let table_stderr = String::from_utf8_lossy(&table_out.stderr);
+        let table_stdout = String::from_utf8_lossy(&table_out.stdout);
+        assert!(
+            extract_test_stdout(&table_stdout, TEST_NAME)
+                .trim()
+                .is_empty(),
+            "human table must not be written to stdout, got:\n{table_stdout}"
+        );
+        assert!(
+            table_stderr.contains("Alpha Pack")
+                && table_stderr.contains("alpha")
+                && table_stderr.contains("1.21.4")
+                && table_stderr.contains('*'),
+            "expected rendered table on stderr, got:\n{table_stderr}"
+        );
+
+        // 4. JSON mode prints sorted array to stdout and nothing to stderr.
+        let json_out = craftport_common::test_util::run_in_isolated_subprocess_with_env(
+            TEST_NAME,
+            ENV_VAR,
+            &[(ENV_VAR, "json")],
+            &[],
+        )
+        .expect("parent should receive subprocess output");
+        assert!(String::from_utf8_lossy(&json_out.stderr).trim().is_empty());
+        let json_stdout = String::from_utf8_lossy(&json_out.stdout);
+        let parsed: serde_json::Value =
+            serde_json::from_str(extract_test_stdout(&json_stdout, TEST_NAME).trim())
+                .expect("expected valid JSON array");
+        let arr = parsed.as_array().expect("expected JSON array");
+        assert_eq!(arr.len(), 2);
+        assert_eq!(arr[0]["id"], "inst-b");
+        assert_eq!(arr[1]["id"], "inst-a");
+    }
+}

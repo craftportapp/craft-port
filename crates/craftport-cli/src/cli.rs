@@ -526,4 +526,251 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn test_cli_instance_list_subcommand_and_aliases() {
+        let cli = Cli::try_parse_from([
+            "craft-port-cli",
+            "instance",
+            "list",
+            "--sort",
+            "name",
+            "--order",
+            "asc",
+            "--quiet",
+        ])
+        .expect("instance list should parse");
+
+        match cli.command {
+            Some(Commands::Instance(InstanceArgs {
+                command: InstanceCommand::List(args),
+            })) => {
+                assert_eq!(args.sort, Some(SortByChoice::Name));
+                assert_eq!(args.order, Some(SortOrderChoice::Ascending));
+                assert!(args.quiet);
+            }
+            other => panic!("expected Instance::List, got {other:?}"),
+        }
+
+        let alias = Cli::try_parse_from([
+            "craft-port-cli",
+            "inst",
+            "ls",
+            "--sort",
+            "last-played",
+            "--order",
+            "descending",
+            "-q",
+        ])
+        .expect("inst ls aliases should parse");
+
+        match alias.command {
+            Some(Commands::Instance(InstanceArgs {
+                command: InstanceCommand::List(args),
+            })) => {
+                assert_eq!(args.sort, Some(SortByChoice::LastPlayed));
+                assert_eq!(args.order, Some(SortOrderChoice::Descending));
+                assert!(args.quiet);
+            }
+            other => panic!("expected Instance::List, got {other:?}"),
+        }
+
+        let ascending_alias = Cli::try_parse_from([
+            "craft-port-cli",
+            "instance",
+            "list",
+            "--sort",
+            "created",
+            "--order",
+            "ascending",
+        ])
+        .expect("created + ascending should parse");
+        match ascending_alias.command {
+            Some(Commands::Instance(InstanceArgs {
+                command: InstanceCommand::List(args),
+            })) => {
+                assert_eq!(args.sort, Some(SortByChoice::Created));
+                assert_eq!(args.order, Some(SortOrderChoice::Ascending));
+                assert!(!args.quiet);
+            }
+            other => panic!("expected Instance::List, got {other:?}"),
+        }
+
+        assert_eq!(
+            InstancesSortBy::from(SortByChoice::LastPlayed),
+            InstancesSortBy::LastPlayed
+        );
+        assert_eq!(
+            InstancesSortBy::from(SortByChoice::Name),
+            InstancesSortBy::Name
+        );
+        assert_eq!(
+            InstancesSortBy::from(SortByChoice::Created),
+            InstancesSortBy::Created
+        );
+        assert_eq!(
+            SortOrder::from(SortOrderChoice::Ascending),
+            SortOrder::Ascending
+        );
+        assert_eq!(
+            SortOrder::from(SortOrderChoice::Descending),
+            SortOrder::Descending
+        );
+    }
+
+    #[test]
+    fn test_cli_instance_info_and_active_subcommands() {
+        let info_default =
+            Cli::try_parse_from(["craft-port-cli", "instance", "info"]).expect("info should parse");
+        match info_default.command {
+            Some(Commands::Instance(InstanceArgs {
+                command: InstanceCommand::Info(args),
+            })) => assert!(args.instance.is_none()),
+            other => panic!("expected Instance::Info, got {other:?}"),
+        }
+
+        let info_alias = Cli::try_parse_from(["craft-port-cli", "inst", "show", "my-pack"])
+            .expect("show alias should parse");
+        match info_alias.command {
+            Some(Commands::Instance(InstanceArgs {
+                command: InstanceCommand::Info(args),
+            })) => assert_eq!(args.instance.as_deref(), Some("my-pack")),
+            other => panic!("expected Instance::Info, got {other:?}"),
+        }
+
+        let active_query = Cli::try_parse_from(["craft-port-cli", "instance", "active"])
+            .expect("active without arg should parse");
+        match active_query.command {
+            Some(Commands::Instance(InstanceArgs {
+                command: InstanceCommand::Active(args),
+            })) => assert!(args.instance.is_none()),
+            other => panic!("expected Instance::Active, got {other:?}"),
+        }
+
+        let active_set = Cli::try_parse_from(["craft-port-cli", "instance", "active", "alpha"])
+            .expect("active with arg should parse");
+        match active_set.command {
+            Some(Commands::Instance(InstanceArgs {
+                command: InstanceCommand::Active(args),
+            })) => assert_eq!(args.instance.as_deref(), Some("alpha")),
+            other => panic!("expected Instance::Active, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_cli_instance_path_subcommand_kinds_and_flags() {
+        let default_path = Cli::try_parse_from(["craft-port-cli", "instance", "path"])
+            .expect("path with defaults should parse");
+        match default_path.command {
+            Some(Commands::Instance(InstanceArgs {
+                command: InstanceCommand::Path(args),
+            })) => {
+                assert!(args.instance.is_none());
+                assert_eq!(args.kind, PathKind::Root);
+                assert!(!args.ensure);
+            }
+            other => panic!("expected Instance::Path, got {other:?}"),
+        }
+
+        let kind_cases = [
+            ("root", PathKind::Root, "\"root\""),
+            ("saves", PathKind::Saves, "\"saves\""),
+            ("mods", PathKind::Mods, "\"mods\""),
+            (
+                "resourcepacks",
+                PathKind::Resourcepacks,
+                "\"resourcepacks\"",
+            ),
+            (
+                "resource-packs",
+                PathKind::Resourcepacks,
+                "\"resourcepacks\"",
+            ),
+            ("shaderpacks", PathKind::Shaderpacks, "\"shaderpacks\""),
+            ("shader-packs", PathKind::Shaderpacks, "\"shaderpacks\""),
+            ("schematics", PathKind::Schematics, "\"schematics\""),
+            ("screenshots", PathKind::Screenshots, "\"screenshots\""),
+            ("logs", PathKind::Logs, "\"logs\""),
+            ("natives", PathKind::Natives, "\"natives\""),
+            ("config", PathKind::Config, "\"config\""),
+        ];
+
+        for (raw, expected_kind, expected_json) in kind_cases {
+            let cli = Cli::try_parse_from([
+                "craft-port-cli",
+                "inst",
+                "dir",
+                "my-inst",
+                "-k",
+                raw,
+                "--ensure",
+            ])
+            .unwrap_or_else(|err| panic!("--kind {raw} should parse: {err}"));
+
+            match cli.command {
+                Some(Commands::Instance(InstanceArgs {
+                    command: InstanceCommand::Path(args),
+                })) => {
+                    assert_eq!(args.instance.as_deref(), Some("my-inst"));
+                    assert_eq!(args.kind, expected_kind);
+                    assert!(args.ensure);
+                    assert_eq!(
+                        serde_json::to_string(&args.kind).expect("PathKind should serialize"),
+                        expected_json
+                    );
+                }
+                other => panic!("expected Instance::Path, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn test_cli_instance_rename_and_delete_subcommands() {
+        let rename = Cli::try_parse_from([
+            "craft-port-cli",
+            "instance",
+            "rename",
+            "old-id",
+            "New Display Name",
+        ])
+        .expect("rename should parse");
+        match rename.command {
+            Some(Commands::Instance(InstanceArgs {
+                command: InstanceCommand::Rename(args),
+            })) => {
+                assert_eq!(args.instance, "old-id");
+                assert_eq!(args.name, "New Display Name");
+            }
+            other => panic!("expected Instance::Rename, got {other:?}"),
+        }
+
+        assert!(
+            Cli::try_parse_from(["craft-port-cli", "instance", "rename", "only-one"]).is_err(),
+            "rename without new name should fail"
+        );
+
+        let delete_default = Cli::try_parse_from(["craft-port-cli", "instance", "delete"])
+            .expect("delete without args should parse");
+        match delete_default.command {
+            Some(Commands::Instance(InstanceArgs {
+                command: InstanceCommand::Delete(args),
+            })) => {
+                assert!(args.instance.is_none());
+                assert!(!args.yes);
+            }
+            other => panic!("expected Instance::Delete, got {other:?}"),
+        }
+
+        let delete_alias = Cli::try_parse_from(["craft-port-cli", "inst", "rm", "alpha", "-y"])
+            .expect("rm -y should parse");
+        match delete_alias.command {
+            Some(Commands::Instance(InstanceArgs {
+                command: InstanceCommand::Delete(args),
+            })) => {
+                assert_eq!(args.instance.as_deref(), Some("alpha"));
+                assert!(args.yes);
+            }
+            other => panic!("expected Instance::Delete, got {other:?}"),
+        }
+    }
 }

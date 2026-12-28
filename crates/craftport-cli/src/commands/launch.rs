@@ -638,4 +638,37 @@ mod tests {
         assert!(no_active_store.active_account().is_none());
         assert!(resolve_account(&no_active_store, None, &ctx).is_err());
     }
+
+    #[test]
+    fn test_launch_output_json_serialization() {
+        let detached = LaunchOutput {
+            instance_id: "alpha".to_string(),
+            instance_name: "Alpha Pack".to_string(),
+            account: "Steve".to_string(),
+            pid: Some(4242),
+            detached: true,
+            exit_code: None,
+        };
+        let detached_json =
+            serde_json::to_value(&detached).expect("detached LaunchOutput should serialize");
+        assert_eq!(detached_json["instance_id"], "alpha");
+        assert_eq!(detached_json["instance_name"], "Alpha Pack");
+        assert_eq!(detached_json["account"], "Steve");
+        assert_eq!(detached_json["pid"], 4242);
+        assert_eq!(detached_json["detached"], true);
+        assert!(
+            detached_json.get("exit_code").is_none(),
+            "exit_code should be omitted when None, got: {detached_json}"
+        );
+
+        let waited = LaunchOutput {
+            exit_code: Some(0),
+            detached: false,
+            ..detached
+        };
+        let waited_json =
+            serde_json::to_value(&waited).expect("waited LaunchOutput should serialize");
+        assert_eq!(waited_json["detached"], false);
+        assert_eq!(waited_json["exit_code"], 0);
+    }
 }
