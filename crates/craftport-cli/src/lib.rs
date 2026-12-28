@@ -4,6 +4,7 @@
 pub mod cli;
 pub mod commands;
 pub mod logging;
+pub mod theme;
 pub mod ui;
 
 #[cfg(test)]
@@ -15,6 +16,7 @@ use clap::{CommandFactory, FromArgMatches};
 
 use craftport_core::{LauncherConfig, LauncherDirs};
 use craftport_i18n::{apply_language, t};
+use tracing::warn;
 
 use crate::commands::CliContext;
 
@@ -48,10 +50,23 @@ pub fn try_run_from_env(mode: EntryMode) -> Option<ExitCode> {
         EntryMode::IntegratedGui => "Run without arguments to launch the graphical interface.",
     };
 
+    let dirs_res = LauncherDirs::new();
+    let theme_err = match &dirs_res {
+        Ok(dirs) => match theme::Theme::load_or_default(&dirs.cli_theme_file()) {
+            Ok(t) => {
+                theme::init(t);
+                None
+            }
+            Err(err) => Some(err),
+        },
+        Err(_) => None,
+    };
+
     let cmd = cli::Cli::command()
         .name(mode.bin_name())
         .bin_name(mode.bin_name())
-        .after_help(after_help);
+        .after_help(after_help)
+        .styles(theme::current().clap_styles());
 
     let matches = match cmd.try_get_matches_from(raw_args) {
         Ok(m) => m,
@@ -76,7 +91,7 @@ pub fn try_run_from_env(mode: EntryMode) -> Option<ExitCode> {
         return None;
     }
 
-    let loaded = LauncherDirs::new().and_then(|dirs| {
+    let loaded = dirs_res.and_then(|dirs| {
         let cfg = LauncherConfig::load_or_recommended(&dirs.config_file())?;
         Ok((dirs, cfg))
     });
@@ -105,6 +120,7 @@ pub fn try_run_from_env(mode: EntryMode) -> Option<ExitCode> {
     };
 
     let _log_guard = logging::init_logging(&dirs.logs_dir(), cli.color, cli.verbose);
+
     let rt = match tokio::runtime::Runtime::new() {
         Ok(rt) => rt,
         Err(err) => {
@@ -121,6 +137,15 @@ pub fn try_run_from_env(mode: EntryMode) -> Option<ExitCode> {
     };
 
     let ctx = CliContext::new(dirs, config, cli.non_interactive, cli.json);
+
+    if let Some(err) = theme_err {
+        warn!("Failed to load CLI theme, using default theme: {err}");
+        ctx.print_warn(&t!(
+            "cli-error-init-load-theme",
+            "Failed to load CLI theme, using default theme: {err}",
+            err = err
+        ));
+    }
 
     let result = match cli.command {
         Some(cli::Commands::Launch(args)) => rt.block_on(commands::launch::run(&ctx, &args)),

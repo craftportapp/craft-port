@@ -1,26 +1,12 @@
 // SPDX-FileCopyrightText: 2026 The Craft Port Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use clap::{
-    Args, Parser, Subcommand, ValueEnum,
-    builder::{
-        Styles,
-        styling::{AnsiColor, Effects},
-    },
-};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use craftport_common::Language;
 use craftport_core::{InstancesSortBy, SortOrder};
 use serde::Serialize;
 
-/// Straight up copied from cargo's help colors.
-const HELP_STYLES: Styles = Styles::styled()
-    .header(AnsiColor::BrightGreen.on_default().effects(Effects::BOLD))
-    .usage(AnsiColor::BrightGreen.on_default().effects(Effects::BOLD))
-    .literal(AnsiColor::BrightCyan.on_default().effects(Effects::BOLD))
-    .placeholder(AnsiColor::Cyan.on_default())
-    .valid(AnsiColor::BrightCyan.on_default().effects(Effects::BOLD))
-    .invalid(AnsiColor::Yellow.on_default().effects(Effects::BOLD))
-    .error(AnsiColor::BrightRed.on_default().effects(Effects::BOLD));
+use crate::theme;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ValueEnum)]
 pub enum ColorChoice {
@@ -78,7 +64,7 @@ impl From<LangChoice> for Language {
 
 /// Craft Port — Minecraft launcher
 #[derive(Parser)]
-#[command(version, styles = HELP_STYLES)]
+#[command(version, styles = theme::DEFAULT.clap_styles())]
 pub struct Cli {
     /// Enable verbose diagnostic logs on stderr
     #[arg(short, long, global = true)]

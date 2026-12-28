@@ -6,29 +6,48 @@ use std::{io::Write, time::Duration};
 use comfy_table::{Cell, ContentArrangement, Table, presets};
 use craftport_core::ModLoader;
 use indicatif::{ProgressBar, ProgressStyle};
-use owo_colors::{OwoColorize, Stream, Style};
+use owo_colors::{OwoColorize, Stream};
 
-const STYLE_TITLE: Style = Style::new().cyan().bold();
-const STYLE_SECTION: Style = Style::new().green().bold();
-const STYLE_OK: Style = Style::new().green().bold();
-const STYLE_WARN: Style = Style::new().yellow().bold();
-const STYLE_ERR: Style = Style::new().red().bold();
-const STYLE_TAG: Style = Style::new().magenta(); // color5 is the tertiary color in many terminal color schemes
+use crate::theme;
+
+fn paint_stderr(text: &str, style: theme::Style) -> String {
+    text.if_supports_color(Stream::Stderr, |t| t.style(style.to_owo()))
+        .to_string()
+}
+
+fn styled_cell(text: &str, style: theme::Style) -> Cell {
+    let mut cell = Cell::new(text);
+    if console::colors_enabled_stderr() {
+        cell = style.apply_to_cell(cell);
+    }
+    cell
+}
 
 /// Braille dots, pretty cool.
 pub fn spinner_style() -> ProgressStyle {
-    ProgressStyle::with_template("{spinner:.cyan} {msg}")
+    let spinner = theme::current().progress.spinner.to_indicatif();
+    let tpl = format!("{{spinner:.{spinner}}} {{msg}}");
+    ProgressStyle::with_template(&tpl)
         .unwrap_or_else(|_| ProgressStyle::default_spinner())
         .tick_strings(&["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏", "✓"])
 }
 
 pub fn download_bar_style(has_bytes: bool) -> ProgressStyle {
+    let p = &theme::current().progress;
+    let spinner = p.spinner.to_indicatif();
+    let filled = p.bar_filled.to_indicatif();
+    let remaining = p.bar_remaining.to_indicatif();
+
     let tpl = if has_bytes {
-        "{spinner:.cyan} [{wide_bar:.cyan/dim}] {bytes}/{total_bytes} ({bytes_per_sec} · {msg})"
+        format!(
+            "{{spinner:.{spinner}}} [{{wide_bar:.{filled}/{remaining}}}] {{bytes}}/{{total_bytes}} ({{bytes_per_sec}} · {{msg}})"
+        )
     } else {
-        "{spinner:.cyan} [{wide_bar:.cyan/dim}] {pos}/{len} ({msg})"
+        format!(
+            "{{spinner:.{spinner}}} [{{wide_bar:.{filled}/{remaining}}}] {{pos}}/{{len}} ({{msg}})"
+        )
     };
-    ProgressStyle::with_template(tpl)
+    ProgressStyle::with_template(&tpl)
         .unwrap_or_else(|_| ProgressStyle::default_bar())
         .tick_strings(&["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏", "✓"])
         .progress_chars("━╸─")
@@ -44,57 +63,42 @@ pub fn new_spinner(msg: impl Into<String>) -> ProgressBar {
 
 pub fn format_kv(label: &str, value: &str, detail: Option<&str>) -> String {
     let key = format!("{label}:");
-    let key_styled = key.if_supports_color(Stream::Stderr, |t| t.dimmed());
-    let val_styled = value.if_supports_color(Stream::Stderr, |t| t.bold());
+    let key_styled = paint_stderr(&key, theme::current().muted);
+    let val_styled = paint_stderr(value, theme::current().emphasis);
     match detail {
         Some(d) => format!(
             "  {key_styled} {val_styled} {}",
-            format!("({d})").if_supports_color(Stream::Stderr, |t| t.dimmed())
+            paint_stderr(&format!("({d})"), theme::current().muted)
         ),
         None => format!("  {key_styled} {val_styled}"),
     }
 }
 
 pub fn format_ok(msg: &str) -> String {
-    format!(
-        "{} {msg}",
-        "✓".if_supports_color(Stream::Stderr, |t| t.style(STYLE_OK))
-    )
+    format!("{} {msg}", paint_stderr("✓", theme::current().ok))
 }
 pub fn format_warn(msg: &str) -> String {
-    format!(
-        "{} {msg}",
-        "▲".if_supports_color(Stream::Stderr, |t| t.style(STYLE_WARN))
-    )
+    format!("{} {msg}", paint_stderr("▲", theme::current().warn))
 }
 
 pub fn format_err(msg: &str) -> String {
-    format!(
-        "{} {msg}",
-        "✗".if_supports_color(Stream::Stderr, |t| t.style(STYLE_ERR))
-    )
+    format!("{} {msg}", paint_stderr("✗", theme::current().error))
 }
 
 pub fn format_title(text: &str) -> String {
-    text.if_supports_color(Stream::Stderr, |t| t.style(STYLE_TITLE))
-        .to_string()
+    paint_stderr(text, theme::current().title)
 }
 
 pub fn format_section(text: &str) -> String {
-    text.if_supports_color(Stream::Stderr, |t| t.style(STYLE_SECTION))
-        .to_string()
+    paint_stderr(text, theme::current().section)
 }
 
 pub fn format_active_badge(text: &str) -> String {
-    format!("({text})")
-        .if_supports_color(Stream::Stderr, |t| t.style(STYLE_OK))
-        .to_string()
+    paint_stderr(&format!("({text})"), theme::current().active)
 }
 
 pub fn format_tag_badge(text: &str) -> String {
-    format!("({text})")
-        .if_supports_color(Stream::Stderr, |t| t.style(STYLE_TAG))
-        .to_string()
+    paint_stderr(&format!("({text})"), theme::current().tag)
 }
 
 pub fn write_stdout(text: &str) -> anyhow::Result<()> {
@@ -133,47 +137,28 @@ pub fn new_table() -> Table {
 }
 
 pub fn table_header(text: &str) -> Cell {
-    let cell = Cell::new(text);
-    if console::colors_enabled_stderr() {
-        cell.fg(comfy_table::Color::Cyan)
-            .add_attribute(comfy_table::Attribute::Bold)
-    } else {
-        cell
-    }
+    styled_cell(text, theme::current().table_header)
 }
 
 pub fn table_active_marker(active: bool) -> Cell {
-    let cell = Cell::new(if active { "*" } else { "" });
-    if active && console::colors_enabled_stderr() {
-        cell.fg(comfy_table::Color::Green)
-            .add_attribute(comfy_table::Attribute::Bold)
+    if active {
+        styled_cell("*", theme::current().active)
     } else {
-        cell
+        Cell::new("")
     }
 }
 
 pub fn table_cell(text: &str, emphasize: bool) -> Cell {
-    let cell = Cell::new(text);
-    if emphasize && console::colors_enabled_stderr() {
-        cell.add_attribute(comfy_table::Attribute::Bold)
+    if emphasize {
+        styled_cell(text, theme::current().emphasis)
     } else {
-        cell
+        Cell::new(text)
     }
 }
 
 pub fn table_loader_cell(loader: ModLoader) -> Cell {
-    let cell = Cell::new(loader.label());
-    if !console::colors_enabled_stderr() {
-        return cell;
-    }
-    let color = match loader {
-        ModLoader::Vanilla => comfy_table::Color::DarkGrey,
-        ModLoader::Fabric => comfy_table::Color::Green,
-        ModLoader::Forge => comfy_table::Color::Yellow,
-        ModLoader::NeoForge => comfy_table::Color::Red,
-        ModLoader::Quilt => comfy_table::Color::Magenta,
-    };
-    cell.fg(color)
+    let style = theme::current().loader.get(loader);
+    styled_cell(loader.label(), style)
 }
 
 #[cfg(test)]
@@ -336,6 +321,87 @@ mod tests {
                 "ui::tests::test_table_helpers_respect_stderr_color_choice",
                 ENV_VAR,
                 &[(ENV_VAR, mode), extra_env],
+                &["NO_COLOR", "CLICOLOR", "CLICOLOR_FORCE", "FORCE_COLOR"],
+            );
+        }
+    }
+
+    #[test]
+    fn test_formatters_follow_current_theme_and_color_choice() {
+        const ENV_VAR: &str = "CRAFTPORT_CLI_UI_THEME_FORMAT_TEST_MODE";
+        match std::env::var(ENV_VAR).ok().as_deref() {
+            Some("custom_always") => {
+                crate::cli::ColorChoice::Always.apply();
+                let custom = theme::Theme {
+                    title: theme::Style::new().fg(theme::Color::Rgb(10, 20, 30)).bold(),
+                    section: theme::Style::new().fg(theme::Color::Rgb(40, 50, 60)),
+                    muted: theme::Style::new().fg(theme::Color::Rgb(70, 80, 90)).dim(),
+                    emphasis: theme::Style::new()
+                        .fg(theme::Color::Rgb(100, 110, 120))
+                        .bold(),
+                    ok: theme::Style::new().fg(theme::Color::Rgb(11, 22, 33)),
+                    warn: theme::Style::new().fg(theme::Color::Rgb(44, 55, 66)),
+                    error: theme::Style::new().fg(theme::Color::Rgb(77, 88, 99)),
+                    active: theme::Style::new().fg(theme::Color::Rgb(12, 34, 56)),
+                    tag: theme::Style::new().fg(theme::Color::Rgb(65, 43, 21)),
+                    ..theme::DEFAULT
+                };
+                theme::init(custom);
+
+                let title = format_title("Survival");
+                assert!(title.contains("38;2;10;20;30") && title.contains("Survival"));
+
+                let section = format_section("Java");
+                assert!(section.contains("38;2;40;50;60") && section.contains("Java"));
+
+                let kv = format_kv("Version", "1.21.4", Some("Fabric"));
+                assert!(kv.contains("38;2;70;80;90"), "muted missing: {kv:?}");
+                assert!(kv.contains("38;2;100;110;120"), "emphasis missing: {kv:?}");
+                assert!(kv.contains("(Fabric)"));
+
+                assert!(format_ok("Done").contains("38;2;11;22;33"));
+                assert!(format_warn("Careful").contains("38;2;44;55;66"));
+                assert!(format_err("Boom").contains("38;2;77;88;99"));
+
+                let active = format_active_badge("active");
+                assert!(active.contains("38;2;12;34;56") && active.contains("(active)"));
+
+                let tag = format_tag_badge("modpack");
+                assert!(tag.contains("38;2;65;43;21") && tag.contains("(modpack)"));
+
+                let _ = spinner_style();
+                let _ = download_bar_style(true);
+                let _ = download_bar_style(false);
+                return;
+            }
+            Some("never") => {
+                crate::cli::ColorChoice::Never.apply();
+                for rendered in [
+                    format_title("Survival"),
+                    format_section("Java"),
+                    format_kv("Version", "1.21.4", Some("Fabric")),
+                    format_ok("Done"),
+                    format_warn("Careful"),
+                    format_err("Boom"),
+                    format_active_badge("active"),
+                    format_tag_badge("modpack"),
+                ] {
+                    assert!(
+                        !rendered.contains('\x1b'),
+                        "ColorChoice::Never should not emit ANSI: {rendered:?}"
+                    );
+                }
+                return;
+            }
+            Some(other) => panic!("unexpected {ENV_VAR} value: {other}"),
+            None => {}
+        }
+
+        for mode in ["custom_always", "never"] {
+            craftport_common::test_util::run_in_isolated_subprocess_with_env(
+                "ui::tests::test_formatters_follow_current_theme_and_color_choice",
+                ENV_VAR,
+                &[(ENV_VAR, mode)],
                 &["NO_COLOR", "CLICOLOR", "CLICOLOR_FORCE", "FORCE_COLOR"],
             );
         }

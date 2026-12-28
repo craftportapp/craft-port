@@ -71,6 +71,7 @@ cache-error-io = I/O error at path '{ $path }': { $source }
 cache-error-json = Failed to parse JSON: { $arg0 }
 cache-error-system-time = System clock error: { $arg0 }
 cli-error-init-config = Failed to initialize launcher configuration: { $err }
+cli-error-init-load-theme = Failed to load CLI theme, using default theme: { $err }
 cli-error-init-runtime = Failed to initialize Tokio runtime: { $err }
 cli-instance-active-none = No active instance selected
 cli-instance-active-set = Active instance set to { $name } ({ $id })
