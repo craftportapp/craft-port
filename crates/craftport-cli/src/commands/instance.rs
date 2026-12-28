@@ -797,6 +797,13 @@ pub async fn run(ctx: &CliContext, args: &InstanceArgs) -> anyhow::Result<()> {
 }
 
 pub async fn run_interactive(ctx: &CliContext) -> anyhow::Result<()> {
+    if !ctx.interactive {
+        bail!(t!(
+            "cli-interactive-error-tty-required",
+            "Interactive mode requires an interactive terminal"
+        ));
+    }
+
     ctx.mark_prompt_open();
     let action = cliclack::select(t!(
         "cli-instance-prompt-action",
@@ -1238,6 +1245,51 @@ mod tests {
         assert_eq!(parsed["id"], "alpha");
         assert_eq!(parsed["old_name"], "Old Name");
         assert_eq!(parsed["name"], "Trimmed Name");
+    }
+
+    #[test]
+    fn test_run_rename_requires_args_in_non_interactive_mode() {
+        let temp = TempDirGuard::create_in_temp("cli_inst_rename_non_interactive")
+            .expect("failed to create tempdir");
+        let ctx = ctx_in(&temp, LauncherConfig::default(), true);
+        save_test_instance("alpha", "Original", "1.21.4", &ctx.dirs.versions_dir());
+
+        let missing_instance = run_rename(&ctx, &RenameArgs::default())
+            .expect_err("non-interactive rename without instance should fail");
+        assert_eq!(
+            missing_instance.to_string(),
+            t!(
+                "cli-launch-error-instance-required",
+                "Instance ID or name is required in non-interactive mode"
+            )
+        );
+
+        let missing_name = run_rename(
+            &ctx,
+            &RenameArgs {
+                instance: Some("alpha".to_string()),
+                name: None,
+            },
+        )
+        .expect_err("non-interactive rename without new name should fail");
+        assert_eq!(
+            missing_name.to_string(),
+            t!(
+                "cli-instance-error-name-required",
+                "New instance name is required in non-interactive mode"
+            )
+        );
+
+        let reloaded = InstanceManager::load(ctx.dirs.versions_dir(), ctx.dirs.config_dir().into())
+            .expect("should reload manager");
+        assert_eq!(
+            reloaded
+                .instance("alpha")
+                .expect("instance exists")
+                .config
+                .name,
+            "Original"
+        );
     }
 
     #[test]
@@ -1835,5 +1887,21 @@ mod tests {
         assert_eq!(arr.len(), 2);
         assert_eq!(arr[0]["id"], "inst-b");
         assert_eq!(arr[1]["id"], "inst-a");
+    }
+
+    #[tokio::test]
+    async fn test_run_interactive_rejects_non_interactive_context() {
+        let ctx = crate::test_util::non_interactive_ctx();
+
+        let err = run_interactive(&ctx)
+            .await
+            .expect_err("instance interactive mode must fail when context is non-interactive");
+        assert_eq!(
+            err.to_string(),
+            t!(
+                "cli-interactive-error-tty-required",
+                "Interactive mode requires an interactive terminal"
+            )
+        );
     }
 }

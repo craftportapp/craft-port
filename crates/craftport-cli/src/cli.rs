@@ -246,11 +246,11 @@ pub struct PathArgs {
 
 #[derive(Debug, Args, Default)]
 pub struct RenameArgs {
-    /// Instance ID or name
+    /// Instance ID or name (prompts interactively if omitted)
     #[arg(value_name = "INSTANCE")]
     pub instance: Option<String>,
 
-    /// New display name for the instance
+    /// New display name for the instance (prompts interactively if omitted)
     #[arg(value_name = "NEW_NAME")]
     pub name: Option<String>,
 }
@@ -730,10 +730,30 @@ mod tests {
             other => panic!("expected Instance::Rename, got {other:?}"),
         }
 
-        assert!(
-            Cli::try_parse_from(["craft-port-cli", "instance", "rename", "only-one"]).is_err(),
-            "rename without new name should fail"
-        );
+        let rename_empty = Cli::try_parse_from(["craft-port-cli", "instance", "rename"])
+            .expect("rename without args should parse");
+        match rename_empty.command {
+            Some(Commands::Instance(InstanceArgs {
+                command: InstanceCommand::Rename(args),
+            })) => {
+                assert!(args.instance.is_none());
+                assert!(args.name.is_none());
+            }
+            other => panic!("expected Instance::Rename, got {other:?}"),
+        }
+
+        let rename_instance_only =
+            Cli::try_parse_from(["craft-port-cli", "instance", "rename", "only-one"])
+                .expect("rename with only instance should parse");
+        match rename_instance_only.command {
+            Some(Commands::Instance(InstanceArgs {
+                command: InstanceCommand::Rename(args),
+            })) => {
+                assert_eq!(args.instance.as_deref(), Some("only-one"));
+                assert!(args.name.is_none());
+            }
+            other => panic!("expected Instance::Rename, got {other:?}"),
+        }
 
         let delete_default = Cli::try_parse_from(["craft-port-cli", "instance", "delete"])
             .expect("delete without args should parse");
