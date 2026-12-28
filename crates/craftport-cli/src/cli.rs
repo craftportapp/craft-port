@@ -244,15 +244,15 @@ pub struct PathArgs {
     pub ensure: bool,
 }
 
-#[derive(Debug, Args)]
+#[derive(Debug, Args, Default)]
 pub struct RenameArgs {
     /// Instance ID or name
     #[arg(value_name = "INSTANCE")]
-    pub instance: String,
+    pub instance: Option<String>,
 
     /// New display name for the instance
     #[arg(value_name = "NEW_NAME")]
-    pub name: String,
+    pub name: Option<String>,
 }
 
 #[derive(Debug, Args, Default)]
@@ -724,8 +724,8 @@ mod tests {
             Some(Commands::Instance(InstanceArgs {
                 command: InstanceCommand::Rename(args),
             })) => {
-                assert_eq!(args.instance, "old-id");
-                assert_eq!(args.name, "New Display Name");
+                assert_eq!(args.instance.as_deref(), Some("old-id"));
+                assert_eq!(args.name.as_deref(), Some("New Display Name"));
             }
             other => panic!("expected Instance::Rename, got {other:?}"),
         }
