@@ -10,6 +10,7 @@ use craftport_core::{
 use craftport_i18n::{LocalizedResultExt, t};
 use craftport_minecraft::VersionType;
 use serde::Serialize;
+use tracing::warn;
 
 use crate::{
     cli::{
@@ -307,63 +308,159 @@ struct ModStats {
 
 #[derive(Serialize)]
 struct InstanceStats {
-    mods: ModStats,
-    saves_count: usize,
-    pending_manual_downloads: usize,
+    mods: Option<ModStats>,
+    saves_count: Option<usize>,
+    pending_manual_downloads: Option<usize>,
 }
 
 #[derive(Serialize)]
 struct InfoOutput {
+    id: String,
+    name: String,
     active: bool,
     dir: PathBuf,
+    game_version: String,
+    version_type: Option<VersionType>,
+    mod_loader: ModLoader,
+    mod_loader_version: Option<String>,
+    is_modpack: bool,
+    created_at: u64,
+    last_play_at: u64,
     #[serde(flatten)]
     stats: InstanceStats,
-    #[serde(flatten)]
-    config: InstanceConfig,
+    custom_settings: bool,
+    java: Option<PathBuf>,
+    min_memory_mb: Option<u32>,
+    max_memory_mb: Option<u32>,
+    auto_memory: Option<bool>,
+    extra_jvm_args: Vec<String>,
+    force_wayland: Option<bool>,
+    use_discrete_gpu: Option<bool>,
+    fullscreen: Option<bool>,
+    auto_game_language: Option<bool>,
+    skip_integrity_check: bool,
+    skip_java_compatibility_check: bool,
+    use_system_native_libs: Option<bool>,
+    use_system_allocator: Option<bool>,
+    disable_default_lwjgl: bool,
+    custom_classpath: Option<String>,
+    custom_lwjgl_library_path: Option<String>,
+    wrapper_command: Option<Vec<String>>,
+    env_var_keys: Vec<String>,
+}
+
+impl InfoOutput {
+    fn from_instance(instance: &Instance, active: bool, stats: InstanceStats) -> Self {
+        let cfg = &instance.config;
+        Self {
+            id: cfg.id.clone(),
+            name: cfg.name.clone(),
+            active,
+            dir: instance.dir.clone(),
+            game_version: cfg.game_version.clone(),
+            version_type: cfg.version_type,
+            mod_loader: cfg.mod_loader,
+            mod_loader_version: cfg.mod_loader_version.clone(),
+            is_modpack: cfg.is_modpack,
+            created_at: cfg.created_at,
+            last_play_at: cfg.last_play_at,
+            stats,
+            custom_settings: cfg.custom_settings,
+            java: cfg.java.clone(),
+            min_memory_mb: cfg.min_memory_mb,
+            max_memory_mb: cfg.max_memory_mb,
+            auto_memory: cfg.auto_memory,
+            extra_jvm_args: cfg.extra_jvm_args.clone(),
+            force_wayland: cfg.force_wayland,
+            use_discrete_gpu: cfg.use_discrete_gpu,
+            fullscreen: cfg.fullscreen,
+            auto_game_language: cfg.auto_game_language,
+            skip_integrity_check: cfg.skip_integrity_check,
+            skip_java_compatibility_check: cfg.skip_java_compatibility_check,
+            use_system_native_libs: cfg.use_system_native_libs,
+            use_system_allocator: cfg.use_system_allocator,
+            disable_default_lwjgl: cfg.disable_default_lwjgl,
+            custom_classpath: cfg.custom_classpath.clone(),
+            custom_lwjgl_library_path: cfg.custom_lwjgl_library_path.clone(),
+            wrapper_command: cfg.wrapper_command.clone(),
+            env_var_keys: cfg.env_vars.keys().cloned().collect(),
+        }
+    }
 }
 
 fn collect_instance_stats(instance: &Instance) -> InstanceStats {
-    let mod_entries = mods::list_mods(&instance.mods_dir()).unwrap_or_default();
-    let total = mod_entries.len();
-    let enabled = mod_entries.iter().filter(|m| m.enabled).count();
-    let mod_stats = ModStats {
-        total,
-        enabled,
-        disabled: total - enabled,
+    let mods = match mods::list_mods(&instance.mods_dir()) {
+        Ok(entries) => {
+            let total = entries.len();
+            let enabled = entries.iter().filter(|m| m.enabled).count();
+            Some(ModStats {
+                total,
+                enabled,
+                disabled: total - enabled,
+            })
+        }
+        Err(err) => {
+            warn!(
+                "Failed to list mods for instance '{}': {err}",
+                instance.id()
+            );
+            None
+        }
     };
 
-    let saves_count = std::fs::read_dir(instance.saves_dir())
-        .map(|entries| {
+    let saves_count = match std::fs::read_dir(instance.saves_dir()) {
+        Ok(entries) => Some(
             entries
                 .flatten()
                 .filter(|entry| entry.path().is_dir())
-                .count()
-        })
-        .unwrap_or(0);
+                .count(),
+        ),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Some(0),
+        Err(err) => {
+            warn!(
+                "Failed to read saves for instance '{}': {err}",
+                instance.id()
+            );
+            None
+        }
+    };
 
     let pending_manual_downloads = if manual::exists(instance.game_dir()) {
-        manual::load(instance.game_dir())
+        match manual::load(instance.game_dir())
             .and_then(|files| manual::find_missing(instance.game_dir(), &files))
-            .map(|missing| missing.len())
-            .unwrap_or(0)
+        {
+            Ok(missing) => Some(missing.len()),
+            Err(err) => {
+                warn!(
+                    "Failed to inspect manual downloads for instance '{}': {err}",
+                    instance.id()
+                );
+                None
+            }
+        }
     } else {
-        0
+        Some(0)
     };
 
     InstanceStats {
-        mods: mod_stats,
+        mods,
         saves_count,
         pending_manual_downloads,
     }
 }
 
-fn print_instance_info(ctx: &CliContext, output: &InfoOutput) -> anyhow::Result<()> {
-    let cfg = &output.config;
+fn print_instance_info(
+    ctx: &CliContext,
+    instance: &Instance,
+    active: bool,
+    stats: &InstanceStats,
+) -> anyhow::Result<()> {
+    let cfg = &instance.config;
     let global = &ctx.config;
 
     let mut title = ui::format_title(&cfg.name);
 
-    if output.active {
+    if active {
         title.push(' ');
         title.push_str(&ui::format_active_badge(&t!(
             "cli-instance-badge-active",
@@ -400,34 +497,41 @@ fn print_instance_info(ctx: &CliContext, output: &InfoOutput) -> anyhow::Result<
     );
     ctx.print_kv(
         &t!("cli-instance-label-dir", "Directory"),
-        &output.dir.display().to_string(),
+        &instance.dir.display().to_string(),
         None,
     );
 
-    if cfg.mod_loader != ModLoader::Vanilla || output.stats.mods.total > 0 {
+    if let Some(mods) = &stats.mods
+        && (cfg.mod_loader != ModLoader::Vanilla || mods.total > 0)
+    {
         let detail = t!(
             "cli-instance-mods-detail",
             "{enabled} enabled, {disabled} disabled",
-            enabled = output.stats.mods.enabled,
-            disabled = output.stats.mods.disabled
+            enabled = mods.enabled,
+            disabled = mods.disabled
         );
         ctx.print_kv(
             &t!("cli-instance-label-mods", "Mods"),
-            &output.stats.mods.total.to_string(),
+            &mods.total.to_string(),
             Some(&detail),
         );
     }
 
-    ctx.print_kv(
-        &t!("cli-instance-label-saves", "Saves"),
-        &output.stats.saves_count.to_string(),
-        None,
-    );
-    if output.stats.pending_manual_downloads > 0 {
+    if let Some(saves) = stats.saves_count {
+        ctx.print_kv(
+            &t!("cli-instance-label-saves", "Saves"),
+            &saves.to_string(),
+            None,
+        );
+    }
+
+    if let Some(pending_manual_downloads) = stats.pending_manual_downloads
+        && pending_manual_downloads > 0
+    {
         ctx.print_warn(&t!(
             "cli-instance-warning-manual-downloads",
             "{count} manual download(s) missing",
-            count = output.stats.pending_manual_downloads
+            count = pending_manual_downloads
         ));
     }
 
@@ -564,14 +668,11 @@ pub fn run_info(ctx: &CliContext, args: &InfoArgs) -> anyhow::Result<()> {
 
     let stats = collect_instance_stats(&instance);
 
-    let output = InfoOutput {
-        active,
-        dir: instance.dir.clone(),
-        stats,
-        config: instance.config.clone(),
-    };
+    let output = InfoOutput::from_instance(&instance, active, stats);
 
-    ctx.output(&output, || print_instance_info(ctx, &output))
+    ctx.output(&output, || {
+        print_instance_info(ctx, &instance, active, &output.stats)
+    })
 }
 
 #[derive(Serialize)]
@@ -1139,6 +1240,17 @@ mod tests {
             TempDirGuard::create_in_temp("cli_inst_stats").expect("failed to create tempdir");
         let inst = save_test_instance("alpha", "Alpha", "1.21.4", temp.path());
 
+        // Missing mods/, saves/, and manual_downloads.json should report Some(0), not None.
+        let empty_stats = collect_instance_stats(&inst);
+        let empty_mods = empty_stats
+            .mods
+            .expect("missing mods dir should report zero mods");
+        assert_eq!(empty_mods.total, 0);
+        assert_eq!(empty_mods.enabled, 0);
+        assert_eq!(empty_mods.disabled, 0);
+        assert_eq!(empty_stats.saves_count, Some(0));
+        assert_eq!(empty_stats.pending_manual_downloads, Some(0));
+
         // 2 enabled mods + 1 disabled mod + 1 unrelated non-mod file.
         write_bytes(&inst.mods_dir().join("sodium.jar"), b"fake-jar-1");
         write_bytes(&inst.mods_dir().join("lithium.jar"), b"fake-jar-2");
@@ -1182,11 +1294,35 @@ mod tests {
         manual::save(inst.game_dir(), &manual_files).expect("save manual downloads manifest");
 
         let stats = collect_instance_stats(&inst);
-        assert_eq!(stats.mods.total, 3);
-        assert_eq!(stats.mods.enabled, 2);
-        assert_eq!(stats.mods.disabled, 1);
-        assert_eq!(stats.saves_count, 2);
-        assert_eq!(stats.pending_manual_downloads, 2);
+        let mods = stats.mods.expect("mods stats should be present");
+        assert_eq!(mods.total, 3);
+        assert_eq!(mods.enabled, 2);
+        assert_eq!(mods.disabled, 1);
+        assert_eq!(stats.saves_count, Some(2));
+        assert_eq!(stats.pending_manual_downloads, Some(2));
+
+        // Real read/parse errors must return None rather than silently reporting 0.
+        let broken = save_test_instance("broken", "Broken", "1.21.4", temp.path());
+        write_bytes(&broken.mods_dir(), b"not a directory");
+        write_bytes(&broken.saves_dir(), b"not a directory");
+        write_bytes(
+            &broken.game_dir().join(manual::MANUAL_DOWNLOADS_FILE),
+            b"{ invalid json",
+        );
+
+        let broken_stats = collect_instance_stats(&broken);
+        assert!(
+            broken_stats.mods.is_none(),
+            "unreadable mods dir must return None"
+        );
+        assert!(
+            broken_stats.saves_count.is_none(),
+            "unreadable saves dir must return None"
+        );
+        assert!(
+            broken_stats.pending_manual_downloads.is_none(),
+            "corrupted manual downloads manifest must return None"
+        );
     }
 
     #[test]
@@ -1205,6 +1341,13 @@ mod tests {
                 inst.config.mod_loader = ModLoader::Fabric;
                 inst.config.mod_loader_version = Some("0.16.10".to_string());
                 inst.config.is_modpack = true;
+                inst.config
+                    .env_vars
+                    .insert("API_TOKEN".to_string(), "super-secret-value".to_string());
+                inst.config.env_vars.insert(
+                    "HTTP_PROXY".to_string(),
+                    "http://user:pass@proxy.local:8080".to_string(),
+                );
                 inst.save_config().expect("save updated config");
                 write_bytes(&inst.mods_dir().join("a.jar"), b"mod");
                 std::fs::create_dir_all(inst.saves_dir().join("World")).expect("create save");
@@ -1222,6 +1365,28 @@ mod tests {
                     },
                 )
                 .expect("run_info JSON should succeed");
+                return;
+            }
+            Some("json_stat_errors") => {
+                let temp = TempDirGuard::create_in_temp("cli_inst_info_json_stat_errors")
+                    .expect("failed to create tempdir");
+                let ctx = ctx_in(&temp, LauncherConfig::default(), true);
+                let inst =
+                    save_test_instance("broken", "Broken Pack", "1.21.4", &ctx.dirs.versions_dir());
+                write_bytes(&inst.mods_dir(), b"not a dir");
+                write_bytes(&inst.saves_dir(), b"not a dir");
+                write_bytes(
+                    &inst.game_dir().join(manual::MANUAL_DOWNLOADS_FILE),
+                    b"not valid json",
+                );
+
+                run_info(
+                    &ctx,
+                    &InfoArgs {
+                        instance: Some("broken".to_string()),
+                    },
+                )
+                .expect("run_info JSON should succeed even when stats fail to read");
                 return;
             }
             Some("custom_auto_java") => {
@@ -1347,6 +1512,35 @@ mod tests {
         assert_eq!(parsed["saves_count"], 1);
         assert_eq!(parsed["pending_manual_downloads"], 0);
         assert!(parsed["dir"].as_str().is_some());
+        assert_eq!(
+            parsed["env_var_keys"],
+            serde_json::json!(["API_TOKEN", "HTTP_PROXY"])
+        );
+        assert!(
+            parsed.get("env_vars").is_none(),
+            "env_vars map must not be exposed in JSON output: {parsed}"
+        );
+        assert!(
+            !json_stdout.contains("super-secret-value") && !json_stdout.contains("user:pass"),
+            "env_vars values must never leak to JSON stdout:\n{json_stdout}"
+        );
+
+        // 1b. JSON mode serializes unreadable stats as null without failing the command.
+        let stat_err_out = craftport_common::test_util::run_in_isolated_subprocess_with_env(
+            TEST_NAME,
+            ENV_VAR,
+            &[(ENV_VAR, "json_stat_errors")],
+            &[],
+        )
+        .expect("parent should receive subprocess output");
+        let stat_err_stdout = String::from_utf8_lossy(&stat_err_out.stdout);
+        let parsed_err: serde_json::Value =
+            serde_json::from_str(extract_test_stdout(&stat_err_stdout, TEST_NAME).trim())
+                .expect("expected valid JSON when stats fail");
+        assert_eq!(parsed_err["id"], "broken");
+        assert!(parsed_err["mods"].is_null());
+        assert!(parsed_err["saves_count"].is_null());
+        assert!(parsed_err["pending_manual_downloads"].is_null());
 
         // 2. Regression check: custom_settings = true && java = None -> Auto (custom).
         let auto_java_out = craftport_common::test_util::run_in_isolated_subprocess_with_env(
