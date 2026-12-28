@@ -71,6 +71,7 @@ cache-error-io = { $source } :,{ $path }, ɥʇɐd ʇɐ ɹoɹɹǝ O/I
 cache-error-json = { $arg0 } :NOSſ ǝsɹɐd oʇ pǝꞁᴉɐℲ
 cache-error-system-time = { $arg0 } :ɹoɹɹǝ ʞɔoꞁɔ ɯǝʇsʎS
 cli-error-init-config = { $err } :uoᴉʇɐɹnᵷᴉɟuoɔ ɹǝɥɔunɐꞁ ǝzᴉꞁɐᴉʇᴉuᴉ oʇ pǝꞁᴉɐℲ
+cli-error-init-load-theme = { $err } :ǝɯǝɥʇ ʇꞁnɐɟǝp ᵷuᴉsn 'ǝɯǝɥʇ IꞀƆ pɐoꞁ oʇ pǝꞁᴉɐℲ
 cli-error-init-runtime = { $err } :ǝɯᴉʇunɹ oᴉʞo⟘ ǝzᴉꞁɐᴉʇᴉuᴉ oʇ pǝꞁᴉɐℲ
 cli-instance-active-none = pǝʇɔǝꞁǝs ǝɔuɐʇsuᴉ ǝʌᴉʇɔɐ oN
 cli-instance-active-set = ({ $id }) { $name } oʇ ʇǝs ǝɔuɐʇsuᴉ ǝʌᴉʇɔⱯ

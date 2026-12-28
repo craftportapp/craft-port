@@ -139,6 +139,11 @@ impl LauncherDirs {
     pub fn update_check_cache_file(&self) -> PathBuf {
         self.cache_dir.join("update-check.json")
     }
+
+    /// CLI theme file path
+    pub fn cli_theme_file(&self) -> PathBuf {
+        self.config_dir().join("cli-theme.toml")
+    }
 }
 
 #[cfg(test)]

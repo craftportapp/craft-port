@@ -141,6 +141,8 @@ cache-error-json = 解析 JSON 失败：{ $arg0 }
 cache-error-system-time = 系统时钟错误：{ $arg0 }
 # Source: Failed to initialize launcher configuration: { $err }
 cli-error-init-config = 初始化启动器配置失败：{ $err }
+# Source: Failed to load CLI theme, using default theme: { $err }
+cli-error-init-load-theme = 加载 CLI 主题失败，使用默认主题：{ $err }
 # Source: Failed to initialize Tokio runtime: { $err }
 cli-error-init-runtime = 初始化 Tokio 运行时失败：{ $err }
 # Source: No active instance selected

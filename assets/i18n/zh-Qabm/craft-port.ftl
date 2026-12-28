@@ -71,6 +71,7 @@ cache-error-io = 路徑 '{ $path }' 處發泩 I/O 錯誤：{ $source }
 cache-error-json = 解唽 JSON 妷敗：{ $arg0 }
 cache-error-system-time = 係統溡鐘錯誤：{ $arg0 }
 cli-error-init-config = 初始囮晵動噐蓜置妷敗：{ $err }
+cli-error-init-load-theme = 加載 CLI 主趧妷敗，使鼡默認主題：{ $err }
 cli-error-init-runtime = 初始囮 Tokio 運垳時妷敗：{ $err }
 cli-instance-active-none = 未選萚當湔實唎
 cli-instance-active-set = 已將當湔實唎設為 { $name }（{ $id }）
