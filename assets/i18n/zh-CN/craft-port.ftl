@@ -145,6 +145,18 @@ cli-error-init-config = 初始化启动器配置失败：{ $err }
 cli-error-init-load-theme = 加载 CLI 主题失败，使用默认主题：{ $err }
 # Source: Failed to initialize Tokio runtime: { $err }
 cli-error-init-runtime = 初始化 Tokio 运行时失败：{ $err }
+# Source: Switch active instance
+cli-instance-action-active = 切换当前实例
+# Source: Delete an instance
+cli-instance-action-delete = 删除实例
+# Source: Show instance info
+cli-instance-action-info = 查看实例信息
+# Source: List instances
+cli-instance-action-list = 列出实例
+# Source: Show instance path
+cli-instance-action-path = 查看实例路径
+# Source: Rename an instance
+cli-instance-action-rename = 重命名实例
 # Source: No active instance selected
 cli-instance-active-none = 未选择当前实例
 # Source: Active instance set to { $name } ({ $id })
@@ -169,6 +181,8 @@ cli-instance-delete-cancelled = 已取消删除
 cli-instance-deleted = 已删除实例 '{ $name }'（{ $id }）
 # Source: Pass --yes to delete an instance in non-interactive mode
 cli-instance-error-delete-confirm = 非交互模式下删除实例请传入 --yes
+# Source: New instance name is required in non-interactive mode
+cli-instance-error-name-required = 非交互模式下必须提供新实例名称
 # Source: Discrete GPU
 cli-instance-flag-dgpu = 独立显卡
 # Source: Fullscreen
@@ -213,6 +227,10 @@ cli-instance-mode-custom = 自定义
 cli-instance-mode-global = 全局
 # Source: { $enabled } enabled, { $disabled } disabled
 cli-instance-mods-detail = 已启用 { $enabled }，已禁用 { $disabled }
+# Source: Select an instance action
+cli-instance-prompt-action = 选择实例操作
+# Source: New instance name
+cli-instance-prompt-new-name = 新实例名称
 # Source: Renamed instance '{ $old }' to '{ $new }'
 cli-instance-renamed = 已将实例 '{ $old }' 重命名为 '{ $new }'
 # Source: Settings
@@ -227,6 +245,8 @@ cli-instance-value-auto = 自动
 cli-instance-warning-manual-downloads = 缺少 { $count } 个手动下载文件
 # Source: Exit
 cli-interactive-action-exit = 退出
+# Source: Manage instances
+cli-interactive-action-instance = 管理实例
 # Source: Launch an instance
 cli-interactive-action-launch = 启动实例
 # Source: Interactive mode requires an interactive terminal

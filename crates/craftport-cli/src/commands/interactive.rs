@@ -6,7 +6,7 @@ use craftport_i18n::t;
 
 use crate::{
     cli::LaunchArgs,
-    commands::{CliContext, launch},
+    commands::{CliContext, instance, launch},
 };
 
 pub async fn run(ctx: &CliContext) -> anyhow::Result<()> {
@@ -26,12 +26,21 @@ pub async fn run(ctx: &CliContext) -> anyhow::Result<()> {
             t!("cli-interactive-action-launch", "Launch an instance"),
             "",
         )
+        .item(
+            "instance",
+            t!("cli-interactive-action-instance", "Manage instances"),
+            "",
+        )
         .item("exit", t!("cli-interactive-action-exit", "Exit"), "")
         .interact();
 
     match action {
         Ok("launch") => {
             launch::run(ctx, &LaunchArgs::default()).await?;
+            Ok(())
+        }
+        Ok("instance") => {
+            instance::run_interactive(ctx).await?;
             Ok(())
         }
         Ok(_) => Ok(()),

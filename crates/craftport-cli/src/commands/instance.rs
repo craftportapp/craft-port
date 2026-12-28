@@ -167,12 +167,17 @@ pub fn run_active(ctx: &CliContext, args: &ActiveArgs) -> anyhow::Result<()> {
             name: instance.config.name.clone(),
         };
         return ctx.output(&output, || {
-            ctx.print_ok(&t!(
+            let msg = t!(
                 "cli-instance-active-set",
                 "Active instance set to {name} ({id})",
                 name = output.name,
                 id = output.id
-            ));
+            );
+            if ctx.has_intro() {
+                ctx.finish_outro(msg)?;
+            } else {
+                ctx.print_ok(&msg);
+            }
             Ok(())
         });
     }
@@ -209,12 +214,30 @@ pub fn run_rename(ctx: &CliContext, args: &RenameArgs) -> anyhow::Result<()> {
     let mgr = InstanceManager::load(ctx.dirs.versions_dir(), ctx.dirs.config_dir().to_path_buf())
         .localize()?;
 
-    let mut instance = resolve_instance(&mgr, Some(&args.instance), ctx)?;
+    let mut instance = resolve_instance(&mgr, args.instance.as_deref(), ctx)?;
 
-    InstanceConfig::validate_instance_name(&args.name).localize()?;
+    let raw_name = match &args.name {
+        Some(name) => name.clone(),
+        None => {
+            if !ctx.interactive {
+                bail!(t!(
+                    "cli-instance-error-name-required",
+                    "New instance name is required in non-interactive mode"
+                ));
+            }
+
+            ctx.mark_prompt_open();
+            cliclack::input(t!("cli-instance-prompt-new-name", "New instance name"))
+                .default_input(&instance.config.name)
+                .validate(|input: &String| InstanceConfig::validate_instance_name(input).localize())
+                .interact()?
+        }
+    };
+
+    InstanceConfig::validate_instance_name(&raw_name).localize()?;
 
     let old_name = instance.config.name.clone();
-    let new_name = args.name.trim().to_owned();
+    let new_name = raw_name.trim().to_owned();
     instance.config.name = new_name.clone();
     instance.save_config().localize()?;
 
@@ -225,12 +248,17 @@ pub fn run_rename(ctx: &CliContext, args: &RenameArgs) -> anyhow::Result<()> {
     };
 
     ctx.output(&output, || {
-        ctx.print_ok(&t!(
+        let msg = t!(
             "cli-instance-renamed",
             "Renamed instance '{old}' to '{new}'",
             old = output.old_name,
             new = output.name
-        ));
+        );
+        if ctx.has_intro() {
+            ctx.finish_outro(msg)?;
+        } else {
+            ctx.print_ok(&msg);
+        }
         Ok(())
     })
 }
@@ -768,6 +796,69 @@ pub async fn run(ctx: &CliContext, args: &InstanceArgs) -> anyhow::Result<()> {
     }
 }
 
+pub async fn run_interactive(ctx: &CliContext) -> anyhow::Result<()> {
+    if !ctx.interactive {
+        bail!(t!(
+            "cli-interactive-error-tty-required",
+            "Interactive mode requires an interactive terminal"
+        ));
+    }
+
+    ctx.mark_prompt_open();
+    let action = cliclack::select(t!(
+        "cli-instance-prompt-action",
+        "Select an instance action"
+    ))
+    .item("list", t!("cli-instance-action-list", "List instances"), "")
+    .item(
+        "info",
+        t!("cli-instance-action-info", "Show instance info"),
+        "",
+    )
+    .item(
+        "active",
+        t!("cli-instance-action-active", "Switch active instance"),
+        "",
+    )
+    .item(
+        "rename",
+        t!("cli-instance-action-rename", "Rename an instance"),
+        "",
+    )
+    .item(
+        "path",
+        t!("cli-instance-action-path", "Show instance path"),
+        "",
+    )
+    .item(
+        "delete",
+        t!("cli-instance-action-delete", "Delete an instance"),
+        "",
+    )
+    .interact()?;
+
+    match action {
+        "list" => run_list(ctx, &ListArgs::default()),
+        "info" => run_info(ctx, &InfoArgs::default()),
+        "rename" => run_rename(ctx, &RenameArgs::default()),
+        "path" => run_path(ctx, &PathArgs::default()),
+        "delete" => run_delete(ctx, &DeleteArgs::default()),
+        "active" => {
+            let mgr =
+                InstanceManager::load(ctx.dirs.versions_dir(), ctx.dirs.config_dir().to_path_buf())
+                    .localize()?;
+            let inst = resolve_instance(&mgr, None, ctx)?;
+            run_active(
+                ctx,
+                &ActiveArgs {
+                    instance: Some(inst.id().to_owned()),
+                },
+            )
+        }
+        _ => Ok(()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1092,8 +1183,8 @@ mod tests {
             run_rename(
                 &ctx,
                 &RenameArgs {
-                    instance: "alpha".to_string(),
-                    name: "  Trimmed Name  ".to_string(),
+                    instance: Some("alpha".to_string()),
+                    name: Some("  Trimmed Name  ".to_string()),
                 },
             )
             .expect("rename should succeed");
@@ -1122,8 +1213,8 @@ mod tests {
             let err = run_rename(
                 &ctx,
                 &RenameArgs {
-                    instance: "alpha".to_string(),
-                    name: bad_name.to_string(),
+                    instance: Some("alpha".to_string()),
+                    name: Some(bad_name.to_string()),
                 },
             );
             assert!(err.is_err(), "rename with {bad_name:?} should fail");
@@ -1154,6 +1245,51 @@ mod tests {
         assert_eq!(parsed["id"], "alpha");
         assert_eq!(parsed["old_name"], "Old Name");
         assert_eq!(parsed["name"], "Trimmed Name");
+    }
+
+    #[test]
+    fn test_run_rename_requires_args_in_non_interactive_mode() {
+        let temp = TempDirGuard::create_in_temp("cli_inst_rename_non_interactive")
+            .expect("failed to create tempdir");
+        let ctx = ctx_in(&temp, LauncherConfig::default(), true);
+        save_test_instance("alpha", "Original", "1.21.4", &ctx.dirs.versions_dir());
+
+        let missing_instance = run_rename(&ctx, &RenameArgs::default())
+            .expect_err("non-interactive rename without instance should fail");
+        assert_eq!(
+            missing_instance.to_string(),
+            t!(
+                "cli-launch-error-instance-required",
+                "Instance ID or name is required in non-interactive mode"
+            )
+        );
+
+        let missing_name = run_rename(
+            &ctx,
+            &RenameArgs {
+                instance: Some("alpha".to_string()),
+                name: None,
+            },
+        )
+        .expect_err("non-interactive rename without new name should fail");
+        assert_eq!(
+            missing_name.to_string(),
+            t!(
+                "cli-instance-error-name-required",
+                "New instance name is required in non-interactive mode"
+            )
+        );
+
+        let reloaded = InstanceManager::load(ctx.dirs.versions_dir(), ctx.dirs.config_dir().into())
+            .expect("should reload manager");
+        assert_eq!(
+            reloaded
+                .instance("alpha")
+                .expect("instance exists")
+                .config
+                .name,
+            "Original"
+        );
     }
 
     #[test]
@@ -1751,5 +1887,21 @@ mod tests {
         assert_eq!(arr.len(), 2);
         assert_eq!(arr[0]["id"], "inst-b");
         assert_eq!(arr[1]["id"], "inst-a");
+    }
+
+    #[tokio::test]
+    async fn test_run_interactive_rejects_non_interactive_context() {
+        let ctx = crate::test_util::non_interactive_ctx();
+
+        let err = run_interactive(&ctx)
+            .await
+            .expect_err("instance interactive mode must fail when context is non-interactive");
+        assert_eq!(
+            err.to_string(),
+            t!(
+                "cli-interactive-error-tty-required",
+                "Interactive mode requires an interactive terminal"
+            )
+        );
     }
 }
