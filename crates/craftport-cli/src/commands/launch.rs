@@ -15,85 +15,25 @@ use craftport_core::{
 use craftport_i18n::{LocalizedResultExt, t};
 use craftport_minecraft::{AssetIndex, VersionMetadata, download};
 use indicatif::ProgressBar;
+use serde::Serialize;
 use tracing::warn;
 use uuid::Uuid;
 
-use crate::{cli::LaunchArgs, commands::CliContext, ui};
+use crate::{
+    cli::LaunchArgs,
+    commands::{CliContext, instance::resolve_instance},
+    ui,
+};
 
-fn resolve_instance(
-    mgr: &InstanceManager,
-    query: Option<&str>,
-    ctx: &CliContext,
-) -> anyhow::Result<Instance> {
-    let Some(query) = query else {
-        if !ctx.interactive {
-            bail!(t!(
-                "cli-launch-error-instance-required",
-                "Instance ID or name is required in non-interactive mode"
-            ));
-        }
-
-        let instances = mgr.sorted_instances();
-        if instances.is_empty() {
-            bail!(t!("cli-launch-error-no-instances", "No instances found"));
-        }
-
-        ctx.mark_prompt_open();
-        let mut prompt = cliclack::select(t!("cli-launch-prompt-instance", "Select an instance"))
-            .filter_mode()
-            .max_rows(10);
-
-        for inst in &instances {
-            let hint = match inst.config.mod_loader {
-                ModLoader::Vanilla => inst.config.game_version.clone(),
-                loader => format!("{} · {}", inst.config.game_version, loader.label()),
-            };
-            prompt = prompt.item(inst.id().to_owned(), &inst.config.name, hint);
-        }
-
-        let selected_id = prompt.interact()?;
-        return mgr.instance(&selected_id).cloned().ok_or_else(|| {
-            anyhow::anyhow!(t!(
-                "cli-launch-error-instance-not-found",
-                "Instance '{query}' not found",
-                query = selected_id
-            ))
-        });
-    };
-
-    // Return immediately if matched by ID (ID is unique)
-    if let Some(inst) = mgr.instance(query) {
-        return Ok(inst.clone());
-    }
-
-    let matches: Vec<&Instance> = mgr
-        .sorted_instances()
-        .into_iter()
-        .filter(|inst| inst.config.name.eq_ignore_ascii_case(query))
-        .collect();
-
-    // Also treat as a direct match if there is a unique name
-    match matches.as_slice() {
-        [] => bail!(t!(
-            "cli-launch-error-instance-not-found",
-            "Instance '{query}' not found",
-            query = query
-        )),
-        [single] => Ok((*single).clone()),
-        multiple => {
-            let ids = multiple
-                .iter()
-                .map(|inst| inst.id())
-                .collect::<Vec<_>>()
-                .join(", ");
-            bail!(t!(
-                "cli-launch-error-instance-ambiguous",
-                "Multiple instances match '{query}'; specify one of these IDs: {ids}",
-                query = query,
-                ids = ids
-            ))
-        }
-    }
+#[derive(Serialize)]
+struct LaunchOutput {
+    instance_id: String,
+    instance_name: String,
+    account: String,
+    pid: Option<u32>,
+    detached: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    exit_code: Option<i32>,
 }
 
 fn resolve_account(
@@ -473,24 +413,18 @@ pub async fn run(ctx: &CliContext, args: &LaunchArgs) -> anyhow::Result<()> {
     };
 
     // No progress bar here yet, just print directly.
-    eprintln!(
-        "{}",
-        ui::format_kv(
-            &t!("cli-launch-label-instance", "Instance"),
-            &instance.config.name,
-            Some(&instance_detail),
-        )
+    ctx.print_kv(
+        &t!("cli-launch-label-instance", "Instance"),
+        &instance.config.name,
+        Some(&instance_detail),
     );
-    eprintln!(
-        "{}",
-        ui::format_kv(
-            &t!("cli-launch-label-account", "Account"),
-            &account.username,
-            Some(&account_detail),
-        )
+    ctx.print_kv(
+        &t!("cli-launch-label-account", "Account"),
+        &account.username,
+        Some(&account_detail),
     );
 
-    let pb = ui::new_spinner(t!("cli-launch-stage-preparing", "Preparing launch..."));
+    let pb = ctx.spinner(t!("cli-launch-stage-preparing", "Preparing launch..."));
     let result = prepare_and_spawn(ctx, args, &instance, &mut account, &mut store, &pb).await;
     // Clear the progress bar before handling errors.
     pb.finish_and_clear();
@@ -513,22 +447,34 @@ pub async fn run(ctx: &CliContext, args: &LaunchArgs) -> anyhow::Result<()> {
         .id
         .map_or_else(|| "?".to_string(), |pid| pid.to_string());
 
-    ui::print_ok(&t!(
+    ctx.print_ok(&t!(
         "cli-launch-started",
         "Minecraft started (PID {pid})",
         pid = pid_text
     ));
 
+    let mut output = LaunchOutput {
+        instance_id: instance.id().to_owned(),
+        instance_name: instance.config.name.clone(),
+        account: account.username.clone(),
+        pid: process.id,
+        detached: args.detach,
+        exit_code: None,
+    };
+
     if args.detach {
-        return Ok(());
+        return ctx.output(&output, || Ok(()));
     }
 
     let status = process.wait().await?;
 
     match ExitReason::from_status(status) {
         None => {
-            ui::print_ok(&t!("cli-launch-exited", "Minecraft exited cleanly"));
-            Ok(())
+            output.exit_code = Some(0);
+            ctx.output(&output, || {
+                ctx.print_ok(&t!("cli-launch-exited", "Minecraft exited cleanly"));
+                Ok(())
+            })
         }
         Some(reason) => {
             let logs_dir = instance.game_dir().join("logs");
@@ -558,13 +504,9 @@ pub async fn run(ctx: &CliContext, args: &LaunchArgs) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::non_interactive_ctx;
     use craftport_common::fs::TempDirGuard;
-    use craftport_core::LauncherConfig;
-    use craftport_core::test_util::{make_test_instance, mock_dirs};
-
-    fn non_interactive_ctx() -> CliContext {
-        CliContext::new(mock_dirs(), LauncherConfig::default(), true)
-    }
+    use craftport_core::test_util::make_test_instance;
 
     fn make_instance(base_dir: &std::path::Path, id: &str, name: &str) -> Instance {
         make_test_instance(id, name, "1.21.4", base_dir)
@@ -695,5 +637,38 @@ mod tests {
             AccountStore::load_or_default(&accounts_file).expect("should load accounts.json");
         assert!(no_active_store.active_account().is_none());
         assert!(resolve_account(&no_active_store, None, &ctx).is_err());
+    }
+
+    #[test]
+    fn test_launch_output_json_serialization() {
+        let detached = LaunchOutput {
+            instance_id: "alpha".to_string(),
+            instance_name: "Alpha Pack".to_string(),
+            account: "Steve".to_string(),
+            pid: Some(4242),
+            detached: true,
+            exit_code: None,
+        };
+        let detached_json =
+            serde_json::to_value(&detached).expect("detached LaunchOutput should serialize");
+        assert_eq!(detached_json["instance_id"], "alpha");
+        assert_eq!(detached_json["instance_name"], "Alpha Pack");
+        assert_eq!(detached_json["account"], "Steve");
+        assert_eq!(detached_json["pid"], 4242);
+        assert_eq!(detached_json["detached"], true);
+        assert!(
+            detached_json.get("exit_code").is_none(),
+            "exit_code should be omitted when None, got: {detached_json}"
+        );
+
+        let waited = LaunchOutput {
+            exit_code: Some(0),
+            detached: false,
+            ..detached
+        };
+        let waited_json =
+            serde_json::to_value(&waited).expect("waited LaunchOutput should serialize");
+        assert_eq!(waited_json["detached"], false);
+        assert_eq!(waited_json["exit_code"], 0);
     }
 }

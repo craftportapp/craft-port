@@ -9,7 +9,7 @@ use tracing_appender::{
 };
 use tracing_subscriber::{EnvFilter, fmt, layer::SubscriberExt, util::SubscriberInitExt};
 
-use crate::cli::ColorChoice;
+use crate::{cli::ColorChoice, ui::write_stderr};
 
 pub fn init_logging(logs_dir: &Path, color: ColorChoice, verbose: bool) -> Option<WorkerGuard> {
     let mut filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
@@ -51,7 +51,7 @@ pub fn init_logging(logs_dir: &Path, color: ColorChoice, verbose: bool) -> Optio
             (Some(layer), Some(guard))
         }
         Err(err) => {
-            eprintln!("Failed to initialize file logging: {err}");
+            write_stderr(&format!("Failed to initialize file logging: {err}"));
             (None, None)
         }
     };

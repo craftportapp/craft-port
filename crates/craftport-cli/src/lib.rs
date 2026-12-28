@@ -6,6 +6,9 @@ pub mod commands;
 pub mod logging;
 pub mod ui;
 
+#[cfg(test)]
+pub(crate) mod test_util;
+
 use std::{ffi::OsString, process::ExitCode};
 
 use clap::{CommandFactory, FromArgMatches};
@@ -89,11 +92,14 @@ pub fn try_run_from_env(mode: EntryMode) -> Option<ExitCode> {
     let (dirs, config) = match loaded {
         Ok(v) => v,
         Err(err) => {
-            ui::print_err(&t!(
-                "cli-error-init-config",
-                "Failed to initialize launcher configuration: {err}",
-                err = err
-            ));
+            ui::print_error(
+                cli.json,
+                &t!(
+                    "cli-error-init-config",
+                    "Failed to initialize launcher configuration: {err}",
+                    err = err
+                ),
+            );
             return Some(ExitCode::FAILURE);
         }
     };
@@ -102,19 +108,23 @@ pub fn try_run_from_env(mode: EntryMode) -> Option<ExitCode> {
     let rt = match tokio::runtime::Runtime::new() {
         Ok(rt) => rt,
         Err(err) => {
-            ui::print_err(&t!(
-                "cli-error-init-runtime",
-                "Failed to initialize Tokio runtime: {err}",
-                err = err
-            ));
+            ui::print_error(
+                cli.json,
+                &t!(
+                    "cli-error-init-runtime",
+                    "Failed to initialize Tokio runtime: {err}",
+                    err = err
+                ),
+            );
             return Some(ExitCode::FAILURE);
         }
     };
 
-    let ctx = CliContext::new(dirs, config, cli.non_interactive);
+    let ctx = CliContext::new(dirs, config, cli.non_interactive, cli.json);
 
     let result = match cli.command {
         Some(cli::Commands::Launch(args)) => rt.block_on(commands::launch::run(&ctx, &args)),
+        Some(cli::Commands::Instance(args)) => rt.block_on(commands::instance::run(&ctx, &args)),
         Some(cli::Commands::Interactive) | None => rt.block_on(commands::interactive::run(&ctx)),
     };
 
@@ -134,7 +144,9 @@ pub fn try_run_from_env(mode: EntryMode) -> Option<ExitCode> {
             if ctx.has_intro() {
                 let _ = ctx.cancel_outro(err.to_string());
             } else {
-                ui::print_err(&err.to_string());
+                // Only print command execution errors here
+                // do not print errors during execution.
+                ui::print_error(cli.json, &err.to_string());
             }
             ExitCode::FAILURE
         }

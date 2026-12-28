@@ -143,6 +143,86 @@ cache-error-system-time = 系统时钟错误：{ $arg0 }
 cli-error-init-config = 初始化启动器配置失败：{ $err }
 # Source: Failed to initialize Tokio runtime: { $err }
 cli-error-init-runtime = 初始化 Tokio 运行时失败：{ $err }
+# Source: No active instance selected
+cli-instance-active-none = 未选择当前实例
+# Source: Active instance set to { $name } ({ $id })
+cli-instance-active-set = 已将当前实例设为 { $name }（{ $id }）
+# Source: active
+cli-instance-badge-active = 当前
+# Source: modpack
+cli-instance-badge-modpack = 整合包
+# Source: ID
+cli-instance-col-id = ID
+# Source: Loader
+cli-instance-col-loader = 加载器
+# Source: Name
+cli-instance-col-name = 名称
+# Source: Version
+cli-instance-col-version = 版本
+# Source: Delete instance '{ $name }' ({ $id }) and all its files?
+cli-instance-confirm-delete = 确定要删除实例 '{ $name }'（{ $id }）及其所有文件吗？
+# Source: Deletion cancelled
+cli-instance-delete-cancelled = 已取消删除
+# Source: Deleted instance '{ $name }' ({ $id })
+cli-instance-deleted = 已删除实例 '{ $name }'（{ $id }）
+# Source: Pass --yes to delete an instance in non-interactive mode
+cli-instance-error-delete-confirm = 非交互模式下删除实例请传入 --yes
+# Source: Discrete GPU
+cli-instance-flag-dgpu = 独立显卡
+# Source: Fullscreen
+cli-instance-flag-fullscreen = 全屏
+# Source: Skip integrity
+cli-instance-flag-skip-integrity = 跳过完整性检查
+# Source: Skip Java check
+cli-instance-flag-skip-java = 跳过 Java 检查
+# Source: Wayland
+cli-instance-flag-wayland = Wayland
+# Source: Active instance
+cli-instance-label-active = 当前实例
+# Source: Directory
+cli-instance-label-dir = 目录
+# Source: ID
+cli-instance-label-id = ID
+# Source: Java
+cli-instance-label-java = Java
+# Source: JVM Args
+cli-instance-label-jvm-args = JVM 参数
+# Source: Loader
+cli-instance-label-loader = 加载器
+# Source: Memory
+cli-instance-label-memory = 内存
+# Source: Mods
+cli-instance-label-mods = 模组
+# Source: Options
+cli-instance-label-options = 选项
+# Source: Saves
+cli-instance-label-saves = 存档
+# Source: Mode
+cli-instance-label-settings-mode = 模式
+# Source: Version
+cli-instance-label-version = 版本
+# Source: Wrapper
+cli-instance-label-wrapper = 包装命令
+# Source: No instances found
+cli-instance-list-empty = 未找到任何实例
+# Source: Custom
+cli-instance-mode-custom = 自定义
+# Source: Global
+cli-instance-mode-global = 全局
+# Source: { $enabled } enabled, { $disabled } disabled
+cli-instance-mods-detail = 已启用 { $enabled }，已禁用 { $disabled }
+# Source: Renamed instance '{ $old }' to '{ $new }'
+cli-instance-renamed = 已将实例 '{ $old }' 重命名为 '{ $new }'
+# Source: Settings
+cli-instance-section-settings = 设置
+# Source: custom
+cli-instance-source-custom = 自定义
+# Source: global
+cli-instance-source-global = 全局
+# Source: Auto
+cli-instance-value-auto = 自动
+# Source: { $count } manual download(s) missing
+cli-instance-warning-manual-downloads = 缺少 { $count } 个手动下载文件
 # Source: Exit
 cli-interactive-action-exit = 退出
 # Source: Launch an instance
