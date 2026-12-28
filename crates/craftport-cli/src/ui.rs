@@ -325,4 +325,85 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn test_formatters_follow_current_theme_and_color_choice() {
+        const ENV_VAR: &str = "CRAFTPORT_CLI_UI_THEME_FORMAT_TEST_MODE";
+        match std::env::var(ENV_VAR).ok().as_deref() {
+            Some("custom_always") => {
+                crate::cli::ColorChoice::Always.apply();
+                let custom = theme::Theme {
+                    title: theme::Style::new().fg(theme::Color::Rgb(10, 20, 30)).bold(),
+                    section: theme::Style::new().fg(theme::Color::Rgb(40, 50, 60)),
+                    muted: theme::Style::new().fg(theme::Color::Rgb(70, 80, 90)).dim(),
+                    emphasis: theme::Style::new()
+                        .fg(theme::Color::Rgb(100, 110, 120))
+                        .bold(),
+                    ok: theme::Style::new().fg(theme::Color::Rgb(11, 22, 33)),
+                    warn: theme::Style::new().fg(theme::Color::Rgb(44, 55, 66)),
+                    error: theme::Style::new().fg(theme::Color::Rgb(77, 88, 99)),
+                    active: theme::Style::new().fg(theme::Color::Rgb(12, 34, 56)),
+                    tag: theme::Style::new().fg(theme::Color::Rgb(65, 43, 21)),
+                    ..theme::DEFAULT
+                };
+                theme::init(custom);
+
+                let title = format_title("Survival");
+                assert!(title.contains("38;2;10;20;30") && title.contains("Survival"));
+
+                let section = format_section("Java");
+                assert!(section.contains("38;2;40;50;60") && section.contains("Java"));
+
+                let kv = format_kv("Version", "1.21.4", Some("Fabric"));
+                assert!(kv.contains("38;2;70;80;90"), "muted missing: {kv:?}");
+                assert!(kv.contains("38;2;100;110;120"), "emphasis missing: {kv:?}");
+                assert!(kv.contains("(Fabric)"));
+
+                assert!(format_ok("Done").contains("38;2;11;22;33"));
+                assert!(format_warn("Careful").contains("38;2;44;55;66"));
+                assert!(format_err("Boom").contains("38;2;77;88;99"));
+
+                let active = format_active_badge("active");
+                assert!(active.contains("38;2;12;34;56") && active.contains("(active)"));
+
+                let tag = format_tag_badge("modpack");
+                assert!(tag.contains("38;2;65;43;21") && tag.contains("(modpack)"));
+
+                let _ = spinner_style();
+                let _ = download_bar_style(true);
+                let _ = download_bar_style(false);
+                return;
+            }
+            Some("never") => {
+                crate::cli::ColorChoice::Never.apply();
+                for rendered in [
+                    format_title("Survival"),
+                    format_section("Java"),
+                    format_kv("Version", "1.21.4", Some("Fabric")),
+                    format_ok("Done"),
+                    format_warn("Careful"),
+                    format_err("Boom"),
+                    format_active_badge("active"),
+                    format_tag_badge("modpack"),
+                ] {
+                    assert!(
+                        !rendered.contains('\x1b'),
+                        "ColorChoice::Never should not emit ANSI: {rendered:?}"
+                    );
+                }
+                return;
+            }
+            Some(other) => panic!("unexpected {ENV_VAR} value: {other}"),
+            None => {}
+        }
+
+        for mode in ["custom_always", "never"] {
+            craftport_common::test_util::run_in_isolated_subprocess_with_env(
+                "ui::tests::test_formatters_follow_current_theme_and_color_choice",
+                ENV_VAR,
+                &[(ENV_VAR, mode)],
+                &["NO_COLOR", "CLICOLOR", "CLICOLOR_FORCE", "FORCE_COLOR"],
+            );
+        }
+    }
 }

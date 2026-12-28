@@ -174,6 +174,7 @@ mod tests {
             dirs.update_check_cache_file(),
             cache_dir.join("update-check.json")
         );
+        assert_eq!(dirs.cli_theme_file(), config_dir.join("cli-theme.toml"));
     }
 
     #[test]

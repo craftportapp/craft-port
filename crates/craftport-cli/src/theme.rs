@@ -488,3 +488,519 @@ pub fn current() -> &'static Theme {
 pub fn init(theme: Theme) {
     let _ = CURRENT.set(theme);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::borrow::Cow;
+
+    use craftport_common::fs::TempDirGuard;
+    use owo_colors::OwoColorize;
+
+    #[test]
+    fn test_color_to_owo_all_variants() {
+        use owo_colors::{AnsiColors, DynColors};
+
+        let cases = [
+            (Color::Black, DynColors::Ansi(AnsiColors::Black)),
+            (Color::Red, DynColors::Ansi(AnsiColors::Red)),
+            (Color::Green, DynColors::Ansi(AnsiColors::Green)),
+            (Color::Yellow, DynColors::Ansi(AnsiColors::Yellow)),
+            (Color::Blue, DynColors::Ansi(AnsiColors::Blue)),
+            (Color::Magenta, DynColors::Ansi(AnsiColors::Magenta)),
+            (Color::Cyan, DynColors::Ansi(AnsiColors::Cyan)),
+            (Color::White, DynColors::Ansi(AnsiColors::White)),
+            (Color::BrightBlack, DynColors::Ansi(AnsiColors::BrightBlack)),
+            (Color::BrightRed, DynColors::Ansi(AnsiColors::BrightRed)),
+            (Color::BrightGreen, DynColors::Ansi(AnsiColors::BrightGreen)),
+            (
+                Color::BrightYellow,
+                DynColors::Ansi(AnsiColors::BrightYellow),
+            ),
+            (Color::BrightBlue, DynColors::Ansi(AnsiColors::BrightBlue)),
+            (
+                Color::BrightMagenta,
+                DynColors::Ansi(AnsiColors::BrightMagenta),
+            ),
+            (Color::BrightCyan, DynColors::Ansi(AnsiColors::BrightCyan)),
+            (Color::BrightWhite, DynColors::Ansi(AnsiColors::BrightWhite)),
+            (
+                Color::Rgb(0x12, 0x34, 0x56),
+                DynColors::Rgb(0x12, 0x34, 0x56),
+            ),
+        ];
+
+        for (color, expected) in cases {
+            assert_eq!(color.to_owo(), expected, "failed for {color:?}");
+        }
+    }
+
+    #[test]
+    fn test_color_to_comfy_all_variants() {
+        let cases = [
+            (Color::Black, comfy_table::Color::Black),
+            (Color::Red, comfy_table::Color::DarkRed),
+            (Color::Green, comfy_table::Color::DarkGreen),
+            (Color::Yellow, comfy_table::Color::DarkYellow),
+            (Color::Blue, comfy_table::Color::DarkBlue),
+            (Color::Magenta, comfy_table::Color::DarkMagenta),
+            (Color::Cyan, comfy_table::Color::DarkCyan),
+            (Color::White, comfy_table::Color::Grey),
+            (Color::BrightBlack, comfy_table::Color::DarkGrey),
+            (Color::BrightRed, comfy_table::Color::Red),
+            (Color::BrightGreen, comfy_table::Color::Green),
+            (Color::BrightYellow, comfy_table::Color::Yellow),
+            (Color::BrightBlue, comfy_table::Color::Blue),
+            (Color::BrightMagenta, comfy_table::Color::Magenta),
+            (Color::BrightCyan, comfy_table::Color::Cyan),
+            (Color::BrightWhite, comfy_table::Color::White),
+            (
+                Color::Rgb(203, 166, 247),
+                comfy_table::Color::Rgb {
+                    r: 203,
+                    g: 166,
+                    b: 247,
+                },
+            ),
+        ];
+
+        for (color, expected) in cases {
+            assert_eq!(color.to_comfy(), expected, "failed for {color:?}");
+        }
+    }
+
+    #[test]
+    fn test_color_to_clap_all_variants() {
+        use clap::builder::styling::{AnsiColor, Color as ClapColor, RgbColor};
+
+        let cases = [
+            (Color::Black, ClapColor::Ansi(AnsiColor::Black)),
+            (Color::Red, ClapColor::Ansi(AnsiColor::Red)),
+            (Color::Green, ClapColor::Ansi(AnsiColor::Green)),
+            (Color::Yellow, ClapColor::Ansi(AnsiColor::Yellow)),
+            (Color::Blue, ClapColor::Ansi(AnsiColor::Blue)),
+            (Color::Magenta, ClapColor::Ansi(AnsiColor::Magenta)),
+            (Color::Cyan, ClapColor::Ansi(AnsiColor::Cyan)),
+            (Color::White, ClapColor::Ansi(AnsiColor::White)),
+            (Color::BrightBlack, ClapColor::Ansi(AnsiColor::BrightBlack)),
+            (Color::BrightRed, ClapColor::Ansi(AnsiColor::BrightRed)),
+            (Color::BrightGreen, ClapColor::Ansi(AnsiColor::BrightGreen)),
+            (
+                Color::BrightYellow,
+                ClapColor::Ansi(AnsiColor::BrightYellow),
+            ),
+            (Color::BrightBlue, ClapColor::Ansi(AnsiColor::BrightBlue)),
+            (
+                Color::BrightMagenta,
+                ClapColor::Ansi(AnsiColor::BrightMagenta),
+            ),
+            (Color::BrightCyan, ClapColor::Ansi(AnsiColor::BrightCyan)),
+            (Color::BrightWhite, ClapColor::Ansi(AnsiColor::BrightWhite)),
+            (Color::Rgb(1, 2, 3), ClapColor::Rgb(RgbColor(1, 2, 3))),
+        ];
+
+        for (color, expected) in cases {
+            assert_eq!(color.to_clap(), expected, "failed for {color:?}");
+        }
+    }
+
+    #[test]
+    fn test_color_to_indicatif_all_variants_and_rgb_quantization() {
+        let ansi_cases = [
+            (Color::Black, "black"),
+            (Color::Red, "red"),
+            (Color::Green, "green"),
+            (Color::Yellow, "yellow"),
+            (Color::Blue, "blue"),
+            (Color::Magenta, "magenta"),
+            (Color::Cyan, "cyan"),
+            (Color::White, "white"),
+            (Color::BrightBlack, "black.bright"),
+            (Color::BrightRed, "red.bright"),
+            (Color::BrightGreen, "green.bright"),
+            (Color::BrightYellow, "yellow.bright"),
+            (Color::BrightBlue, "blue.bright"),
+            (Color::BrightMagenta, "magenta.bright"),
+            (Color::BrightCyan, "cyan.bright"),
+            (Color::BrightWhite, "white.bright"),
+        ];
+
+        for (color, expected) in ansi_cases {
+            let actual = color.to_indicatif();
+            assert!(
+                matches!(actual, Cow::Borrowed(_)),
+                "ANSI color {color:?} should borrow static str"
+            );
+            assert_eq!(actual.as_ref(), expected, "failed for {color:?}");
+        }
+
+        let rgb_cases = [
+            (Color::Rgb(0, 0, 0), "16"),
+            (Color::Rgb(255, 255, 255), "231"),
+            (Color::Rgb(255, 0, 0), "196"),
+            (Color::Rgb(0, 255, 0), "46"),
+            (Color::Rgb(0, 0, 255), "21"),
+            // Rounding check: 254 -> 5, 128 -> 3, 1 -> 0 => 16 + 180 + 18 + 0 = 214
+            (Color::Rgb(254, 128, 1), "214"),
+        ];
+
+        for (color, expected) in rgb_cases {
+            let actual = color.to_indicatif();
+            assert!(
+                matches!(actual, Cow::Owned(_)),
+                "RGB color {color:?} should return owned 256-color index"
+            );
+            assert_eq!(actual.as_ref(), expected, "failed for {color:?}");
+        }
+    }
+
+    #[test]
+    fn test_color_display_from_str_and_serde() {
+        #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+        struct Wrapper {
+            color: Color,
+        }
+
+        let roundtrip_cases = [
+            (Color::Black, "black"),
+            (Color::Red, "red"),
+            (Color::Green, "green"),
+            (Color::Yellow, "yellow"),
+            (Color::Blue, "blue"),
+            (Color::Magenta, "magenta"),
+            (Color::Cyan, "cyan"),
+            (Color::White, "white"),
+            (Color::BrightBlack, "bright-black"),
+            (Color::BrightRed, "bright-red"),
+            (Color::BrightGreen, "bright-green"),
+            (Color::BrightYellow, "bright-yellow"),
+            (Color::BrightBlue, "bright-blue"),
+            (Color::BrightMagenta, "bright-magenta"),
+            (Color::BrightCyan, "bright-cyan"),
+            (Color::BrightWhite, "bright-white"),
+            (Color::Rgb(0, 0, 0), "#000000"),
+            (Color::Rgb(0x0a, 0xbc, 0x0f), "#0abc0f"),
+            (Color::Rgb(255, 255, 255), "#ffffff"),
+        ];
+
+        for (color, expected_str) in roundtrip_cases {
+            assert_eq!(color.to_string(), expected_str);
+            assert_eq!(expected_str.parse::<Color>(), Ok(color));
+
+            let serialized =
+                toml::to_string(&Wrapper { color }).expect("color wrapper should serialize");
+            assert!(
+                serialized.contains(&format!("color = \"{expected_str}\"")),
+                "unexpected TOML for {color:?}: {serialized}"
+            );
+            let parsed: Wrapper =
+                toml::from_str(&serialized).expect("color wrapper should deserialize");
+            assert_eq!(parsed.color, color);
+        }
+
+        // Case-insensitive, whitespace-tolerant, underscore and hyphen accepted.
+        let alias_cases = [
+            ("  CYAN  ", Color::Cyan),
+            ("Bright_Green", Color::BrightGreen),
+            ("BRIGHT-BLACK", Color::BrightBlack),
+            ("bright_white", Color::BrightWhite),
+            (" #CBA6F7 ", Color::Rgb(0xcb, 0xa6, 0xf7)),
+            ("#00aAfF", Color::Rgb(0x00, 0xaa, 0xff)),
+        ];
+        for (raw, expected) in alias_cases {
+            assert_eq!(
+                raw.parse::<Color>().expect("valid alias should parse"),
+                expected,
+                "failed for '{raw}'"
+            );
+        }
+
+        // Invalid strings (including 6-byte non-ASCII UTF-8) must return Err, never panic.
+        for invalid in [
+            "", "   ", "purple", "#", "#fff", "#1234567", "#gggggg", "#12345z", "#你好",
+        ] {
+            assert!(
+                invalid.parse::<Color>().is_err(),
+                "expected '{invalid}' to fail parsing"
+            );
+            let toml_input = format!("color = \"{invalid}\"");
+            assert!(
+                toml::from_str::<Wrapper>(&toml_input).is_err(),
+                "expected TOML '{toml_input}' to fail deserialization"
+            );
+        }
+    }
+
+    #[test]
+    fn test_style_builders_and_backend_conversions() {
+        assert_eq!(Style::new(), Style::default());
+        assert_eq!(
+            Style::new(),
+            Style {
+                fg: None,
+                bold: false,
+                dim: false,
+            }
+        );
+
+        let fancy = Style::new().fg(Color::BrightCyan).bold().dim();
+        assert_eq!(fancy.fg, Some(Color::BrightCyan));
+        assert!(fancy.bold);
+        assert!(fancy.dim);
+
+        // owo-colors backend
+        assert_eq!("plain".style(Style::new().to_owo()).to_string(), "plain");
+        let owo_bold = "b".style(Style::new().bold().to_owo()).to_string();
+        assert!(owo_bold.contains("\x1b[") && owo_bold.contains('1'));
+        let owo_dim = "d".style(Style::new().dim().to_owo()).to_string();
+        assert!(owo_dim.contains("\x1b[") && owo_dim.contains('2'));
+        let owo_rgb = "r"
+            .style(Style::new().fg(Color::Rgb(10, 20, 30)).to_owo())
+            .to_string();
+        assert!(
+            owo_rgb.contains("38;2;10;20;30"),
+            "expected truecolor escape, got: {owo_rgb:?}"
+        );
+
+        // comfy-table backend
+        let render_cell = |style: Style| {
+            let mut table = comfy_table::Table::new();
+            table.enforce_styling();
+            table.add_row([style.apply_to_cell(comfy_table::Cell::new("x"))]);
+            table.to_string()
+        };
+        assert!(!render_cell(Style::new()).contains("\x1b["));
+        let comfy_styled = render_cell(Style::new().fg(Color::Green).bold().dim());
+        assert!(
+            comfy_styled.contains("\x1b["),
+            "expected ANSI styling in cell: {comfy_styled:?}"
+        );
+        let comfy_rgb = render_cell(Style::new().fg(Color::Rgb(1, 2, 3)));
+        assert!(
+            comfy_rgb.contains("38;2;1;2;3"),
+            "expected RGB escape in cell: {comfy_rgb:?}"
+        );
+
+        // clap backend
+        use clap::builder::styling::{AnsiColor, Color as ClapColor, Effects};
+        let clap_plain = Style::new().to_clap();
+        assert_eq!(clap_plain.get_fg_color(), None);
+        assert_eq!(clap_plain.get_effects(), Effects::new());
+
+        let clap_fancy = fancy.to_clap();
+        assert_eq!(
+            clap_fancy.get_fg_color(),
+            Some(ClapColor::Ansi(AnsiColor::BrightCyan))
+        );
+        assert!(clap_fancy.get_effects().contains(Effects::BOLD));
+        assert!(clap_fancy.get_effects().contains(Effects::DIMMED));
+
+        // indicatif backend
+        assert_eq!(Style::new().to_indicatif(), "");
+        assert_eq!(Style::new().dim().to_indicatif(), "dim");
+        assert_eq!(Style::new().bold().to_indicatif(), "bold");
+        assert_eq!(Style::new().fg(Color::Cyan).to_indicatif(), "cyan");
+        assert_eq!(fancy.to_indicatif(), "cyan.bright.bold.dim");
+        assert!(
+            indicatif::ProgressStyle::with_template(&format!(
+                "{{spinner:.{}}} {{msg}}",
+                fancy.to_indicatif()
+            ))
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn test_style_toml_skips_default_fields() {
+        #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+        struct StylesDoc {
+            plain: Style,
+            dim_only: Style,
+            colored_bold: Style,
+        }
+
+        let doc = StylesDoc {
+            plain: Style::new(),
+            dim_only: Style::new().dim(),
+            colored_bold: Style::new().fg(Color::Cyan).bold(),
+        };
+
+        let rendered = toml::to_string_pretty(&doc).expect("styles should serialize");
+        assert!(
+            !rendered.contains("bold = false") && !rendered.contains("dim = false"),
+            "false boolean flags should be omitted:\n{rendered}"
+        );
+        assert!(rendered.contains("fg = \"cyan\""));
+        assert!(rendered.contains("bold = true"));
+        assert!(rendered.contains("dim = true"));
+
+        let parsed: StylesDoc = toml::from_str(&rendered).expect("styles should deserialize");
+        assert_eq!(parsed, doc);
+    }
+
+    #[test]
+    fn test_defaults_loader_lookup_and_clap_styles() {
+        assert_eq!(Theme::default(), DEFAULT);
+        assert_eq!(ProgressTheme::default(), DEFAULT.progress);
+        assert_eq!(LoaderTheme::default(), DEFAULT.loader);
+        assert_eq!(HelpTheme::default(), DEFAULT.help);
+
+        let custom_loaders = LoaderTheme {
+            vanilla: Style::new().fg(Color::White),
+            fabric: Style::new().fg(Color::BrightGreen),
+            forge: Style::new().fg(Color::BrightYellow),
+            neoforge: Style::new().fg(Color::BrightRed),
+            quilt: Style::new().fg(Color::Rgb(0x91, 0x41, 0xac)),
+        };
+        assert_eq!(
+            custom_loaders.get(ModLoader::Vanilla),
+            custom_loaders.vanilla
+        );
+        assert_eq!(custom_loaders.get(ModLoader::Fabric), custom_loaders.fabric);
+        assert_eq!(custom_loaders.get(ModLoader::Forge), custom_loaders.forge);
+        assert_eq!(
+            custom_loaders.get(ModLoader::NeoForge),
+            custom_loaders.neoforge
+        );
+        assert_eq!(custom_loaders.get(ModLoader::Quilt), custom_loaders.quilt);
+
+        let custom_theme = Theme {
+            help: HelpTheme {
+                header: Style::new().fg(Color::Red).bold(),
+                usage: Style::new().fg(Color::Green),
+                literal: Style::new().fg(Color::Blue).bold(),
+                placeholder: Style::new().fg(Color::Yellow).dim(),
+                valid: Style::new().fg(Color::Cyan),
+                invalid: Style::new().fg(Color::Magenta).bold(),
+                error: Style::new().fg(Color::Rgb(255, 85, 85)).bold(),
+            },
+            ..DEFAULT
+        };
+        let styles = custom_theme.clap_styles();
+        assert_eq!(*styles.get_header(), custom_theme.help.header.to_clap());
+        assert_eq!(*styles.get_usage(), custom_theme.help.usage.to_clap());
+        assert_eq!(*styles.get_literal(), custom_theme.help.literal.to_clap());
+        assert_eq!(
+            *styles.get_placeholder(),
+            custom_theme.help.placeholder.to_clap()
+        );
+        assert_eq!(*styles.get_valid(), custom_theme.help.valid.to_clap());
+        assert_eq!(*styles.get_invalid(), custom_theme.help.invalid.to_clap());
+        assert_eq!(*styles.get_error(), custom_theme.help.error.to_clap());
+    }
+
+    #[test]
+    fn test_theme_save_load_or_default_partial_override_and_errors() {
+        let temp =
+            TempDirGuard::create_in_temp("cli_theme_io").expect("failed to create temp test dir");
+
+        // Missing file creates default TOML and returns DEFAULT.
+        let default_path = temp.path().join("nested").join("cli-theme.toml");
+        assert!(!default_path.exists());
+        let loaded_default = Theme::load_or_default(&default_path)
+            .expect("missing theme file should initialize default");
+        assert_eq!(loaded_default, DEFAULT);
+        assert!(default_path.exists());
+
+        let reloaded_default =
+            Theme::load_or_default(&default_path).expect("saved default theme should reload");
+        assert_eq!(reloaded_default, DEFAULT);
+
+        // Full custom theme roundtrip (including RGB values).
+        let custom_path = temp.path().join("custom-theme.toml");
+        let mut custom = DEFAULT;
+        custom.title = Style::new().fg(Color::Rgb(0x89, 0xb4, 0xfa)).bold();
+        custom.loader.quilt = Style::new().fg(Color::Rgb(0xcb, 0xa6, 0xf7));
+        custom.progress.spinner = Style::new().fg(Color::BrightYellow);
+        custom.save(&custom_path).expect("custom theme should save");
+
+        let reloaded_custom =
+            Theme::load_or_default(&custom_path).expect("custom theme should load");
+        assert_eq!(reloaded_custom, custom);
+
+        // Partial override preserves DEFAULT values for all omitted fields and sub-fields.
+        let partial_path = temp.path().join("partial-theme.toml");
+        std::fs::write(
+            &partial_path,
+            r##"
+[title]
+fg = "#cba6f7"
+bold = true
+
+[loader.quilt]
+fg = "#f38ba8"
+
+[progress.spinner]
+fg = "bright_yellow"
+"##,
+        )
+        .expect("failed to write partial theme");
+        let partial = Theme::load_or_default(&partial_path).expect("partial theme should load");
+        assert_eq!(
+            partial.title,
+            Style::new().fg(Color::Rgb(0xcb, 0xa6, 0xf7)).bold()
+        );
+        assert_eq!(
+            partial.loader.quilt,
+            Style::new().fg(Color::Rgb(0xf3, 0x8b, 0xa8))
+        );
+        assert_eq!(
+            partial.progress.spinner,
+            Style::new().fg(Color::BrightYellow)
+        );
+        // Unspecified fields in the same sub-tables and top-level must retain DEFAULT.
+        assert_eq!(partial.loader.fabric, DEFAULT.loader.fabric);
+        assert_eq!(partial.loader.forge, DEFAULT.loader.forge);
+        assert_eq!(partial.loader.vanilla, DEFAULT.loader.vanilla);
+        assert_eq!(partial.loader.neoforge, DEFAULT.loader.neoforge);
+        assert_eq!(partial.progress.bar_filled, DEFAULT.progress.bar_filled);
+        assert_eq!(
+            partial.progress.bar_remaining,
+            DEFAULT.progress.bar_remaining
+        );
+        assert_eq!(partial.help, DEFAULT.help);
+        assert_eq!(partial.ok, DEFAULT.ok);
+        assert_eq!(partial.error, DEFAULT.error);
+
+        // Invalid TOML syntax and invalid color names return Err.
+        let bad_syntax_path = temp.path().join("bad-syntax.toml");
+        std::fs::write(&bad_syntax_path, "not [ valid [[ toml").expect("write bad syntax");
+        assert!(Theme::load_or_default(&bad_syntax_path).is_err());
+
+        let bad_color_path = temp.path().join("bad-color.toml");
+        std::fs::write(&bad_color_path, "[title]\nfg = \"not-a-color\"\n")
+            .expect("write bad color");
+        assert!(Theme::load_or_default(&bad_color_path).is_err());
+    }
+
+    #[test]
+    fn test_current_and_init_in_isolated_subprocess() {
+        const ENV_VAR: &str = "CRAFTPORT_CLI_THEME_CURRENT_TEST_CHILD";
+        if std::env::var(ENV_VAR).ok().as_deref() == Some("1") {
+            assert_eq!(*current(), DEFAULT);
+
+            let first = Theme {
+                title: Style::new().fg(Color::Rgb(0x11, 0x22, 0x33)).bold(),
+                ..DEFAULT
+            };
+            init(first);
+            assert_eq!(*current(), first);
+
+            // Subsequent init calls must be ignored by OnceLock.
+            let second = Theme {
+                title: Style::new().fg(Color::Red),
+                ..DEFAULT
+            };
+            init(second);
+            assert_eq!(*current(), first);
+            return;
+        }
+
+        craftport_common::test_util::run_in_isolated_subprocess_with_env(
+            "theme::tests::test_current_and_init_in_isolated_subprocess",
+            ENV_VAR,
+            &[(ENV_VAR, "1")],
+            &[],
+        );
+    }
+}
