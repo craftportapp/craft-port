@@ -209,4 +209,80 @@ mod tests {
         env.remove("CLIENT_ID");
         assert_eq!(CLIENT_ID.resolve(), compile_time_fallback);
     }
+
+    #[tokio::test]
+    async fn test_login_with_progress_reports_waiting_stage_and_propagates_callback_errors() {
+        use tokio::io::AsyncWriteExt;
+        use tokio::net::TcpStream;
+
+        let client = craftport_common::test_util::test_http_client();
+
+        // OAuth error callback should fire WaitingCallback and propagate OAuthCallbackError.
+        let session = MicrosoftLoginSession::start("dummy_client_id")
+            .await
+            .expect("session should start");
+        let port = session
+            .listener
+            .local_addr()
+            .expect("listener should have local addr")
+            .port();
+
+        let err_client = tokio::spawn(async move {
+            let mut stream = TcpStream::connect(format!("127.0.0.1:{port}"))
+                .await
+                .expect("should connect to callback listener");
+            let req = "GET /callback?error=access_denied&error_description=User+cancelled HTTP/1.1\r\nHost: localhost\r\n\r\n";
+            let _ = stream.write_all(req.as_bytes()).await;
+        });
+
+        let mut stages = Vec::new();
+        let err = MicrosoftAuth::login_with_progress(session, &client, |stage| {
+            stages.push(stage);
+        })
+        .await
+        .expect_err("error callback must fail login");
+        err_client
+            .await
+            .expect("callback client task should finish");
+
+        assert_eq!(stages, vec![LoginStage::WaitingCallback]);
+        assert!(
+            matches!(err, AuthError::OAuthCallbackError { ref error, .. } if error == "access_denied"),
+            "expected OAuthCallbackError(access_denied), got: {err:?}"
+        );
+
+        // State mismatch callback should fire WaitingCallback and propagate StateMismatch.
+        let session = MicrosoftLoginSession::start("dummy_client_id")
+            .await
+            .expect("session should start");
+        let port = session
+            .listener
+            .local_addr()
+            .expect("listener should have local addr")
+            .port();
+
+        let mismatch_client = tokio::spawn(async move {
+            let mut stream = TcpStream::connect(format!("127.0.0.1:{port}"))
+                .await
+                .expect("should connect to callback listener");
+            let req = "GET /callback?code=mock_code&state=wrong_state HTTP/1.1\r\nHost: localhost\r\n\r\n";
+            let _ = stream.write_all(req.as_bytes()).await;
+        });
+
+        let mut stages = Vec::new();
+        let err = MicrosoftAuth::login_with_progress(session, &client, |stage| {
+            stages.push(stage);
+        })
+        .await
+        .expect_err("state mismatch must fail login");
+        mismatch_client
+            .await
+            .expect("callback client task should finish");
+
+        assert_eq!(stages, vec![LoginStage::WaitingCallback]);
+        assert!(
+            matches!(err, AuthError::StateMismatch),
+            "expected StateMismatch, got: {err:?}"
+        );
+    }
 }

@@ -872,6 +872,20 @@ mod tests {
         assert_eq!(ProgressTheme::default(), DEFAULT.progress);
         assert_eq!(LoaderTheme::default(), DEFAULT.loader);
         assert_eq!(HelpTheme::default(), DEFAULT.help);
+        assert_eq!(AccountTypeTheme::default(), DEFAULT.account_type);
+
+        let custom_account_types = AccountTypeTheme {
+            microsoft: Style::new().fg(Color::BrightBlue).bold(),
+            offline: Style::new().fg(Color::White).dim(),
+        };
+        assert_eq!(
+            custom_account_types.get(AccountType::Microsoft),
+            custom_account_types.microsoft
+        );
+        assert_eq!(
+            custom_account_types.get(AccountType::Offline),
+            custom_account_types.offline
+        );
 
         let custom_loaders = LoaderTheme {
             vanilla: Style::new().fg(Color::White),
@@ -940,6 +954,7 @@ mod tests {
         custom.title = Style::new().fg(Color::Rgb(0x89, 0xb4, 0xfa)).bold();
         custom.loader.quilt = Style::new().fg(Color::Rgb(0xcb, 0xa6, 0xf7));
         custom.progress.spinner = Style::new().fg(Color::BrightYellow);
+        custom.account_type.microsoft = Style::new().fg(Color::Rgb(0x89, 0xdc, 0xeb)).bold();
         custom.save(&custom_path).expect("custom theme should save");
 
         let reloaded_custom =
@@ -960,6 +975,9 @@ fg = "#f38ba8"
 
 [progress.spinner]
 fg = "bright_yellow"
+
+[account_type.microsoft]
+fg = "#89dceb"
 "##,
         )
         .expect("failed to write partial theme");
@@ -976,7 +994,12 @@ fg = "bright_yellow"
             partial.progress.spinner,
             Style::new().fg(Color::BrightYellow)
         );
+        assert_eq!(
+            partial.account_type.microsoft,
+            Style::new().fg(Color::Rgb(0x89, 0xdc, 0xeb))
+        );
         // Unspecified fields in the same sub-tables and top-level must retain DEFAULT.
+        assert_eq!(partial.account_type.offline, DEFAULT.account_type.offline);
         assert_eq!(partial.loader.fabric, DEFAULT.loader.fabric);
         assert_eq!(partial.loader.forge, DEFAULT.loader.forge);
         assert_eq!(partial.loader.vanilla, DEFAULT.loader.vanilla);

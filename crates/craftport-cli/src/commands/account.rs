@@ -670,3 +670,805 @@ pub async fn run_interactive(ctx: &CliContext) -> anyhow::Result<()> {
         _ => Ok(()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{cli::ColorChoice, test_util::non_interactive_ctx};
+    use craftport_common::{Language, fs::TempDirGuard, test_util::strip_bidi_isolates};
+    use craftport_core::{LauncherConfig, test_util::mock_dirs_in};
+    use craftport_i18n::apply_language;
+
+    fn ctx_in(temp: &TempDirGuard, config: LauncherConfig, json: bool) -> CliContext {
+        CliContext::new(mock_dirs_in(temp.path()), config, true, json)
+    }
+
+    fn extract_test_stdout(output: &std::process::Output, test_name: &str) -> String {
+        let raw = String::from_utf8_lossy(&output.stdout);
+        let start_marker = format!("test {test_name} ... ");
+        let after_start = raw
+            .split_once(&start_marker)
+            .map(|(_, rest)| rest)
+            .unwrap_or_else(|| panic!("missing start marker '{start_marker}' in:\n{raw}"));
+        let before_result = after_start
+            .split_once("\ntest result:")
+            .map(|(body, _)| body)
+            .unwrap_or_else(|| panic!("missing test result marker in:\n{raw}"));
+        before_result
+            .strip_suffix("ok\n")
+            .or_else(|| before_result.strip_suffix("ok\r\n"))
+            .unwrap_or_else(|| panic!("missing trailing 'ok' in:\n{before_result}"))
+            .to_owned()
+    }
+
+    fn save_accounts(ctx: &CliContext, accounts: &[Account], active_uuid: Option<Uuid>) {
+        let mut store = AccountStore::new();
+        for acc in accounts {
+            store.add_account(acc.clone());
+        }
+        if let Some(uuid) = active_uuid {
+            store
+                .set_active_account(uuid)
+                .expect("active_uuid should exist in test store");
+        }
+        store
+            .save(&ctx.dirs.accounts_file())
+            .expect("failed to save test accounts.json");
+    }
+
+    #[test]
+    fn test_resolve_account_matching_and_errors() {
+        let ctx = non_interactive_ctx();
+
+        // Empty store fails when no query is supplied.
+        let empty = AccountStore::new();
+        assert!(resolve_account(&empty, None, &ctx).is_err());
+
+        let steve = Account::new_offline("Steve").expect("valid offline account");
+        let alex = Account::new_offline("Alex").expect("valid offline account");
+        let ms_steve =
+            Account::new_microsoft("steve", "550e8400-e29b-41d4-a716-446655440000", None)
+                .expect("valid microsoft account");
+
+        let steve_uuid = steve.uuid;
+        let alex_uuid = alex.uuid;
+        let ms_steve_uuid = ms_steve.uuid;
+
+        let mut store = AccountStore::new();
+        store.add_account(steve);
+        store.add_account(alex);
+        store.add_account(ms_steve);
+        store
+            .set_active_account(alex_uuid)
+            .expect("active account should be set");
+
+        // Unlike launch, resolve_account requires an explicit query in non-interactive mode
+        // even when an active account exists.
+        assert!(
+            resolve_account(&store, None, &ctx).is_err(),
+            "missing query in non-interactive mode must fail instead of silently picking active"
+        );
+
+        // Exact UUID match succeeds even when multiple accounts share the same username.
+        let by_uuid = resolve_account(&store, Some(&ms_steve_uuid.to_string()), &ctx)
+            .expect("should match by exact UUID");
+        assert_eq!(by_uuid.uuid, ms_steve_uuid);
+
+        // Case-insensitive unique username match succeeds.
+        let by_name =
+            resolve_account(&store, Some("ALEX"), &ctx).expect("should match unique username");
+        assert_eq!(by_name.uuid, alex_uuid);
+
+        // Ambiguous username fails and lists every matching UUID.
+        let ambig_err = resolve_account(&store, Some("Steve"), &ctx)
+            .expect_err("ambiguous username must fail")
+            .to_string();
+        assert!(
+            ambig_err.contains(&steve_uuid.to_string())
+                && ambig_err.contains(&ms_steve_uuid.to_string()),
+            "ambiguous error should list candidate UUIDs, got: {ambig_err}"
+        );
+
+        // Unknown account fails and mentions the query.
+        let missing_err = resolve_account(&store, Some("Herobrine"), &ctx)
+            .expect_err("unknown account must fail")
+            .to_string();
+        assert!(
+            missing_err.contains("Herobrine"),
+            "not-found error should mention query, got: {missing_err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_run_list_empty_quiet_table_and_json() {
+        const ENV_VAR: &str = "CRAFTPORT_CLI_ACCOUNT_LIST_TEST_MODE";
+        const TEST_NAME: &str =
+            "commands::account::tests::test_run_list_empty_quiet_table_and_json";
+
+        let ms_uuid = Uuid::parse_str("550e8400-e29b-41d4-a716-446655440000")
+            .expect("static test UUID must parse");
+        let skin_url = "https://textures.minecraft.net/texture/testskin";
+        let make_accounts = || {
+            let ms = Account::new_microsoft("Steve", ms_uuid.to_string(), Some(skin_url.into()))
+                .expect("valid ms account");
+            let off = Account::new_offline("Alex").expect("valid offline account");
+            (ms, off)
+        };
+
+        match std::env::var(ENV_VAR).ok().as_deref() {
+            Some("empty_json") => {
+                let temp = TempDirGuard::create_in_temp("cli_acc_list_empty_json")
+                    .expect("failed to create tempdir");
+                let ctx = ctx_in(&temp, LauncherConfig::default(), true);
+                run(
+                    &ctx,
+                    &AccountArgs {
+                        command: AccountCommand::List(ListArgs::default()),
+                    },
+                )
+                .await
+                .expect("empty list JSON should succeed");
+                return;
+            }
+            Some("empty_human") => {
+                ColorChoice::Never.apply();
+                apply_language(Language::English);
+                let temp = TempDirGuard::create_in_temp("cli_acc_list_empty_human")
+                    .expect("failed to create tempdir");
+                let ctx = ctx_in(&temp, LauncherConfig::default(), false);
+                run_list(&ctx, &ListArgs::default()).expect("empty list human should succeed");
+                return;
+            }
+            Some("json") => {
+                let temp = TempDirGuard::create_in_temp("cli_acc_list_json")
+                    .expect("failed to create tempdir");
+                let ctx = ctx_in(&temp, LauncherConfig::default(), true);
+                let (ms, off) = make_accounts();
+                save_accounts(&ctx, &[ms.clone(), off], Some(ms.uuid));
+                run_list(&ctx, &ListArgs::default()).expect("list JSON should succeed");
+                return;
+            }
+            Some("quiet") => {
+                let temp = TempDirGuard::create_in_temp("cli_acc_list_quiet")
+                    .expect("failed to create tempdir");
+                let ctx = ctx_in(&temp, LauncherConfig::default(), false);
+                let (ms, off) = make_accounts();
+                save_accounts(&ctx, &[ms.clone(), off], Some(ms.uuid));
+                run_list(&ctx, &ListArgs { quiet: true }).expect("list --quiet should succeed");
+                return;
+            }
+            Some("table") => {
+                ColorChoice::Never.apply();
+                apply_language(Language::English);
+                let temp = TempDirGuard::create_in_temp("cli_acc_list_table")
+                    .expect("failed to create tempdir");
+                let ctx = ctx_in(&temp, LauncherConfig::default(), false);
+                let (ms, off) = make_accounts();
+                save_accounts(&ctx, &[ms.clone(), off], Some(ms.uuid));
+                run_list(&ctx, &ListArgs::default()).expect("list table should succeed");
+                return;
+            }
+            Some(other) => panic!("unexpected {ENV_VAR} value: {other}"),
+            None => {}
+        }
+
+        let (ms, off) = make_accounts();
+
+        let empty_json = craftport_common::test_util::run_in_isolated_subprocess_with_env(
+            TEST_NAME,
+            ENV_VAR,
+            &[(ENV_VAR, "empty_json")],
+            &[],
+        )
+        .expect("parent should receive subprocess output");
+        let empty_body = extract_test_stdout(&empty_json, TEST_NAME);
+        let empty_val: serde_json::Value =
+            serde_json::from_str(empty_body.trim()).expect("empty list should emit valid JSON");
+        assert_eq!(empty_val, serde_json::json!([]));
+        assert!(
+            String::from_utf8_lossy(&empty_json.stderr)
+                .trim()
+                .is_empty()
+        );
+
+        let empty_human = craftport_common::test_util::run_in_isolated_subprocess_with_env(
+            TEST_NAME,
+            ENV_VAR,
+            &[(ENV_VAR, "empty_human")],
+            &[],
+        )
+        .expect("parent should receive subprocess output");
+        let empty_stderr = String::from_utf8_lossy(&empty_human.stderr);
+        assert!(
+            empty_stderr.contains("No accounts configured"),
+            "expected empty warning on stderr, got:\n{empty_stderr}"
+        );
+        assert!(
+            extract_test_stdout(&empty_human, TEST_NAME)
+                .trim()
+                .is_empty()
+        );
+
+        let json_out = craftport_common::test_util::run_in_isolated_subprocess_with_env(
+            TEST_NAME,
+            ENV_VAR,
+            &[(ENV_VAR, "json")],
+            &[],
+        )
+        .expect("parent should receive subprocess output");
+        let json_body = extract_test_stdout(&json_out, TEST_NAME);
+        let items: serde_json::Value =
+            serde_json::from_str(json_body.trim()).expect("list should emit valid JSON array");
+        let arr = items.as_array().expect("list JSON must be an array");
+        assert_eq!(arr.len(), 2);
+        assert_eq!(arr[0]["uuid"], ms.uuid.to_string());
+        assert_eq!(arr[0]["username"], "Steve");
+        assert_eq!(arr[0]["account_type"], "microsoft");
+        assert_eq!(arr[0]["active"], true);
+        assert_eq!(arr[0]["skin_url"], skin_url);
+        assert_eq!(arr[1]["uuid"], off.uuid.to_string());
+        assert_eq!(arr[1]["username"], "Alex");
+        assert_eq!(arr[1]["account_type"], "offline");
+        assert_eq!(arr[1]["active"], false);
+        assert!(arr[1]["skin_url"].is_null());
+        assert!(String::from_utf8_lossy(&json_out.stderr).trim().is_empty());
+
+        let quiet_out = craftport_common::test_util::run_in_isolated_subprocess_with_env(
+            TEST_NAME,
+            ENV_VAR,
+            &[(ENV_VAR, "quiet")],
+            &[],
+        )
+        .expect("parent should receive subprocess output");
+        let quiet_body = extract_test_stdout(&quiet_out, TEST_NAME);
+        let lines: Vec<&str> = quiet_body.lines().collect();
+        assert_eq!(lines, vec![ms.uuid.to_string(), off.uuid.to_string()]);
+        assert!(String::from_utf8_lossy(&quiet_out.stderr).trim().is_empty());
+
+        let table_out = craftport_common::test_util::run_in_isolated_subprocess_with_env(
+            TEST_NAME,
+            ENV_VAR,
+            &[(ENV_VAR, "table")],
+            &[],
+        )
+        .expect("parent should receive subprocess output");
+        let table_stderr = String::from_utf8_lossy(&table_out.stderr);
+        for needle in [
+            "Username",
+            "Type",
+            "UUID",
+            "*",
+            "Steve",
+            "Microsoft",
+            &ms.uuid.to_string(),
+            "Alex",
+            "Offline",
+            &off.uuid.to_string(),
+        ] {
+            assert!(
+                table_stderr.contains(needle),
+                "expected '{needle}' in table stderr, got:\n{table_stderr}"
+            );
+        }
+        assert!(extract_test_stdout(&table_out, TEST_NAME).trim().is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_run_active_get_set_and_json() {
+        const ENV_VAR: &str = "CRAFTPORT_CLI_ACCOUNT_ACTIVE_TEST_MODE";
+        const TEST_NAME: &str = "commands::account::tests::test_run_active_get_set_and_json";
+
+        let steve = Account::new_offline("Steve").expect("valid offline account");
+        let alex = Account::new_offline("Alex").expect("valid offline account");
+
+        match std::env::var(ENV_VAR).ok().as_deref() {
+            Some("none_json") => {
+                let temp = TempDirGuard::create_in_temp("cli_acc_active_none_json")
+                    .expect("failed to create tempdir");
+                let ctx = ctx_in(&temp, LauncherConfig::default(), true);
+                run_active(&ctx, &ActiveArgs::default()).expect("active query JSON should succeed");
+                return;
+            }
+            Some("none_human") => {
+                ColorChoice::Never.apply();
+                apply_language(Language::English);
+                let temp = TempDirGuard::create_in_temp("cli_acc_active_none_human")
+                    .expect("failed to create tempdir");
+                let ctx = ctx_in(&temp, LauncherConfig::default(), false);
+                run_active(&ctx, &ActiveArgs::default())
+                    .expect("active query human should succeed");
+                return;
+            }
+            Some("get_json") => {
+                let temp = TempDirGuard::create_in_temp("cli_acc_active_get_json")
+                    .expect("failed to create tempdir");
+                let ctx = ctx_in(&temp, LauncherConfig::default(), true);
+                save_accounts(&ctx, &[steve.clone(), alex.clone()], Some(steve.uuid));
+                run_active(&ctx, &ActiveArgs::default()).expect("active get JSON should succeed");
+                return;
+            }
+            Some("get_human") => {
+                ColorChoice::Never.apply();
+                apply_language(Language::English);
+                let temp = TempDirGuard::create_in_temp("cli_acc_active_get_human")
+                    .expect("failed to create tempdir");
+                let ctx = ctx_in(&temp, LauncherConfig::default(), false);
+                save_accounts(&ctx, &[steve.clone(), alex.clone()], Some(steve.uuid));
+                run_active(&ctx, &ActiveArgs::default()).expect("active get human should succeed");
+                return;
+            }
+            Some("set_json") => {
+                let temp = TempDirGuard::create_in_temp("cli_acc_active_set_json")
+                    .expect("failed to create tempdir");
+                let ctx = ctx_in(&temp, LauncherConfig::default(), true);
+                save_accounts(&ctx, &[steve.clone(), alex.clone()], Some(steve.uuid));
+                run(
+                    &ctx,
+                    &AccountArgs {
+                        command: AccountCommand::Active(ActiveArgs {
+                            account: Some("alex".to_string()),
+                        }),
+                    },
+                )
+                .await
+                .expect("active set JSON should succeed");
+
+                let reloaded = AccountStore::load_or_default(&ctx.dirs.accounts_file())
+                    .expect("store should reload");
+                assert_eq!(reloaded.active_uuid(), Some(alex.uuid));
+                return;
+            }
+            Some("set_human") => {
+                ColorChoice::Never.apply();
+                apply_language(Language::English);
+                let temp = TempDirGuard::create_in_temp("cli_acc_active_set_human")
+                    .expect("failed to create tempdir");
+                let ctx = ctx_in(&temp, LauncherConfig::default(), false);
+                save_accounts(&ctx, &[steve.clone(), alex.clone()], Some(steve.uuid));
+                run_active(
+                    &ctx,
+                    &ActiveArgs {
+                        account: Some(alex.uuid.to_string()),
+                    },
+                )
+                .expect("active set human should succeed");
+
+                let reloaded = AccountStore::load_or_default(&ctx.dirs.accounts_file())
+                    .expect("store should reload");
+                assert_eq!(reloaded.active_uuid(), Some(alex.uuid));
+                return;
+            }
+            Some(other) => panic!("unexpected {ENV_VAR} value: {other}"),
+            None => {}
+        }
+
+        let none_json = craftport_common::test_util::run_in_isolated_subprocess_with_env(
+            TEST_NAME,
+            ENV_VAR,
+            &[(ENV_VAR, "none_json")],
+            &[],
+        )
+        .expect("parent should receive subprocess output");
+        let none_body = extract_test_stdout(&none_json, TEST_NAME);
+        let none_val: serde_json::Value =
+            serde_json::from_str(none_body.trim()).expect("none active JSON should parse");
+        assert!(none_val.is_null());
+
+        let none_human = craftport_common::test_util::run_in_isolated_subprocess_with_env(
+            TEST_NAME,
+            ENV_VAR,
+            &[(ENV_VAR, "none_human")],
+            &[],
+        )
+        .expect("parent should receive subprocess output");
+        let none_stderr = String::from_utf8_lossy(&none_human.stderr);
+        assert!(
+            none_stderr.contains("No active account selected"),
+            "expected no-active warning, got:\n{none_stderr}"
+        );
+
+        let get_json = craftport_common::test_util::run_in_isolated_subprocess_with_env(
+            TEST_NAME,
+            ENV_VAR,
+            &[(ENV_VAR, "get_json")],
+            &[],
+        )
+        .expect("parent should receive subprocess output");
+        let get_body = extract_test_stdout(&get_json, TEST_NAME);
+        let get_val: serde_json::Value =
+            serde_json::from_str(get_body.trim()).expect("get active JSON should parse");
+        assert_eq!(get_val["uuid"], steve.uuid.to_string());
+        assert_eq!(get_val["username"], "Steve");
+
+        let get_human = craftport_common::test_util::run_in_isolated_subprocess_with_env(
+            TEST_NAME,
+            ENV_VAR,
+            &[(ENV_VAR, "get_human")],
+            &[],
+        )
+        .expect("parent should receive subprocess output");
+        let get_stderr = strip_bidi_isolates(&String::from_utf8_lossy(&get_human.stderr));
+        assert!(
+            get_stderr.contains("Steve") && get_stderr.contains(&steve.uuid.to_string()),
+            "expected active account details on stderr, got:\n{get_stderr}"
+        );
+
+        let set_json = craftport_common::test_util::run_in_isolated_subprocess_with_env(
+            TEST_NAME,
+            ENV_VAR,
+            &[(ENV_VAR, "set_json")],
+            &[],
+        )
+        .expect("parent should receive subprocess output");
+        let set_body = extract_test_stdout(&set_json, TEST_NAME);
+        let set_val: serde_json::Value =
+            serde_json::from_str(set_body.trim()).expect("set active JSON should parse");
+        assert_eq!(set_val["uuid"], alex.uuid.to_string());
+        assert_eq!(set_val["username"], "Alex");
+        assert!(String::from_utf8_lossy(&set_json.stderr).trim().is_empty());
+
+        let set_human = craftport_common::test_util::run_in_isolated_subprocess_with_env(
+            TEST_NAME,
+            ENV_VAR,
+            &[(ENV_VAR, "set_human")],
+            &[],
+        )
+        .expect("parent should receive subprocess output");
+        let set_stderr = strip_bidi_isolates(&String::from_utf8_lossy(&set_human.stderr));
+        assert!(
+            set_stderr.contains("Alex") && set_stderr.contains(&alex.uuid.to_string()),
+            "expected active-set confirmation on stderr, got:\n{set_stderr}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_run_info_offline_json_human_and_credential_status_serde() {
+        const ENV_VAR: &str = "CRAFTPORT_CLI_ACCOUNT_INFO_TEST_MODE";
+        const TEST_NAME: &str = "commands::account::tests::test_run_info_offline_json_human_and_credential_status_serde";
+
+        let steve = Account::new_offline("Steve").expect("valid offline account");
+
+        match std::env::var(ENV_VAR).ok().as_deref() {
+            Some("json") => {
+                let temp = TempDirGuard::create_in_temp("cli_acc_info_json")
+                    .expect("failed to create tempdir");
+                let ctx = ctx_in(&temp, LauncherConfig::default(), true);
+                save_accounts(&ctx, std::slice::from_ref(&steve), Some(steve.uuid));
+                run(
+                    &ctx,
+                    &AccountArgs {
+                        command: AccountCommand::Info(InfoArgs {
+                            account: Some("steve".to_string()),
+                        }),
+                    },
+                )
+                .await
+                .expect("info JSON should succeed");
+                return;
+            }
+            Some("human") => {
+                ColorChoice::Never.apply();
+                apply_language(Language::English);
+                let temp = TempDirGuard::create_in_temp("cli_acc_info_human")
+                    .expect("failed to create tempdir");
+                let ctx = ctx_in(&temp, LauncherConfig::default(), false);
+                save_accounts(&ctx, std::slice::from_ref(&steve), Some(steve.uuid));
+                run_info(
+                    &ctx,
+                    &InfoArgs {
+                        account: Some(steve.uuid.to_string()),
+                    },
+                )
+                .await
+                .expect("info human should succeed");
+                return;
+            }
+            Some(other) => panic!("unexpected {ENV_VAR} value: {other}"),
+            None => {}
+        }
+
+        // Verify all CredentialStatus variants serialize in snake_case.
+        for (status, expected) in [
+            (CredentialStatus::Valid, "\"valid\""),
+            (CredentialStatus::Expired, "\"expired\""),
+            (CredentialStatus::Missing, "\"missing\""),
+            (CredentialStatus::Unavailable, "\"unavailable\""),
+        ] {
+            assert_eq!(
+                serde_json::to_string(&status).expect("CredentialStatus should serialize"),
+                expected
+            );
+        }
+
+        let json_out = craftport_common::test_util::run_in_isolated_subprocess_with_env(
+            TEST_NAME,
+            ENV_VAR,
+            &[(ENV_VAR, "json")],
+            &[],
+        )
+        .expect("parent should receive subprocess output");
+        let json_body = extract_test_stdout(&json_out, TEST_NAME);
+        let parsed: serde_json::Value =
+            serde_json::from_str(json_body.trim()).expect("info should emit valid JSON");
+        assert_eq!(parsed["uuid"], steve.uuid.to_string());
+        assert_eq!(parsed["username"], "Steve");
+        assert_eq!(parsed["account_type"], "offline");
+        assert_eq!(parsed["active"], true);
+        assert!(parsed["skin_url"].is_null());
+        assert!(parsed["credential_status"].is_null());
+        assert!(String::from_utf8_lossy(&json_out.stderr).trim().is_empty());
+
+        let human_out = craftport_common::test_util::run_in_isolated_subprocess_with_env(
+            TEST_NAME,
+            ENV_VAR,
+            &[(ENV_VAR, "human")],
+            &[],
+        )
+        .expect("parent should receive subprocess output");
+        let human_stderr = strip_bidi_isolates(&String::from_utf8_lossy(&human_out.stderr));
+        for needle in ["Steve", "(active)", &steve.uuid.to_string(), "Offline"] {
+            assert!(
+                human_stderr.contains(needle),
+                "expected '{needle}' in info stderr, got:\n{human_stderr}"
+            );
+        }
+        assert!(
+            !human_stderr.contains("Credentials") && !human_stderr.contains("Skin"),
+            "offline account info should omit Credentials and Skin rows, got:\n{human_stderr}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_run_delete_confirmation_fallback_and_json() {
+        const ENV_VAR: &str = "CRAFTPORT_CLI_ACCOUNT_DELETE_TEST_MODE";
+        const TEST_NAME: &str =
+            "commands::account::tests::test_run_delete_confirmation_fallback_and_json";
+
+        let steve = Account::new_offline("Steve").expect("valid offline account");
+        let alex = Account::new_offline("Alex").expect("valid offline account");
+
+        match std::env::var(ENV_VAR).ok().as_deref() {
+            Some("json") => {
+                let temp = TempDirGuard::create_in_temp("cli_acc_del_json")
+                    .expect("failed to create tempdir");
+                let ctx = ctx_in(&temp, LauncherConfig::default(), true);
+                save_accounts(&ctx, &[steve.clone(), alex.clone()], Some(steve.uuid));
+                run(
+                    &ctx,
+                    &AccountArgs {
+                        command: AccountCommand::Delete(DeleteArgs {
+                            account: Some("Steve".to_string()),
+                            yes: true,
+                        }),
+                    },
+                )
+                .await
+                .expect("delete --yes JSON should succeed");
+
+                let reloaded = AccountStore::load_or_default(&ctx.dirs.accounts_file())
+                    .expect("store should reload");
+                assert_eq!(reloaded.accounts().len(), 1);
+                assert_eq!(reloaded.active_uuid(), Some(alex.uuid));
+                return;
+            }
+            Some("human") => {
+                ColorChoice::Never.apply();
+                apply_language(Language::English);
+                let temp = TempDirGuard::create_in_temp("cli_acc_del_human")
+                    .expect("failed to create tempdir");
+                let ctx = ctx_in(&temp, LauncherConfig::default(), false);
+                save_accounts(&ctx, std::slice::from_ref(&steve), Some(steve.uuid));
+                run_delete(
+                    &ctx,
+                    &DeleteArgs {
+                        account: Some(steve.uuid.to_string()),
+                        yes: true,
+                    },
+                )
+                .await
+                .expect("delete --yes human should succeed");
+
+                let reloaded = AccountStore::load_or_default(&ctx.dirs.accounts_file())
+                    .expect("store should reload");
+                assert!(reloaded.accounts().is_empty());
+                assert_eq!(reloaded.active_uuid(), None);
+                return;
+            }
+            Some(other) => panic!("unexpected {ENV_VAR} value: {other}"),
+            None => {}
+        }
+
+        // Without --yes, non-interactive deletion must fail and leave accounts untouched.
+        let temp =
+            TempDirGuard::create_in_temp("cli_acc_del_no_yes").expect("failed to create tempdir");
+        let ctx = ctx_in(&temp, LauncherConfig::default(), true);
+        save_accounts(&ctx, std::slice::from_ref(&steve), Some(steve.uuid));
+        let err = run_delete(
+            &ctx,
+            &DeleteArgs {
+                account: Some("Steve".to_string()),
+                yes: false,
+            },
+        )
+        .await
+        .expect_err("non-interactive delete without --yes must fail");
+        assert!(err.to_string().contains("--yes"));
+        let unchanged =
+            AccountStore::load_or_default(&ctx.dirs.accounts_file()).expect("store should reload");
+        assert_eq!(unchanged.accounts().len(), 1);
+
+        let json_out = craftport_common::test_util::run_in_isolated_subprocess_with_env(
+            TEST_NAME,
+            ENV_VAR,
+            &[(ENV_VAR, "json")],
+            &[],
+        )
+        .expect("parent should receive subprocess output");
+        let json_body = extract_test_stdout(&json_out, TEST_NAME);
+        let parsed: serde_json::Value =
+            serde_json::from_str(json_body.trim()).expect("delete should emit valid JSON");
+        assert_eq!(parsed["deleted_uuid"], steve.uuid.to_string());
+        assert_eq!(parsed["deleted_username"], "Steve");
+        assert_eq!(parsed["active_uuid"], alex.uuid.to_string());
+        assert!(String::from_utf8_lossy(&json_out.stderr).trim().is_empty());
+
+        let human_out = craftport_common::test_util::run_in_isolated_subprocess_with_env(
+            TEST_NAME,
+            ENV_VAR,
+            &[(ENV_VAR, "human")],
+            &[],
+        )
+        .expect("parent should receive subprocess output");
+        let human_stderr = strip_bidi_isolates(&String::from_utf8_lossy(&human_out.stderr));
+        assert!(
+            human_stderr.contains("Steve") && human_stderr.contains(&steve.uuid.to_string()),
+            "expected deletion confirmation on stderr, got:\n{human_stderr}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_run_add_offline_microsoft_guards_and_interactive_rejection() {
+        const ENV_VAR: &str = "CRAFTPORT_CLI_ACCOUNT_ADD_TEST_MODE";
+        const TEST_NAME: &str = "commands::account::tests::test_run_add_offline_microsoft_guards_and_interactive_rejection";
+
+        let offline_enabled_cfg = || LauncherConfig {
+            enable_offline: true,
+            ..LauncherConfig::default()
+        };
+
+        match std::env::var(ENV_VAR).ok().as_deref() {
+            Some("json_first") => {
+                let temp = TempDirGuard::create_in_temp("cli_acc_add_json")
+                    .expect("failed to create tempdir");
+                let ctx = ctx_in(&temp, offline_enabled_cfg(), true);
+                run(
+                    &ctx,
+                    &AccountArgs {
+                        command: AccountCommand::Add(AddArgs {
+                            command: Some(AddCommand::Offline(OfflineAddArgs {
+                                username: Some("  Steve  ".to_string()),
+                            })),
+                        }),
+                    },
+                )
+                .await
+                .expect("add offline JSON should succeed");
+
+                let reloaded = AccountStore::load_or_default(&ctx.dirs.accounts_file())
+                    .expect("store should reload");
+                assert_eq!(reloaded.accounts().len(), 1);
+                assert_eq!(reloaded.accounts()[0].username, "Steve");
+                assert_eq!(reloaded.active_uuid(), Some(reloaded.accounts()[0].uuid));
+                return;
+            }
+            Some("human_second") => {
+                ColorChoice::Never.apply();
+                apply_language(Language::English);
+                let temp = TempDirGuard::create_in_temp("cli_acc_add_human")
+                    .expect("failed to create tempdir");
+                let ctx = ctx_in(&temp, offline_enabled_cfg(), false);
+                let steve = Account::new_offline("Steve").expect("valid offline account");
+                save_accounts(&ctx, std::slice::from_ref(&steve), Some(steve.uuid));
+
+                run_add_offline(
+                    &ctx,
+                    &OfflineAddArgs {
+                        username: Some("Alex".to_string()),
+                    },
+                )
+                .expect("adding second offline account should succeed");
+
+                let reloaded = AccountStore::load_or_default(&ctx.dirs.accounts_file())
+                    .expect("store should reload");
+                assert_eq!(reloaded.accounts().len(), 2);
+                // First account must remain active.
+                assert_eq!(reloaded.active_uuid(), Some(steve.uuid));
+                return;
+            }
+            Some(other) => panic!("unexpected {ENV_VAR} value: {other}"),
+            None => {}
+        }
+
+        let temp =
+            TempDirGuard::create_in_temp("cli_acc_add_errors").expect("failed to create tempdir");
+
+        // Offline creation is blocked when enable_offline is false.
+        let disabled_ctx = ctx_in(&temp, LauncherConfig::default(), true);
+        assert!(
+            run_add_offline(
+                &disabled_ctx,
+                &OfflineAddArgs {
+                    username: Some("Steve".to_string()),
+                },
+            )
+            .is_err(),
+            "add offline must fail when enable_offline is false"
+        );
+        assert!(!disabled_ctx.dirs.accounts_file().exists());
+
+        let enabled_ctx = ctx_in(&temp, offline_enabled_cfg(), true);
+
+        // Missing username fails in non-interactive mode.
+        assert!(run_add_offline(&enabled_ctx, &OfflineAddArgs::default()).is_err());
+
+        // Invalid usernames fail validation.
+        for invalid in ["ab", "bad name", "player-1"] {
+            assert!(
+                run_add_offline(
+                    &enabled_ctx,
+                    &OfflineAddArgs {
+                        username: Some(invalid.to_string()),
+                    },
+                )
+                .is_err(),
+                "invalid username '{invalid}' must be rejected"
+            );
+        }
+
+        // Bare `account add` without subcommand fails in non-interactive mode.
+        assert!(run_add(&enabled_ctx, &AddArgs::default()).await.is_err());
+
+        // `--json` combined with `--no-browser` fails immediately before touching keyring/browser.
+        let ms_err = run_add_microsoft(&enabled_ctx, &MicrosoftAddArgs { no_browser: true })
+            .await
+            .expect_err("--json with --no-browser must fail");
+        assert!(
+            ms_err.to_string().contains("--no-browser") && ms_err.to_string().contains("--json"),
+            "unexpected error for --json --no-browser: {ms_err}"
+        );
+
+        // Interactive account menu rejects non-interactive contexts.
+        assert!(run_interactive(&non_interactive_ctx()).await.is_err());
+
+        let json_out = craftport_common::test_util::run_in_isolated_subprocess_with_env(
+            TEST_NAME,
+            ENV_VAR,
+            &[(ENV_VAR, "json_first")],
+            &[],
+        )
+        .expect("parent should receive subprocess output");
+        let json_body = extract_test_stdout(&json_out, TEST_NAME);
+        let parsed: serde_json::Value =
+            serde_json::from_str(json_body.trim()).expect("add offline should emit valid JSON");
+        let expected_uuid = Account::generate_offline_uuid("Steve");
+        assert_eq!(parsed["uuid"], expected_uuid.to_string());
+        assert_eq!(parsed["username"], "Steve");
+        assert_eq!(parsed["account_type"], "offline");
+        assert_eq!(parsed["active"], true);
+        assert!(String::from_utf8_lossy(&json_out.stderr).trim().is_empty());
+
+        let human_out = craftport_common::test_util::run_in_isolated_subprocess_with_env(
+            TEST_NAME,
+            ENV_VAR,
+            &[(ENV_VAR, "human_second")],
+            &[],
+        )
+        .expect("parent should receive subprocess output");
+        let human_stderr = strip_bidi_isolates(&String::from_utf8_lossy(&human_out.stderr));
+        let alex_uuid = Account::generate_offline_uuid("Alex");
+        assert!(
+            human_stderr.contains("Alex") && human_stderr.contains(&alex_uuid.to_string()),
+            "expected added confirmation on stderr, got:\n{human_stderr}"
+        );
+    }
+}
