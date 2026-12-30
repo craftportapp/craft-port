@@ -39,6 +39,8 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 toml = { workspace = true }
 
+open = { workspace = true }
+
 [dev-dependencies]
 craftport-common = { workspace = true, features = ["test-util"] }
 craftport-core = { workspace = true, features = ["test-util"] }

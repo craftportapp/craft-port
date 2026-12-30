@@ -4,6 +4,7 @@
 use std::{io::Write, time::Duration};
 
 use comfy_table::{Cell, ContentArrangement, Table, presets};
+use craftport_auth::AccountType;
 use craftport_core::ModLoader;
 use indicatif::{ProgressBar, ProgressStyle};
 use owo_colors::{OwoColorize, Stream};
@@ -159,6 +160,15 @@ pub fn table_cell(text: &str, emphasize: bool) -> Cell {
 pub fn table_loader_cell(loader: ModLoader) -> Cell {
     let style = theme::current().loader.get(loader);
     styled_cell(loader.label(), style)
+}
+
+pub fn table_muted_cell(text: &str) -> Cell {
+    styled_cell(text, theme::current().muted)
+}
+
+pub fn table_account_type_cell(account_type: AccountType, label: &str) -> Cell {
+    let style = theme::current().account_type.get(account_type);
+    styled_cell(label, style)
 }
 
 #[cfg(test)]

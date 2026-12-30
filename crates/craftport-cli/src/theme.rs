@@ -6,6 +6,7 @@
 
 use std::{fmt, path::Path, str::FromStr, sync::OnceLock};
 
+use craftport_auth::AccountType;
 use craftport_core::ModLoader;
 use serde::{Deserialize, Serialize};
 use tracing::info;
@@ -375,6 +376,28 @@ impl Default for HelpTheme {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct AccountTypeTheme {
+    pub microsoft: Style,
+    pub offline: Style,
+}
+
+impl AccountTypeTheme {
+    pub const fn get(&self, account_type: AccountType) -> Style {
+        match account_type {
+            AccountType::Microsoft => self.microsoft,
+            AccountType::Offline => self.offline,
+        }
+    }
+}
+
+impl Default for AccountTypeTheme {
+    fn default() -> Self {
+        DEFAULT.account_type
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Theme {
     // General style
     pub title: Style,
@@ -392,6 +415,7 @@ pub struct Theme {
     pub progress: ProgressTheme,
     pub loader: LoaderTheme,
     pub help: HelpTheme,
+    pub account_type: AccountTypeTheme,
 }
 
 pub const DEFAULT: Theme = Theme {
@@ -427,6 +451,10 @@ pub const DEFAULT: Theme = Theme {
         valid: Style::new().fg(Color::BrightCyan).bold(),
         invalid: Style::new().fg(Color::Yellow).bold(),
         error: Style::new().fg(Color::BrightRed).bold(),
+    },
+    account_type: AccountTypeTheme {
+        microsoft: Style::new().fg(Color::Cyan),
+        offline: Style::new().fg(Color::BrightBlack),
     },
 };
 

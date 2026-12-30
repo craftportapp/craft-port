@@ -32,6 +32,16 @@ pub static CLIENT_ID: CachedSecret = CachedSecret::new(
     DEFAULT_CLIENT_ID,
 );
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoginStage {
+    WaitingCallback,
+    ExchangingMicrosoftToken,
+    AuthenticatingXbox,
+    AuthenticatingXsts,
+    AuthenticatingMinecraft,
+    FetchingProfile,
+}
+
 pub struct MicrosoftAuth;
 
 impl MicrosoftAuth {
@@ -40,19 +50,31 @@ impl MicrosoftAuth {
         session: MicrosoftLoginSession,
         client: &reqwest::Client,
     ) -> Result<MicrosoftLoginResult> {
+        Self::login_with_progress(session, client, |_| {}).await
+    }
+
+    pub async fn login_with_progress(
+        session: MicrosoftLoginSession,
+        client: &reqwest::Client,
+        mut on_stage: impl FnMut(LoginStage),
+    ) -> Result<MicrosoftLoginResult> {
         // What a terrible company!
         // It’s comparable to the Journey to the West.
 
+        on_stage(LoginStage::WaitingCallback);
         let code = session.wait_for_callback().await?;
 
+        on_stage(LoginStage::ExchangingMicrosoftToken);
         let ms_token = session
             .exchange_code_for_ms_token(client, MICROSOFT_OAUTH_TOKEN_URL, &code)
             .await?;
 
+        on_stage(LoginStage::AuthenticatingXbox);
         let xbox_token =
             exchange_msa_for_xbox_token(client, XBOXLIVE_AUTHORIZE_URL, &ms_token.access_token)
                 .await?;
 
+        on_stage(LoginStage::AuthenticatingXsts);
         let xsts_token =
             exchange_xbox_token_for_xsts_token(client, XSTS_AUTHORIZE_URL, &xbox_token.token)
                 .await?;
@@ -68,10 +90,12 @@ impl MicrosoftAuth {
                 message: "Missing 'uhs' in Xbox Live response".into(),
             })?;
 
+        on_stage(LoginStage::AuthenticatingMinecraft);
         let minecraft_token =
             exchange_xsts_for_minecraft_token(client, MINECRAFT_LOGIN_URL, &uhs, &xsts_token.token)
                 .await?;
 
+        on_stage(LoginStage::FetchingProfile);
         let profile =
             fetch_minecraft_profile(client, MINECRAFT_PROFILE_URL, &minecraft_token.access_token)
                 .await?;
