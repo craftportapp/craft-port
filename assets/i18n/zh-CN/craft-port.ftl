@@ -139,6 +139,106 @@ cache-error-io = 路径 '{ $path }' 处发生 I/O 错误：{ $source }
 cache-error-json = 解析 JSON 失败：{ $arg0 }
 # Source: System clock error: { $arg0 }
 cache-error-system-time = 系统时钟错误：{ $arg0 }
+# Source: Switch active account
+cli-account-action-active = 切换当前账户
+# Source: Add an account
+cli-account-action-add = 添加账户
+# Source: Delete an account
+cli-account-action-delete = 删除账户
+# Source: Show account info
+cli-account-action-info = 查看账户信息
+# Source: List accounts
+cli-account-action-list = 列出账户
+# Source: No active account selected
+cli-account-active-none = 未选择当前账户
+# Source: Active account set to { $username } ({ $uuid })
+cli-account-active-set = 已将当前账户设为 { $username }（{ $uuid }）
+# Source: Added account '{ $username }' ({ $uuid })
+cli-account-added = 已添加账户 '{ $username }'（{ $uuid }）
+# Source: active
+cli-account-badge-active = 当前
+# Source: Type
+cli-account-col-type = 类型
+# Source: Username
+cli-account-col-username = 用户名
+# Source: UUID
+cli-account-col-uuid = UUID
+# Source: Delete account '{ $username }' ({ $uuid })?
+cli-account-confirm-delete = 确定要删除账户 '{ $username }'（{ $uuid }）吗？
+# Source: Expired
+cli-account-cred-expired = 已过期
+# Source: will refresh on launch
+cli-account-cred-expired-detail = 启动时将自动刷新
+# Source: Missing
+cli-account-cred-missing = 缺失
+# Source: Unavailable
+cli-account-cred-unavailable = 不可用
+# Source: Valid
+cli-account-cred-valid = 有效
+# Source: Deletion cancelled
+cli-account-delete-cancelled = 已取消删除
+# Source: Deleted account '{ $username }' ({ $uuid })
+cli-account-deleted = 已删除账户 '{ $username }'（{ $uuid }）
+# Source: Account '{ $query }' not found
+cli-account-error-account-not-found = 未找到账户 '{ $query }'
+# Source: Account username or UUID is required in non-interactive mode
+cli-account-error-account-required = 非交互模式下必须提供账户用户名或 UUID
+# Source: Account type ('microsoft' or 'offline') is required in non-interactive mode
+cli-account-error-add-type-required = 非交互模式下必须指定账户类型（'microsoft' 或 'offline'）
+# Source: Pass --yes to delete an account in non-interactive mode
+cli-account-error-delete-confirm = 非交互模式下删除账户请传入 --yes
+# Source: --no-browser cannot be used with --json
+cli-account-error-ms-login-json-no-browser = --no-browser 不能与 --json 同时使用
+# Source: No accounts configured
+cli-account-error-no-accounts = 尚未配置任何账户
+# Source: Failed to open browser for Microsoft login: { $err }
+cli-account-error-open-browser = 打开浏览器进行微软登录失败：{ $err }
+# Source: Username is required in non-interactive mode
+cli-account-error-username-required = 非交互模式下必须提供用户名
+# Source: disabled
+cli-account-hint-offline-disabled = 已禁用
+# Source: Active account
+cli-account-label-active = 当前账户
+# Source: Credentials
+cli-account-label-credentials = 凭据
+# Source: Login URL
+cli-account-label-login-url = 登录链接
+# Source: Skin
+cli-account-label-skin = 皮肤
+# Source: Type
+cli-account-label-type = 类型
+# Source: UUID
+cli-account-label-uuid = UUID
+# Source: No accounts configured
+cli-account-list-empty = 尚未配置任何账户
+# Source: Select an account
+cli-account-prompt-account = 选择账户
+# Source: Select an account action
+cli-account-prompt-action = 选择账户操作
+# Source: Select an account type
+cli-account-prompt-add-type = 选择账户类型
+# Source: Offline username
+cli-account-prompt-username = 离线用户名
+# Source: Authenticating with Minecraft...
+cli-account-stage-minecraft = 正在向 Minecraft 验证...
+# Source: Exchanging Microsoft authorization code...
+cli-account-stage-ms-token = 正在交换 Microsoft 授权码...
+# Source: Fetching Minecraft profile...
+cli-account-stage-profile = 正在获取 Minecraft 档案...
+# Source: Saving credentials...
+cli-account-stage-saving = 正在保存凭据...
+# Source: Waiting for Microsoft sign-in in browser...
+cli-account-stage-waiting-browser = 正在等待浏览器完成微软登录...
+# Source: Authenticating with Xbox Live...
+cli-account-stage-xbox = 正在向 Xbox Live 验证...
+# Source: Authenticating with XSTS...
+cli-account-stage-xsts = 正在向 XSTS 验证...
+# Source: Stored credentials are missing; log in again to refresh this account
+cli-account-warning-missing-credentials = 已保存的凭据缺失；请重新登录以刷新此账户
+# Source: Could not open browser automatically; open the link below manually
+cli-account-warning-open-browser = 无法自动打开浏览器，请手动打开下方链接
+# Source: Account removed, but failed to delete stored credentials: { $err }
+cli-account-warning-remove-credentials = 已移除账户，但删除已保存的凭据失败：{ $err }
 # Source: Failed to initialize launcher configuration: { $err }
 cli-error-init-config = 初始化启动器配置失败：{ $err }
 # Source: Failed to load CLI theme, using default theme: { $err }
@@ -243,6 +343,8 @@ cli-instance-source-global = 全局
 cli-instance-value-auto = 自动
 # Source: { $count } manual download(s) missing
 cli-instance-warning-manual-downloads = 缺少 { $count } 个手动下载文件
+# Source: Manage accounts
+cli-interactive-action-account = 管理账户
 # Source: Exit
 cli-interactive-action-exit = 退出
 # Source: Manage instances
@@ -271,8 +373,6 @@ cli-launch-crashed-unknown = Minecraft 异常退出（日志：{ $logs }）
 cli-launch-error-account-ambiguous = 多个账户匹配 '{ $query }'，请指定以下 UUID 之一：{ $uuids }
 # Source: Account '{ $query }' not found
 cli-launch-error-account-not-found = 未找到账户 '{ $query }'
-# Source: No active account is selected; specify --account in non-interactive mode
-cli-launch-error-account-required = 未选择当前账户；非交互模式下请使用 --account 指定
 # Source: Multiple instances match '{ $query }'; specify one of these IDs: { $ids }
 cli-launch-error-instance-ambiguous = 多个实例匹配 '{ $query }'，请指定以下 ID 之一：{ $ids }
 # Source: Instance '{ $query }' not found
@@ -283,8 +383,6 @@ cli-launch-error-instance-required = 非交互模式下必须提供实例 ID 或
 cli-launch-error-java-fallback = 实例需要 Java { $required }，但仅找到 Java { $found }（传入 --allow-java-fallback 可强制继续）
 # Source: This instance has missing required manual downloads (pass --bypass-manual to continue anyway)
 cli-launch-error-manual-downloads = 此实例仍有必需的手动下载文件缺失（传入 --bypass-manual 可强制继续）
-# Source: No accounts configured
-cli-launch-error-no-accounts = 尚未配置任何账户
 # Source: No instances found
 cli-launch-error-no-instances = 未找到任何实例
 # Source: Minecraft exited cleanly
@@ -293,8 +391,6 @@ cli-launch-exited = Minecraft 已正常退出
 cli-launch-label-account = 账户
 # Source: Instance
 cli-launch-label-instance = 实例
-# Source: Select an account
-cli-launch-prompt-account = 选择账户
 # Source: Select an instance
 cli-launch-prompt-instance = 选择实例
 # Source: Authenticating account...

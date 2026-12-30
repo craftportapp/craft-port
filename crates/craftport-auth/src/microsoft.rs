@@ -32,6 +32,16 @@ pub static CLIENT_ID: CachedSecret = CachedSecret::new(
     DEFAULT_CLIENT_ID,
 );
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoginStage {
+    WaitingCallback,
+    ExchangingMicrosoftToken,
+    AuthenticatingXbox,
+    AuthenticatingXsts,
+    AuthenticatingMinecraft,
+    FetchingProfile,
+}
+
 pub struct MicrosoftAuth;
 
 impl MicrosoftAuth {
@@ -40,19 +50,31 @@ impl MicrosoftAuth {
         session: MicrosoftLoginSession,
         client: &reqwest::Client,
     ) -> Result<MicrosoftLoginResult> {
+        Self::login_with_progress(session, client, |_| {}).await
+    }
+
+    pub async fn login_with_progress(
+        session: MicrosoftLoginSession,
+        client: &reqwest::Client,
+        mut on_stage: impl FnMut(LoginStage),
+    ) -> Result<MicrosoftLoginResult> {
         // What a terrible company!
         // It’s comparable to the Journey to the West.
 
+        on_stage(LoginStage::WaitingCallback);
         let code = session.wait_for_callback().await?;
 
+        on_stage(LoginStage::ExchangingMicrosoftToken);
         let ms_token = session
             .exchange_code_for_ms_token(client, MICROSOFT_OAUTH_TOKEN_URL, &code)
             .await?;
 
+        on_stage(LoginStage::AuthenticatingXbox);
         let xbox_token =
             exchange_msa_for_xbox_token(client, XBOXLIVE_AUTHORIZE_URL, &ms_token.access_token)
                 .await?;
 
+        on_stage(LoginStage::AuthenticatingXsts);
         let xsts_token =
             exchange_xbox_token_for_xsts_token(client, XSTS_AUTHORIZE_URL, &xbox_token.token)
                 .await?;
@@ -68,10 +90,12 @@ impl MicrosoftAuth {
                 message: "Missing 'uhs' in Xbox Live response".into(),
             })?;
 
+        on_stage(LoginStage::AuthenticatingMinecraft);
         let minecraft_token =
             exchange_xsts_for_minecraft_token(client, MINECRAFT_LOGIN_URL, &uhs, &xsts_token.token)
                 .await?;
 
+        on_stage(LoginStage::FetchingProfile);
         let profile =
             fetch_minecraft_profile(client, MINECRAFT_PROFILE_URL, &minecraft_token.access_token)
                 .await?;
@@ -184,5 +208,81 @@ mod tests {
 
         env.remove("CLIENT_ID");
         assert_eq!(CLIENT_ID.resolve(), compile_time_fallback);
+    }
+
+    #[tokio::test]
+    async fn test_login_with_progress_reports_waiting_stage_and_propagates_callback_errors() {
+        use tokio::io::AsyncWriteExt;
+        use tokio::net::TcpStream;
+
+        let client = craftport_common::test_util::test_http_client();
+
+        // OAuth error callback should fire WaitingCallback and propagate OAuthCallbackError.
+        let session = MicrosoftLoginSession::start("dummy_client_id")
+            .await
+            .expect("session should start");
+        let port = session
+            .listener
+            .local_addr()
+            .expect("listener should have local addr")
+            .port();
+
+        let err_client = tokio::spawn(async move {
+            let mut stream = TcpStream::connect(format!("127.0.0.1:{port}"))
+                .await
+                .expect("should connect to callback listener");
+            let req = "GET /callback?error=access_denied&error_description=User+cancelled HTTP/1.1\r\nHost: localhost\r\n\r\n";
+            let _ = stream.write_all(req.as_bytes()).await;
+        });
+
+        let mut stages = Vec::new();
+        let err = MicrosoftAuth::login_with_progress(session, &client, |stage| {
+            stages.push(stage);
+        })
+        .await
+        .expect_err("error callback must fail login");
+        err_client
+            .await
+            .expect("callback client task should finish");
+
+        assert_eq!(stages, vec![LoginStage::WaitingCallback]);
+        assert!(
+            matches!(err, AuthError::OAuthCallbackError { ref error, .. } if error == "access_denied"),
+            "expected OAuthCallbackError(access_denied), got: {err:?}"
+        );
+
+        // State mismatch callback should fire WaitingCallback and propagate StateMismatch.
+        let session = MicrosoftLoginSession::start("dummy_client_id")
+            .await
+            .expect("session should start");
+        let port = session
+            .listener
+            .local_addr()
+            .expect("listener should have local addr")
+            .port();
+
+        let mismatch_client = tokio::spawn(async move {
+            let mut stream = TcpStream::connect(format!("127.0.0.1:{port}"))
+                .await
+                .expect("should connect to callback listener");
+            let req = "GET /callback?code=mock_code&state=wrong_state HTTP/1.1\r\nHost: localhost\r\n\r\n";
+            let _ = stream.write_all(req.as_bytes()).await;
+        });
+
+        let mut stages = Vec::new();
+        let err = MicrosoftAuth::login_with_progress(session, &client, |stage| {
+            stages.push(stage);
+        })
+        .await
+        .expect_err("state mismatch must fail login");
+        mismatch_client
+            .await
+            .expect("callback client task should finish");
+
+        assert_eq!(stages, vec![LoginStage::WaitingCallback]);
+        assert!(
+            matches!(err, AuthError::StateMismatch),
+            "expected StateMismatch, got: {err:?}"
+        );
     }
 }

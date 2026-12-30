@@ -5,8 +5,8 @@ use anyhow::bail;
 use craftport_i18n::t;
 
 use crate::{
-    cli::LaunchArgs,
-    commands::{CliContext, instance, launch},
+    cli::launch::LaunchArgs,
+    commands::{CliContext, account, instance, launch},
 };
 
 pub async fn run(ctx: &CliContext) -> anyhow::Result<()> {
@@ -31,6 +31,11 @@ pub async fn run(ctx: &CliContext) -> anyhow::Result<()> {
             t!("cli-interactive-action-instance", "Manage instances"),
             "",
         )
+        .item(
+            "account",
+            t!("cli-interactive-action-account", "Manage accounts"),
+            "",
+        )
         .item("exit", t!("cli-interactive-action-exit", "Exit"), "")
         .interact();
 
@@ -41,6 +46,10 @@ pub async fn run(ctx: &CliContext) -> anyhow::Result<()> {
         }
         Ok("instance") => {
             instance::run_interactive(ctx).await?;
+            Ok(())
+        }
+        Ok("account") => {
+            account::run_interactive(ctx).await?;
             Ok(())
         }
         Ok(_) => Ok(()),

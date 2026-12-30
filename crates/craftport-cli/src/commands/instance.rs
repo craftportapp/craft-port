@@ -13,7 +13,7 @@ use serde::Serialize;
 use tracing::warn;
 
 use crate::{
-    cli::{
+    cli::instance::{
         ActiveArgs, DeleteArgs, InfoArgs, InstanceArgs, InstanceCommand, ListArgs, PathArgs,
         PathKind, RenameArgs,
     },
@@ -104,7 +104,7 @@ struct PathOutput {
     path: PathBuf,
 }
 
-pub fn run_path(ctx: &CliContext, args: &PathArgs) -> anyhow::Result<()> {
+fn run_path(ctx: &CliContext, args: &PathArgs) -> anyhow::Result<()> {
     let mgr = InstanceManager::load(ctx.dirs.versions_dir(), ctx.dirs.config_dir().to_path_buf())
         .localize()?;
     let instance = resolve_instance(&mgr, args.instance.as_deref(), ctx)?;
@@ -153,7 +153,7 @@ struct ActiveOutput {
     name: String,
 }
 
-pub fn run_active(ctx: &CliContext, args: &ActiveArgs) -> anyhow::Result<()> {
+fn run_active(ctx: &CliContext, args: &ActiveArgs) -> anyhow::Result<()> {
     let mut mgr =
         InstanceManager::load(ctx.dirs.versions_dir(), ctx.dirs.config_dir().to_path_buf())
             .localize()?;
@@ -210,7 +210,7 @@ struct RenameOutput {
     name: String,
 }
 
-pub fn run_rename(ctx: &CliContext, args: &RenameArgs) -> anyhow::Result<()> {
+fn run_rename(ctx: &CliContext, args: &RenameArgs) -> anyhow::Result<()> {
     let mgr = InstanceManager::load(ctx.dirs.versions_dir(), ctx.dirs.config_dir().to_path_buf())
         .localize()?;
 
@@ -270,7 +270,7 @@ struct DeleteOutput {
     active_id: Option<String>,
 }
 
-pub fn run_delete(ctx: &CliContext, args: &DeleteArgs) -> anyhow::Result<()> {
+fn run_delete(ctx: &CliContext, args: &DeleteArgs) -> anyhow::Result<()> {
     let mut mgr =
         InstanceManager::load(ctx.dirs.versions_dir(), ctx.dirs.config_dir().to_path_buf())
             .localize()?;
@@ -688,7 +688,7 @@ fn print_instance_info(
     Ok(())
 }
 
-pub fn run_info(ctx: &CliContext, args: &InfoArgs) -> anyhow::Result<()> {
+fn run_info(ctx: &CliContext, args: &InfoArgs) -> anyhow::Result<()> {
     let mgr = InstanceManager::load(ctx.dirs.versions_dir(), ctx.dirs.config_dir().to_path_buf())
         .localize()?;
     let instance = resolve_instance(&mgr, args.instance.as_deref(), ctx)?;
@@ -717,7 +717,7 @@ struct InstanceSummary {
     dir: PathBuf,
 }
 
-pub fn run_list(ctx: &CliContext, args: &ListArgs) -> anyhow::Result<()> {
+fn run_list(ctx: &CliContext, args: &ListArgs) -> anyhow::Result<()> {
     let mut mgr =
         InstanceManager::load(ctx.dirs.versions_dir(), ctx.dirs.config_dir().to_path_buf())
             .localize()?;
@@ -862,7 +862,10 @@ pub async fn run_interactive(ctx: &CliContext) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cli::{ColorChoice, SortByChoice, SortOrderChoice};
+    use crate::cli::{
+        ColorChoice,
+        instance::{SortByChoice, SortOrderChoice},
+    };
     use craftport_common::{
         Language,
         fs::TempDirGuard,

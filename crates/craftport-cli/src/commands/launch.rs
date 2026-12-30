@@ -17,11 +17,10 @@ use craftport_minecraft::{AssetIndex, VersionMetadata, download};
 use indicatif::ProgressBar;
 use serde::Serialize;
 use tracing::warn;
-use uuid::Uuid;
 
 use crate::{
-    cli::LaunchArgs,
-    commands::{CliContext, instance::resolve_instance},
+    cli::launch::LaunchArgs,
+    commands::{CliContext, account, instance::resolve_instance},
     ui,
 };
 
@@ -41,81 +40,14 @@ fn resolve_account(
     query: Option<&str>,
     ctx: &CliContext,
 ) -> anyhow::Result<Account> {
-    let Some(query) = query else {
-        // Return the default selected account if none is specified.
-        if let Some(active) = store.active_account() {
-            return Ok(active.clone());
-        }
-
-        let accounts = store.accounts();
-        if accounts.is_empty() {
-            bail!(t!("cli-launch-error-no-accounts", "No accounts configured"));
-        }
-
-        if !ctx.interactive {
-            bail!(t!(
-                "cli-launch-error-account-required",
-                "No active account is selected; specify --account in non-interactive mode"
-            ));
-        }
-
-        // This cliclack::select might not be needed; keeping it here for now.
-        ctx.mark_prompt_open();
-        let mut prompt = cliclack::select(t!("cli-launch-prompt-account", "Select an account"))
-            .filter_mode()
-            .max_rows(10);
-
-        for acc in accounts {
-            let hint = match acc.account_type {
-                AccountType::Microsoft => t!("account-type-microsoft", "Microsoft"),
-                AccountType::Offline => t!("account-type-offline", "Offline"),
-            };
-            prompt = prompt.item(acc.uuid, &acc.username, hint);
-        }
-
-        let selected_uuid = prompt.interact()?;
-        return store.account(selected_uuid).cloned().ok_or_else(|| {
-            anyhow::anyhow!(t!(
-                "cli-launch-error-account-not-found",
-                "Account '{query}' not found",
-                query = selected_uuid
-            ))
-        });
-    };
-
-    if let Ok(uuid) = Uuid::parse_str(query)
-        && let Some(account) = store.account(uuid)
+    // Return the default selected account if none is specified.
+    if query.is_none()
+        && let Some(active) = store.active_account()
     {
-        return Ok(account.clone());
+        return Ok(active.clone());
     }
 
-    let matches: Vec<&Account> = store
-        .accounts()
-        .iter()
-        .filter(|acc| acc.username.eq_ignore_ascii_case(query))
-        .collect();
-
-    match matches.as_slice() {
-        [] => bail!(t!(
-            "cli-launch-error-account-not-found",
-            "Account '{query}' not found",
-            query = query
-        )),
-        [single] => Ok((*single).clone()),
-        multiple => {
-            let uuids = multiple
-                .iter()
-                .map(|acc| acc.uuid.to_string())
-                .collect::<Vec<_>>()
-                .join(", ");
-            bail!(t!(
-                "cli-launch-error-account-ambiguous",
-                "Multiple accounts match '{query}'; specify one of these UUIDs: {uuids}",
-                query = query,
-                uuids = uuids
-            ));
-        }
-    }
+    account::resolve_account(store, query, ctx)
 }
 
 async fn verify_and_download_assets(

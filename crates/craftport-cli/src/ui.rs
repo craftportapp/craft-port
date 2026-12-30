@@ -4,6 +4,7 @@
 use std::{io::Write, time::Duration};
 
 use comfy_table::{Cell, ContentArrangement, Table, presets};
+use craftport_auth::AccountType;
 use craftport_core::ModLoader;
 use indicatif::{ProgressBar, ProgressStyle};
 use owo_colors::{OwoColorize, Stream};
@@ -161,6 +162,15 @@ pub fn table_loader_cell(loader: ModLoader) -> Cell {
     styled_cell(loader.label(), style)
 }
 
+pub fn table_muted_cell(text: &str) -> Cell {
+    styled_cell(text, theme::current().muted)
+}
+
+pub fn table_account_type_cell(account_type: AccountType, label: &str) -> Cell {
+    let style = theme::current().account_type.get(account_type);
+    styled_cell(label, style)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -277,6 +287,8 @@ mod tests {
                     table_cell("", false),
                     table_header("Name"),
                     table_header("Loader"),
+                    table_header("Account"),
+                    table_header("UUID"),
                 ]);
                 for (idx, loader) in [
                     ModLoader::Vanilla,
@@ -289,18 +301,34 @@ mod tests {
                 .enumerate()
                 {
                     let active = idx == 0;
+                    let (acc_type, acc_label) = if idx % 2 == 0 {
+                        (AccountType::Microsoft, "Microsoft")
+                    } else {
+                        (AccountType::Offline, "Offline")
+                    };
                     table.add_row([
                         table_active_marker(active),
                         table_cell(&format!("inst-{idx}"), active),
                         table_loader_cell(loader),
+                        table_account_type_cell(acc_type, acc_label),
+                        table_muted_cell("550e8400-e29b-41d4-a716-446655440000"),
                     ]);
                 }
 
                 let rendered = table.to_string();
                 assert!(rendered.contains("Name") && rendered.contains("Loader"));
                 assert!(rendered.contains('*'));
-                for label in ["Vanilla", "Fabric", "Forge", "NeoForge", "Quilt"] {
-                    assert!(rendered.contains(label), "missing loader label {label}");
+                for label in [
+                    "Vanilla",
+                    "Fabric",
+                    "Forge",
+                    "NeoForge",
+                    "Quilt",
+                    "Microsoft",
+                    "Offline",
+                    "550e8400-e29b-41d4-a716-446655440000",
+                ] {
+                    assert!(rendered.contains(label), "missing table label {label}");
                 }
                 assert_eq!(
                     rendered.contains("\x1b["),
@@ -344,6 +372,10 @@ mod tests {
                     error: theme::Style::new().fg(theme::Color::Rgb(77, 88, 99)),
                     active: theme::Style::new().fg(theme::Color::Rgb(12, 34, 56)),
                     tag: theme::Style::new().fg(theme::Color::Rgb(65, 43, 21)),
+                    account_type: theme::AccountTypeTheme {
+                        microsoft: theme::Style::new().fg(theme::Color::Rgb(13, 24, 35)),
+                        offline: theme::Style::new().fg(theme::Color::Rgb(46, 57, 68)),
+                    },
                     ..theme::DEFAULT
                 };
                 theme::init(custom);
@@ -368,6 +400,17 @@ mod tests {
 
                 let tag = format_tag_badge("modpack");
                 assert!(tag.contains("38;2;65;43;21") && tag.contains("(modpack)"));
+
+                let mut table = new_table();
+                table.add_row([
+                    table_account_type_cell(AccountType::Microsoft, "Microsoft"),
+                    table_account_type_cell(AccountType::Offline, "Offline"),
+                    table_muted_cell("muted-uuid"),
+                ]);
+                let table_str = table.to_string();
+                assert!(table_str.contains("38;2;13;24;35") && table_str.contains("Microsoft"));
+                assert!(table_str.contains("38;2;46;57;68") && table_str.contains("Offline"));
+                assert!(table_str.contains("38;2;70;80;90") && table_str.contains("muted-uuid"));
 
                 let _ = spinner_style();
                 let _ = download_bar_style(true);
