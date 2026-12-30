@@ -1,0 +1,521 @@
+// SPDX-FileCopyrightText: 2026 The Craft Port Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use std::io::{IsTerminal, Read, Write};
+
+use anyhow::{Context, bail};
+use flate2::read::DeflateDecoder;
+
+use crate::{cli::bad_apple::BadAppleArgs, commands::CliContext};
+
+const MAGIC: &[u8; 4] = b"BA1B";
+const HEADER_LEN: usize = 10;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VideoHeader {
+    width: u16,
+    height: u16,
+    fps: u8,
+}
+
+impl VideoHeader {
+    pub fn parse(bytes: &[u8]) -> anyhow::Result<Self> {
+        let Some(&[m0, m1, m2, m3, w0, w1, h0, h1, fps, flags]) = bytes.first_chunk::<HEADER_LEN>()
+        else {
+            anyhow::bail!("Bad Apple header is too short");
+        };
+
+        anyhow::ensure!([m0, m1, m2, m3] == *MAGIC, "Invalid Bad Apple magic header");
+
+        let width = u16::from_le_bytes([w0, w1]);
+        let height = u16::from_le_bytes([h0, h1]);
+
+        anyhow::ensure!(
+            width > 0 && width.is_multiple_of(8) && width < 1024,
+            "Invalid video width: {width}"
+        );
+        anyhow::ensure!(
+            height > 0 && height.is_multiple_of(2) && height < 1024,
+            "Invalid video height: {height}"
+        );
+        anyhow::ensure!(fps > 0, "Invalid video FPS: {fps}");
+        anyhow::ensure!(flags == 0, "Unsupported Bad Apple flags: {flags}");
+
+        Ok(Self { width, height, fps })
+    }
+
+    pub fn frame_bytes(&self) -> usize {
+        usize::from(self.width / 8) * usize::from(self.height)
+    }
+}
+
+pub struct FrameDecoder<R: Read> {
+    header: VideoHeader,
+    decoder: DeflateDecoder<R>,
+    buf: Vec<u8>,
+}
+
+impl<R: Read> FrameDecoder<R> {
+    pub fn new(mut reader: R) -> anyhow::Result<Self> {
+        let mut header_buf = [0u8; HEADER_LEN];
+        reader
+            .read_exact(&mut header_buf)
+            .context("Failed to read Bad Apple header")?;
+        let header = VideoHeader::parse(&header_buf)?;
+        let buf = vec![0u8; header.frame_bytes()];
+
+        Ok(Self {
+            header,
+            decoder: DeflateDecoder::new(reader),
+            buf,
+        })
+    }
+
+    pub fn next_frame(&mut self) -> anyhow::Result<Option<&[u8]>> {
+        let mut filled = 0;
+        while let Some(dst) = self.buf.get_mut(filled..).filter(|s| !s.is_empty()) {
+            match self.decoder.read(dst) {
+                Ok(0) if filled == 0 => return Ok(None),
+                Ok(0) => anyhow::bail!(
+                    "Truncated Bad Apple frame: read {filled} of {} bytes",
+                    self.buf.len()
+                ),
+                Ok(n) => filled += n,
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(err) => {
+                    return Err(err).context("Failed to decode Bad Apple frame");
+                }
+            }
+        }
+
+        Ok(Some(&self.buf))
+    }
+}
+
+pub fn render_half_block(frame: &[u8], width: usize, height: usize, out: &mut String) {
+    out.clear();
+    let row_bytes = width / 8;
+
+    for y in (0..height).step_by(2) {
+        let top_row = y * row_bytes;
+        let bot_row = (y + 1) * row_bytes;
+
+        for x in 0..width {
+            let byte_idx = x / 8;
+            // Encoded from left to right
+            let mask = 0x80_u8 >> (x % 8);
+            let top = frame.get(top_row + byte_idx).is_some_and(|b| b & mask != 0);
+            let bot = frame.get(bot_row + byte_idx).is_some_and(|b| b & mask != 0);
+
+            out.push(match (top, bot) {
+                (false, false) => ' ',
+                (true, false) => '▀',
+                (false, true) => '▄',
+                (true, true) => '█',
+            });
+        }
+        if y + 2 < height {
+            out.push('\n');
+        }
+    }
+}
+
+struct TerminalGuard;
+
+impl TerminalGuard {
+    fn enter() -> std::io::Result<Self> {
+        let mut stderr = std::io::stderr().lock();
+        // Alternate screen buffer, hide cursor, clear screen
+        stderr.write_all(b"\x1b[?1049h\x1b[?25l\x1b[2J")?;
+        stderr.flush()?;
+        Ok(Self)
+    }
+}
+
+impl Drop for TerminalGuard {
+    fn drop(&mut self) {
+        let mut stderr = std::io::stderr().lock();
+        let _ = stderr.write_all(b"\x1b[?25h\x1b[?1049l");
+        let _ = stderr.flush();
+    }
+}
+
+pub async fn run(ctx: &CliContext, args: &BadAppleArgs) -> anyhow::Result<()> {
+    if ctx.json || !std::io::stderr().is_terminal() {
+        bail!("Bad Apple requires an interactive terminal");
+    }
+
+    let file = std::fs::File::open(&args.path)
+        .with_context(|| format!("Failed to open Bad Apple file: {}", args.path.display()))?;
+    let mut decoder = FrameDecoder::new(std::io::BufReader::new(file))?;
+    let width = usize::from(decoder.header.width);
+    let height = usize::from(decoder.header.height);
+    let fps = u64::from(decoder.header.fps);
+
+    let _guard = TerminalGuard::enter()?;
+    let mut rendered = String::with_capacity((width * 3 + 1) * (height / 2));
+    let mut output = String::with_capacity(rendered.capacity() + 32);
+
+    let ctrl_c = tokio::signal::ctrl_c();
+    tokio::pin!(ctrl_c);
+
+    let start = tokio::time::Instant::now();
+    let mut frame_idx: u64 = 0;
+
+    while let Some(frame) = decoder.next_frame()? {
+        render_half_block(frame, width, height, &mut rendered);
+
+        output.clear();
+        // Start synchronized update, move cursor to home (1,1)
+        output.push_str("\x1b[?2026h\x1b[H");
+        output.push_str(&rendered);
+        output.push_str("\x1b[?2026l");
+
+        {
+            let mut stderr = std::io::stderr().lock();
+            stderr.write_all(output.as_bytes())?;
+            stderr.flush()?;
+        }
+
+        frame_idx += 1;
+        let deadline = start + std::time::Duration::from_nanos(frame_idx * 1_000_000_000 / fps);
+        tokio::select! {
+            biased;
+            _ = &mut ctrl_c => break,
+            _ = tokio::time::sleep_until(deadline) => {}
+        }
+    }
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs::File, io, path::PathBuf};
+
+    use craftport_common::fs::TempDirGuard;
+    use flate2::{Compression, write::DeflateEncoder};
+
+    use super::*;
+    use crate::test_util::non_interactive_ctx;
+
+    fn build_header(
+        magic: [u8; 4],
+        width: u16,
+        height: u16,
+        fps: u8,
+        flags: u8,
+    ) -> [u8; HEADER_LEN] {
+        let [w0, w1] = width.to_le_bytes();
+        let [h0, h1] = height.to_le_bytes();
+        [
+            magic[0], magic[1], magic[2], magic[3], w0, w1, h0, h1, fps, flags,
+        ]
+    }
+
+    fn encode_stream(width: u16, height: u16, fps: u8, raw_frames: &[u8]) -> Vec<u8> {
+        let mut out = build_header(*MAGIC, width, height, fps, 0).to_vec();
+        let mut encoder = DeflateEncoder::new(Vec::new(), Compression::fast());
+        encoder
+            .write_all(raw_frames)
+            .expect("writing raw frames into deflate encoder should succeed");
+        let compressed = encoder
+            .finish()
+            .expect("finishing deflate encoder should succeed");
+        out.extend_from_slice(&compressed);
+        out
+    }
+
+    struct InterruptedShortReader<'a> {
+        data: &'a [u8],
+        pos: usize,
+        interrupt_next: bool,
+    }
+
+    impl<'a> InterruptedShortReader<'a> {
+        fn new(data: &'a [u8]) -> Self {
+            Self {
+                data,
+                pos: 0,
+                interrupt_next: true,
+            }
+        }
+    }
+
+    impl Read for InterruptedShortReader<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if self.interrupt_next {
+                self.interrupt_next = false;
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "simulated interrupt",
+                ));
+            }
+            self.interrupt_next = true;
+
+            if self.pos >= self.data.len() || buf.is_empty() {
+                return Ok(0);
+            }
+            buf[0] = self.data[self.pos];
+            self.pos += 1;
+            Ok(1)
+        }
+    }
+
+    #[test]
+    fn test_video_header_parse_valid_and_frame_bytes() {
+        let bytes = build_header(*MAGIC, 64, 48, 30, 0);
+        let header = VideoHeader::parse(&bytes).expect("valid 64x48 header should parse");
+        assert_eq!(
+            header,
+            VideoHeader {
+                width: 64,
+                height: 48,
+                fps: 30,
+            }
+        );
+        assert_eq!(header.frame_bytes(), 384);
+
+        // Trailing bytes beyond HEADER_LEN should be ignored by parse.
+        let mut with_trailing = build_header(*MAGIC, 8, 2, 15, 0).to_vec();
+        with_trailing.extend_from_slice(&[0xDE, 0xAD]);
+        let small =
+            VideoHeader::parse(&with_trailing).expect("header with trailing data should parse");
+        assert_eq!(small.frame_bytes(), 2);
+
+        // Largest valid dimensions below the 1024 upper bound.
+        let max_valid = build_header(*MAGIC, 1016, 1022, 255, 0);
+        let parsed_max = VideoHeader::parse(&max_valid).expect("max valid header should parse");
+        assert_eq!(parsed_max.frame_bytes(), 127 * 1022);
+    }
+
+    #[test]
+    fn test_video_header_parse_rejects_invalid_inputs() {
+        assert!(VideoHeader::parse(&[]).is_err());
+        assert!(VideoHeader::parse(&[0u8; HEADER_LEN - 1]).is_err());
+
+        let invalid_cases = [
+            ("wrong magic", build_header(*b"BA2B", 64, 48, 30, 0)),
+            ("zero width", build_header(*MAGIC, 0, 48, 30, 0)),
+            (
+                "non-multiple-of-8 width",
+                build_header(*MAGIC, 12, 48, 30, 0),
+            ),
+            (
+                "width at upper bound",
+                build_header(*MAGIC, 1024, 48, 30, 0),
+            ),
+            ("zero height", build_header(*MAGIC, 64, 0, 30, 0)),
+            ("odd height", build_header(*MAGIC, 64, 49, 30, 0)),
+            (
+                "height at upper bound",
+                build_header(*MAGIC, 64, 1024, 30, 0),
+            ),
+            ("zero fps", build_header(*MAGIC, 64, 48, 0, 0)),
+            ("non-zero flags", build_header(*MAGIC, 64, 48, 30, 1)),
+        ];
+
+        for (label, header) in invalid_cases {
+            assert!(
+                VideoHeader::parse(&header).is_err(),
+                "expected header validation to reject case: {label}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_frame_decoder_reads_multiple_frames_and_stops_at_eof() {
+        let frames: [[u8; 2]; 3] = [[0xAA, 0x55], [0x00, 0xFF], [0x12, 0x34]];
+        let raw: Vec<u8> = frames.iter().flatten().copied().collect();
+        let encoded = encode_stream(8, 2, 30, &raw);
+
+        let mut decoder = FrameDecoder::new(encoded.as_slice())
+            .expect("decoder should initialize on valid stream");
+        assert_eq!(
+            decoder.header,
+            VideoHeader {
+                width: 8,
+                height: 2,
+                fps: 30,
+            }
+        );
+
+        for expected in frames {
+            let decoded = decoder
+                .next_frame()
+                .expect("decoding valid frame should succeed")
+                .expect("expected next frame");
+            assert_eq!(decoded, expected);
+        }
+
+        assert!(
+            decoder
+                .next_frame()
+                .expect("EOF after final frame should succeed")
+                .is_none()
+        );
+        assert!(
+            decoder
+                .next_frame()
+                .expect("repeated EOF call should stay None")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn test_frame_decoder_empty_payload_returns_none() {
+        let encoded = encode_stream(8, 2, 30, &[]);
+        let mut decoder =
+            FrameDecoder::new(encoded.as_slice()).expect("empty deflate stream should initialize");
+        assert!(
+            decoder
+                .next_frame()
+                .expect("empty stream should yield Ok(None)")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn test_frame_decoder_retries_interrupted_and_short_reads() {
+        let expected = [0x81, 0x42, 0x24, 0x18];
+        let encoded = encode_stream(8, 4, 30, &expected);
+        let reader = InterruptedShortReader::new(&encoded);
+
+        let mut decoder = FrameDecoder::new(reader)
+            .expect("decoder should handle short/interrupted header reads");
+        let frame = decoder
+            .next_frame()
+            .expect("decoder should retry Interrupted and short reads")
+            .expect("expected decoded frame");
+        assert_eq!(frame, expected);
+        assert!(
+            decoder
+                .next_frame()
+                .expect("EOF should return None")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn test_frame_decoder_errors_on_short_header_truncated_frame_and_corrupt_deflate() {
+        // Header shorter than 10 bytes.
+        assert!(FrameDecoder::new(&b"BA1B"[..]).is_err());
+
+        // Truncated second frame: 4 bytes per frame, provide 7 bytes total.
+        let truncated = encode_stream(8, 4, 30, &[1, 2, 3, 4, 5, 6, 7]);
+        let mut decoder =
+            FrameDecoder::new(truncated.as_slice()).expect("valid header should initialize");
+        let first = decoder
+            .next_frame()
+            .expect("first complete frame should decode")
+            .expect("expected first frame");
+        assert_eq!(first, [1, 2, 3, 4]);
+
+        let err = decoder
+            .next_frame()
+            .expect_err("truncated trailing frame should return an error");
+        assert!(
+            err.to_string().contains("Truncated"),
+            "unexpected error message for truncated frame: {err}"
+        );
+
+        // Corrupt raw deflate bytes after a valid header.
+        let mut corrupt = build_header(*MAGIC, 8, 2, 30, 0).to_vec();
+        corrupt.extend_from_slice(&[0xFF, 0xFF, 0xFF, 0xFF]);
+        let mut corrupt_decoder =
+            FrameDecoder::new(corrupt.as_slice()).expect("valid header should initialize");
+        assert!(corrupt_decoder.next_frame().is_err());
+    }
+
+    #[test]
+    fn test_render_half_block_all_combinations_bit_order_and_buffer_reuse() {
+        // 8x4 pixels -> 2 terminal rows, 1 byte per pixel row, MSB-first left to right.
+        let frame = [
+            0b0101_1100, // row 0 (top of line 0)
+            0b0011_1010, // row 1 (bottom of line 0)
+            0b1111_0000, // row 2 (top of line 1)
+            0b0000_1111, // row 3 (bottom of line 1)
+        ];
+
+        let mut out = String::from("stale previous frame");
+        render_half_block(&frame, 8, 4, &mut out);
+
+        assert_eq!(out, " ▀▄██▀▄ \n▀▀▀▀▄▄▄▄");
+    }
+
+    #[test]
+    fn test_render_half_block_short_frame_does_not_panic() {
+        let mut out = String::new();
+        render_half_block(&[0x80], 8, 4, &mut out);
+        assert_eq!(out, "▀       \n        ");
+    }
+
+    #[test]
+    fn test_frame_decoder_from_buffered_file_and_render() {
+        let temp = TempDirGuard::create_in_temp("cli_bad_apple_file")
+            .expect("failed to create temp test dir");
+        let file_path = temp.path().join("sample.ba1b");
+
+        let frame0 = [0xFFu8; 384];
+        let mut frame1 = [0x00u8; 384];
+        frame1[0] = 0x80;
+        let mut raw = Vec::with_capacity(384 * 2);
+        raw.extend_from_slice(&frame0);
+        raw.extend_from_slice(&frame1);
+
+        let encoded = encode_stream(64, 48, 30, &raw);
+        std::fs::write(&file_path, &encoded).expect("writing temp .ba1b file should succeed");
+
+        let file = File::open(&file_path).expect("opening temp .ba1b file should succeed");
+        let mut decoder =
+            FrameDecoder::new(io::BufReader::new(file)).expect("header from file should parse");
+        assert_eq!(
+            decoder.header,
+            VideoHeader {
+                width: 64,
+                height: 48,
+                fps: 30,
+            }
+        );
+
+        let mut rendered = String::new();
+        let first = decoder
+            .next_frame()
+            .expect("decoding first frame from file should succeed")
+            .expect("expected first frame");
+        assert_eq!(first, &frame0);
+        render_half_block(first, 64, 48, &mut rendered);
+        assert_eq!(rendered.lines().count(), 24);
+        assert!(rendered.lines().all(|line| line.chars().all(|c| c == '█')));
+
+        let second = decoder
+            .next_frame()
+            .expect("decoding second frame from file should succeed")
+            .expect("expected second frame");
+        assert_eq!(second, &frame1);
+        render_half_block(second, 64, 48, &mut rendered);
+        assert!(rendered.starts_with("▀ "));
+
+        assert!(
+            decoder
+                .next_frame()
+                .expect("EOF after second frame should succeed")
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn test_run_rejects_json_non_interactive_context() {
+        let ctx = non_interactive_ctx();
+        let args = BadAppleArgs {
+            path: PathBuf::from("nonexistent.ba1b"),
+        };
+        let err = run(&ctx, &args)
+            .await
+            .expect_err("bad-apple should reject non-interactive/JSON mode");
+        assert!(
+            err.to_string().contains("interactive terminal"),
+            "unexpected error message: {err}"
+        );
+    }
+}

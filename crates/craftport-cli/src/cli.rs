@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 pub mod account;
+pub mod bad_apple;
 pub mod instance;
 pub mod launch;
 
@@ -9,7 +10,9 @@ use clap::{Parser, Subcommand, ValueEnum};
 use craftport_common::Language;
 
 use crate::{
-    cli::{account::AccountArgs, instance::InstanceArgs, launch::LaunchArgs},
+    cli::{
+        account::AccountArgs, bad_apple::BadAppleArgs, instance::InstanceArgs, launch::LaunchArgs,
+    },
     theme,
 };
 
@@ -112,6 +115,8 @@ pub enum Commands {
     /// Manage Minecraft accounts
     #[command(visible_alias = "acc")]
     Account(AccountArgs),
+    #[command(name = "bad-apple", hide = true)]
+    BadApple(BadAppleArgs),
 }
 
 #[cfg(test)]
@@ -304,6 +309,29 @@ mod tests {
         assert_eq!(
             Language::from(LangChoice::MartianChinese),
             Language::MartianChinese
+        );
+    }
+
+    #[test]
+    fn test_cli_bad_apple_hidden_subcommand() {
+        let cli = Cli::try_parse_from(["craft-port-cli", "bad-apple", "/tmp/demo.ba1b"])
+            .expect("hidden bad-apple subcommand with path should parse");
+        match cli.command {
+            Some(Commands::BadApple(args)) => {
+                assert_eq!(args.path, std::path::PathBuf::from("/tmp/demo.ba1b"));
+            }
+            other => panic!("expected BadApple command, got {other:?}"),
+        }
+
+        assert!(
+            Cli::try_parse_from(["craft-port-cli", "bad-apple"]).is_err(),
+            "bad-apple without path argument should fail parsing"
+        );
+
+        let help = Cli::command().render_help().to_string();
+        assert!(
+            !help.contains("bad-apple"),
+            "hidden bad-apple subcommand should not appear in --help output"
         );
     }
 

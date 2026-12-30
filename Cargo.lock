@@ -582,6 +582,7 @@ dependencies = [
  "craftport-core",
  "craftport-i18n",
  "craftport-minecraft",
+ "flate2",
  "indicatif",
  "open",
  "owo-colors",
