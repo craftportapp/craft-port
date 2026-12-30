@@ -7,11 +7,11 @@ arch=('x86_64' 'aarch64')
 url='https://github.com/craftportapp/craft-port'
 license=('GPL-3.0-or-later')
 depends=(
-    'gcc-libs'
     'glibc'
     'gtk4'
     'hicolor-icon-theme'
     'libadwaita'
+    'libgcc'
     'openssl'
     'org.freedesktop.secrets'
 )
