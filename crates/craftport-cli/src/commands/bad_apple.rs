@@ -1,12 +1,15 @@
 // SPDX-FileCopyrightText: 2026 The Craft Port Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::io::{IsTerminal, Read, Write};
+use std::io::{BufReader, BufWriter, IsTerminal, Read, Write};
 
 use anyhow::{Context, bail};
 use flate2::read::DeflateDecoder;
 
-use crate::{cli::bad_apple::BadAppleArgs, commands::CliContext};
+use crate::{
+    cli::bad_apple::{BadAppleArgs, BadAppleCommand, EncodeArgs, PlayArgs},
+    commands::CliContext,
+};
 
 const MAGIC: &[u8; 4] = b"BA1B";
 const HEADER_LEN: usize = 10;
@@ -19,6 +22,20 @@ pub struct VideoHeader {
 }
 
 impl VideoHeader {
+    pub fn new(width: u16, height: u16, fps: u8) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            width > 0 && width.is_multiple_of(8) && width < 1024,
+            "Invalid video width: {width}"
+        );
+        anyhow::ensure!(
+            height > 0 && height.is_multiple_of(2) && height < 1024,
+            "Invalid video height: {height}"
+        );
+        anyhow::ensure!(fps > 0, "Invalid video FPS: {fps}");
+
+        Ok(Self { width, height, fps })
+    }
+
     pub fn parse(bytes: &[u8]) -> anyhow::Result<Self> {
         let Some(&[m0, m1, m2, m3, w0, w1, h0, h1, fps, flags]) = bytes.first_chunk::<HEADER_LEN>()
         else {
@@ -30,22 +47,21 @@ impl VideoHeader {
         let width = u16::from_le_bytes([w0, w1]);
         let height = u16::from_le_bytes([h0, h1]);
 
-        anyhow::ensure!(
-            width > 0 && width.is_multiple_of(8) && width < 1024,
-            "Invalid video width: {width}"
-        );
-        anyhow::ensure!(
-            height > 0 && height.is_multiple_of(2) && height < 1024,
-            "Invalid video height: {height}"
-        );
-        anyhow::ensure!(fps > 0, "Invalid video FPS: {fps}");
         anyhow::ensure!(flags == 0, "Unsupported Bad Apple flags: {flags}");
 
-        Ok(Self { width, height, fps })
+        VideoHeader::new(width, height, fps)
     }
 
     pub fn frame_bytes(&self) -> usize {
         usize::from(self.width / 8) * usize::from(self.height)
+    }
+
+    pub fn to_bytes(&self) -> [u8; HEADER_LEN] {
+        let [w0, w1] = self.width.to_le_bytes();
+        let [h0, h1] = self.height.to_le_bytes();
+        [
+            MAGIC[0], MAGIC[1], MAGIC[2], MAGIC[3], w0, w1, h0, h1, self.fps, 0,
+        ]
     }
 }
 
@@ -120,6 +136,134 @@ pub fn render_half_block(frame: &[u8], width: usize, height: usize, out: &mut St
     }
 }
 
+pub fn encode_gray_frames<R: Read, W: Write>(
+    mut reader: R,
+    mut writer: W,
+    header: &VideoHeader,
+    threshold: u8,
+) -> anyhow::Result<u64> {
+    writer
+        .write_all(&header.to_bytes())
+        .context("Failed to write Bad Apple header")?;
+
+    let mut encoder = flate2::write::DeflateEncoder::new(writer, flate2::Compression::best());
+    let frame_pixels = usize::from(header.width) * usize::from(header.height);
+    let mut gray_buf = vec![0u8; frame_pixels];
+    let mut packed_buf = vec![0u8; header.frame_bytes()];
+    let mut frame_count: u64 = 0;
+
+    loop {
+        let mut filled = 0;
+        while let Some(dst) = gray_buf.get_mut(filled..).filter(|s| !s.is_empty()) {
+            match reader.read(dst) {
+                Ok(0) if filled == 0 => {
+                    let mut writer = encoder
+                        .finish()
+                        .context("Failed to finalize deflate stream")?;
+                    writer.flush().context("Failed to flush output stream")?;
+                    return Ok(frame_count);
+                }
+                Ok(0) => anyhow::bail!(
+                    "Truncated grayscale frame: read {filled} of {} bytes",
+                    gray_buf.len()
+                ),
+                Ok(n) => filled += n,
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(err) => {
+                    return Err(err).context("Failed to read grayscale frame");
+                }
+            }
+        }
+
+        packed_buf.fill(0);
+        for (idx, &px) in gray_buf.iter().enumerate() {
+            // Treat as white if greater than or equal to the threshold
+            if px >= threshold
+                && let Some(byte) = packed_buf.get_mut(idx / 8)
+            {
+                *byte |= 0x80_u8 >> (idx % 8);
+            }
+        }
+        encoder
+            .write_all(&packed_buf)
+            .context("Failed to write encoded Bad Apple frame")?;
+        frame_count += 1;
+    }
+}
+
+fn run_encode(ctx: &CliContext, args: &EncodeArgs) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        args.input.is_file(),
+        "Input video file does not exist: {}",
+        args.input.display()
+    );
+
+    let header = VideoHeader::new(args.width, args.height, args.fps)?;
+    let filter = format!(
+        "fps={},scale={}:{}:flags=area,format=gray",
+        header.fps, header.width, header.height
+    );
+
+    let mut child = match std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(&args.input)
+        .args(["-vf", &filter, "-f", "rawvideo", "-"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            bail!("ffmpeg was not found in PATH");
+        }
+        Err(err) => return Err(err).context("Failed to spawn ffmpeg"),
+    };
+
+    let stdout = child
+        .stdout
+        .take()
+        .context("Failed to capture ffmpeg stdout")?;
+
+    let out_file = match std::fs::File::create(&args.output) {
+        Ok(file) => file,
+        Err(err) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(err).with_context(|| {
+                format!("Failed to create output file: {}", args.output.display())
+            });
+        }
+    };
+
+    let frames = match encode_gray_frames(
+        BufReader::new(stdout),
+        BufWriter::new(out_file),
+        &header,
+        args.threshold,
+    ) {
+        Ok(frames) => frames,
+        Err(err) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = std::fs::remove_file(&args.output);
+            return Err(err);
+        }
+    };
+
+    let status = child.wait().context("Failed to wait for ffmpeg")?;
+    if !status.success() {
+        let _ = std::fs::remove_file(&args.output);
+        bail!("ffmpeg exited with status {status}");
+    }
+
+    ctx.print_ok(&format!(
+        "Encoded {frames} frames to {}",
+        args.output.display()
+    ));
+    Ok(())
+}
+
 struct TerminalGuard;
 
 impl TerminalGuard {
@@ -140,7 +284,7 @@ impl Drop for TerminalGuard {
     }
 }
 
-pub async fn run(ctx: &CliContext, args: &BadAppleArgs) -> anyhow::Result<()> {
+async fn run_play(ctx: &CliContext, args: &PlayArgs) -> anyhow::Result<()> {
     if ctx.json || !std::io::stderr().is_terminal() {
         bail!("Bad Apple requires an interactive terminal");
     }
@@ -187,6 +331,13 @@ pub async fn run(ctx: &CliContext, args: &BadAppleArgs) -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+pub async fn run(ctx: &CliContext, args: &BadAppleArgs) -> anyhow::Result<()> {
+    match &args.command {
+        BadAppleCommand::Encode(args) => run_encode(ctx, args),
+        BadAppleCommand::Play(args) => run_play(ctx, args).await,
+    }
 }
 
 #[cfg(test)]
@@ -504,18 +655,221 @@ mod tests {
         );
     }
 
+    struct FailingFlushWriter(Vec<u8>);
+
+    impl Write for FailingFlushWriter {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Err(io::Error::other("simulated flush failure"))
+        }
+    }
+
+    #[test]
+    fn test_video_header_new_and_to_bytes_roundtrip() {
+        let header = VideoHeader::new(64, 48, 30).expect("valid dimensions should succeed");
+        let bytes = header.to_bytes();
+        assert_eq!(&bytes[..4], MAGIC);
+        assert_eq!(bytes[9], 0);
+
+        let parsed = VideoHeader::parse(&bytes).expect("serialized header should parse back");
+        assert_eq!(parsed, header);
+
+        for (w, h, fps) in [
+            (0, 48, 30),
+            (10, 48, 30),
+            (1024, 48, 30),
+            (64, 0, 30),
+            (64, 3, 30),
+            (64, 1024, 30),
+            (64, 48, 0),
+        ] {
+            assert!(
+                VideoHeader::new(w, h, fps).is_err(),
+                "VideoHeader::new({w}, {h}, {fps}) should fail"
+            );
+        }
+    }
+
+    #[test]
+    fn test_encode_gray_frames_roundtrip_threshold_and_render() {
+        let header = VideoHeader::new(8, 2, 15).expect("8x2 header should be valid");
+        let threshold = 100u8;
+
+        // Frame 0: row 0 = [100, 99, 255, 0, 100, 0, 200, 99] -> 0b1010_1010 = 0xAA
+        //          row 1 = [99, 100, 255, 0, 0, 100, 200, 0]  -> 0b0110_0110 = 0x66
+        // Frame 1: all below threshold (black) -> [0x00, 0x00]
+        let mut gray = Vec::new();
+        gray.extend_from_slice(&[100, 99, 255, 0, 100, 0, 200, 99]);
+        gray.extend_from_slice(&[99, 100, 255, 0, 0, 100, 200, 0]);
+        gray.extend_from_slice(&[99; 16]);
+
+        let mut encoded = Vec::new();
+        let count = encode_gray_frames(gray.as_slice(), &mut encoded, &header, threshold)
+            .expect("encoding valid grayscale frames should succeed");
+        assert_eq!(count, 2);
+
+        let mut decoder =
+            FrameDecoder::new(encoded.as_slice()).expect("encoded stream should decode");
+        assert_eq!(decoder.header, header);
+
+        let mut rendered = String::new();
+        let f0 = decoder
+            .next_frame()
+            .expect("first frame should decode")
+            .expect("expected first frame");
+        assert_eq!(f0, [0xAA, 0x66]);
+        render_half_block(f0, 8, 2, &mut rendered);
+        assert_eq!(rendered, "▀▄█ ▀▄█ ");
+
+        let f1 = decoder
+            .next_frame()
+            .expect("second frame should decode")
+            .expect("expected second frame");
+        assert_eq!(f1, [0x00, 0x00]);
+        render_half_block(f1, 8, 2, &mut rendered);
+        assert_eq!(rendered, "        ");
+
+        assert!(
+            decoder
+                .next_frame()
+                .expect("EOF after final frame should succeed")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn test_encode_gray_frames_empty_short_reads_truncated_and_flush_error() {
+        let header = VideoHeader::new(8, 2, 30).expect("8x2 header should be valid");
+
+        // Empty grayscale input -> 0 frames, valid header + empty deflate payload.
+        let mut empty_out = Vec::new();
+        let count = encode_gray_frames(&[][..], &mut empty_out, &header, 128)
+            .expect("empty input should succeed with 0 frames");
+        assert_eq!(count, 0);
+        let mut decoder =
+            FrameDecoder::new(empty_out.as_slice()).expect("empty encoded stream should parse");
+        assert!(
+            decoder
+                .next_frame()
+                .expect("empty encoded stream should hit EOF")
+                .is_none()
+        );
+
+        // Short reads + ErrorKind::Interrupted should be retried cleanly.
+        let one_frame = [255u8; 16];
+        let mut short_out = Vec::new();
+        let count = encode_gray_frames(
+            InterruptedShortReader::new(&one_frame),
+            &mut short_out,
+            &header,
+            128,
+        )
+        .expect("encoder should retry short and interrupted reads");
+        assert_eq!(count, 1);
+        let mut decoder =
+            FrameDecoder::new(short_out.as_slice()).expect("encoded stream should decode");
+        assert_eq!(
+            decoder
+                .next_frame()
+                .expect("frame should decode")
+                .expect("expected frame"),
+            [0xFF, 0xFF]
+        );
+
+        // Truncated grayscale frame (10 of 16 bytes) should fail.
+        let mut trunc_out = Vec::new();
+        let err = encode_gray_frames(&[128u8; 10][..], &mut trunc_out, &header, 128)
+            .expect_err("truncated grayscale frame should return an error");
+        assert!(
+            err.to_string().contains("Truncated"),
+            "unexpected truncation error: {err}"
+        );
+
+        // Flush failure on the output writer must be propagated, not swallowed.
+        let mut failing_writer = FailingFlushWriter(Vec::new());
+        let err = encode_gray_frames(one_frame.as_slice(), &mut failing_writer, &header, 128)
+            .expect_err("flush error should be propagated");
+        assert!(
+            err.to_string().contains("flush"),
+            "unexpected flush error message: {err}"
+        );
+    }
+
     #[tokio::test]
-    async fn test_run_rejects_json_non_interactive_context() {
+    async fn test_run_play_rejects_json_non_interactive_context() {
         let ctx = non_interactive_ctx();
         let args = BadAppleArgs {
-            path: PathBuf::from("nonexistent.ba1b"),
+            command: BadAppleCommand::Play(PlayArgs {
+                path: PathBuf::from("nonexistent.ba1b"),
+            }),
         };
         let err = run(&ctx, &args)
             .await
-            .expect_err("bad-apple should reject non-interactive/JSON mode");
+            .expect_err("bad-apple play should reject non-interactive/JSON mode");
         assert!(
             err.to_string().contains("interactive terminal"),
             "unexpected error message: {err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_run_encode_rejects_missing_input_and_invalid_dimensions() {
+        let temp = TempDirGuard::create_in_temp("cli_bad_apple_encode_guard")
+            .expect("failed to create temp test dir");
+        let ctx = non_interactive_ctx();
+        let output = temp.path().join("out.ba1b");
+
+        // Non-existent input must fail before creating the output file.
+        let missing_args = BadAppleArgs {
+            command: BadAppleCommand::Encode(EncodeArgs {
+                input: temp.path().join("missing.mp4"),
+                output: output.clone(),
+                width: 64,
+                height: 48,
+                fps: 30,
+                threshold: 128,
+            }),
+        };
+        let err = run(&ctx, &missing_args)
+            .await
+            .expect_err("missing input file should fail");
+        assert!(
+            err.to_string().contains("does not exist"),
+            "unexpected missing input error: {err}"
+        );
+        assert!(
+            !output.exists(),
+            "output file must not be created when input is missing"
+        );
+
+        // Existing input with invalid dimensions must fail before spawning ffmpeg.
+        let dummy_input = temp.path().join("dummy.mp4");
+        std::fs::write(&dummy_input, b"not a real video")
+            .expect("writing dummy input file should succeed");
+        let invalid_dim_args = BadAppleArgs {
+            command: BadAppleCommand::Encode(EncodeArgs {
+                input: dummy_input,
+                output: output.clone(),
+                width: 65,
+                height: 48,
+                fps: 30,
+                threshold: 128,
+            }),
+        };
+        let err = run(&ctx, &invalid_dim_args)
+            .await
+            .expect_err("invalid width should fail validation");
+        assert!(
+            err.to_string().contains("Invalid video width"),
+            "unexpected dimension error: {err}"
+        );
+        assert!(
+            !output.exists(),
+            "output file must not be created when header validation fails"
         );
     }
 }
