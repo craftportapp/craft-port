@@ -137,6 +137,15 @@ impl VideoHeader {
             0,
         ]
     }
+
+    pub fn frame_buffer_capacity(&self) -> usize {
+        let w = usize::from(self.width);
+        let rows = usize::from(self.height) / 2;
+        match self.pixel_format {
+            PixelFormat::Gray1 => (w * 3 + 1) * rows,
+            PixelFormat::Gray4 | PixelFormat::Gray8 => (w * 41 + 5) * rows,
+        }
+    }
 }
 
 pub struct FrameDecoder<R: Read> {
@@ -182,6 +191,26 @@ impl<R: Read> FrameDecoder<R> {
     }
 }
 
+fn pack_gray4(gray: &[u8], packed: &mut [u8]) {
+    let quantize = |px: u8| ((u16::from(px) * 15 + 127) / 255) as u8;
+    let (pairs, _) = gray.as_chunks::<2>();
+    for (dst, &[hi, lo]) in packed.iter_mut().zip(pairs) {
+        *dst = (quantize(hi) << 4) | quantize(lo);
+    }
+}
+
+fn pack_gray1(gray: &[u8], packed: &mut [u8], threshold: u8) {
+    packed.fill(0);
+    for (idx, &px) in gray.iter().enumerate() {
+        // Treat as white if greater than or equal to the threshold
+        if px >= threshold
+            && let Some(byte) = packed.get_mut(idx / 8)
+        {
+            *byte |= 0x80_u8 >> (idx % 8);
+        }
+    }
+}
+
 pub fn encode_gray_frames<R: Read, W: Write>(
     mut reader: R,
     mut writer: W,
@@ -195,7 +224,10 @@ pub fn encode_gray_frames<R: Read, W: Write>(
     let mut encoder = flate2::write::DeflateEncoder::new(writer, flate2::Compression::best());
     let frame_pixels = usize::from(header.width) * usize::from(header.height);
     let mut gray_buf = vec![0u8; frame_pixels];
-    let mut packed_buf = vec![0u8; header.frame_bytes()];
+    let mut packed_buf = match header.pixel_format() {
+        PixelFormat::Gray1 | PixelFormat::Gray4 => vec![0u8; header.frame_bytes()],
+        PixelFormat::Gray8 => Vec::new(),
+    };
     let mut frame_count: u64 = 0;
 
     loop {
@@ -221,17 +253,20 @@ pub fn encode_gray_frames<R: Read, W: Write>(
             }
         }
 
-        packed_buf.fill(0);
-        for (idx, &px) in gray_buf.iter().enumerate() {
-            // Treat as white if greater than or equal to the threshold
-            if px >= threshold
-                && let Some(byte) = packed_buf.get_mut(idx / 8)
-            {
-                *byte |= 0x80_u8 >> (idx % 8);
+        let frame_bytes: &[u8] = match header.pixel_format() {
+            PixelFormat::Gray1 => {
+                pack_gray1(&gray_buf, &mut packed_buf, threshold);
+                &packed_buf
             }
-        }
+            PixelFormat::Gray4 => {
+                pack_gray4(&gray_buf, &mut packed_buf);
+                &packed_buf
+            }
+            PixelFormat::Gray8 => &gray_buf,
+        };
+
         encoder
-            .write_all(&packed_buf)
+            .write_all(frame_bytes)
             .context("Failed to write encoded Bad Apple frame")?;
         frame_count += 1;
     }

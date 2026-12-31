@@ -14,7 +14,7 @@ use crate::{
         CliContext,
         bad_apple::{
             codec::{FrameDecoder, VideoHeader, encode_gray_frames},
-            render::render_half_block,
+            render::render_frame,
         },
     },
 };
@@ -115,7 +115,7 @@ impl TerminalGuard {
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
         let mut stderr = std::io::stderr().lock();
-        let _ = stderr.write_all(b"\x1b[?25h\x1b[?1049l");
+        let _ = stderr.write_all(b"\x1b[0m\x1b[?25h\x1b[?1049l");
         let _ = stderr.flush();
     }
 }
@@ -128,12 +128,12 @@ async fn run_play(ctx: &CliContext, args: &PlayArgs) -> anyhow::Result<()> {
     let file = std::fs::File::open(&args.path)
         .with_context(|| format!("Failed to open Bad Apple file: {}", args.path.display()))?;
     let mut decoder = FrameDecoder::new(std::io::BufReader::new(file))?;
-    let width = usize::from(decoder.header.width());
-    let height = usize::from(decoder.header.height());
-    let fps = u64::from(decoder.header.fps());
+
+    let header = decoder.header.clone();
+    let fps = u64::from(header.fps());
+    let mut rendered = String::with_capacity(header.frame_buffer_capacity());
 
     let _guard = TerminalGuard::enter()?;
-    let mut rendered = String::with_capacity((width * 3 + 1) * (height / 2));
     let mut output = String::with_capacity(rendered.capacity() + 32);
 
     let ctrl_c = tokio::signal::ctrl_c();
@@ -143,7 +143,7 @@ async fn run_play(ctx: &CliContext, args: &PlayArgs) -> anyhow::Result<()> {
     let mut frame_idx: u64 = 0;
 
     while let Some(frame) = decoder.next_frame()? {
-        render_half_block(frame, width, height, &mut rendered);
+        render_frame(frame, &header, &mut rendered);
 
         output.clear();
         // Start synchronized update, move cursor to home (1,1)
@@ -186,6 +186,7 @@ mod tests {
     use super::*;
     use crate::{
         cli::bad_apple::{Compression, PixelFormat},
+        commands::bad_apple::render::render_half_block,
         test_util::non_interactive_ctx,
     };
 
