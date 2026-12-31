@@ -28,8 +28,8 @@
 //! ██████████████████████                              ▀███████████
 //! ```
 
-pub mod codec;
-pub mod render;
+mod codec;
+mod render;
 
 use std::io::{BufReader, BufWriter, IsTerminal, Read, Write};
 
@@ -50,6 +50,7 @@ use crate::{
 fn read_bounded_stderr(mut stderr: std::process::ChildStderr) -> String {
     let mut buf = Vec::new();
     let _ = stderr.by_ref().take(16 * 1024).read_to_end(&mut buf);
+    // Drain any remaining stderr so ffmpeg cannot block on a full pipe.
     let _ = std::io::copy(&mut stderr, &mut std::io::sink());
     String::from_utf8_lossy(&buf).trim().to_string()
 }
@@ -121,7 +122,8 @@ fn run_encode(ctx: &CliContext, args: &EncodeArgs) -> anyhow::Result<()> {
             if stderr_msg.is_empty() {
                 return Err(err);
             }
-            return Err(err.context(format!("ffmpeg stderr: {stderr_msg}")));
+            let msg = format!("{err} (ffmpeg stderr: {stderr_msg})");
+            return Err(err.context(msg));
         }
     };
 

@@ -158,7 +158,10 @@ impl VideoHeader {
         let w = usize::from(self.width);
         let rows = usize::from(self.height) / 2;
         match self.pixel_format {
+            // Worst case per cell: 3-byte UTF-8 block char, plus '\n' per row.
             PixelFormat::Gray1 => (w * 3 + 1) * rows,
+            // Worst case per cell: two 19-byte truecolor escapes (fg + bg) + 3-byte '▀' (41 bytes),
+            // plus 4-byte reset ("\x1b[0m") and '\n' (5 bytes) per row.
             PixelFormat::Gray4 | PixelFormat::Gray8 => (w * 41 + 5) * rows,
         }
     }
