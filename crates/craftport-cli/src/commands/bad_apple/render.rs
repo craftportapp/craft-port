@@ -111,6 +111,7 @@ pub fn render_frame(frame: &[u8], header: &VideoHeader, out: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cli::bad_apple::Compression;
 
     #[test]
     fn test_render_half_block_all_combinations_bit_order_and_buffer_reuse() {
@@ -133,5 +134,78 @@ mod tests {
         let mut out = String::new();
         render_half_block(&[0x80], 8, 4, &mut out);
         assert_eq!(out, "▀       \n        ");
+    }
+
+    #[test]
+    fn test_render_truecolor_gray4_nibble_order_sgr_dedup_and_buffer_reuse() {
+        let header = VideoHeader::new(PixelFormat::Gray4, Compression::Deflate, 4, 4, 30)
+            .expect("4x4 gray4 header should be valid");
+
+        // Row 0: [1, 15, 1, 1] -> [0x1F, 0x11]
+        // Row 1: [15, 15, 1, 2] -> [0xFF, 0x12]
+        // Row 2: [0, 0, 8, 8] -> [0x00, 0x88]
+        // Row 3: [0, 0, 0, 0] -> [0x00, 0x00]
+        let frame = [0x1F, 0x11, 0xFF, 0x12, 0x00, 0x88, 0x00, 0x00];
+
+        let mut out = String::from("stale previous frame");
+        render_truecolor_gray(&frame, &header, &mut out);
+
+        assert_eq!(
+            out,
+            "\x1b[38;2;17;17;17m\x1b[48;2;255;255;255m▀ █\x1b[48;2;34;34;34m▀\x1b[0m\n\
+             \x1b[48;2;0;0;0m  \x1b[38;2;136;136;136m▀▀\x1b[0m"
+        );
+    }
+
+    #[test]
+    fn test_render_truecolor_gray8_odd_width() {
+        let header = VideoHeader::new(PixelFormat::Gray8, Compression::Deflate, 3, 2, 30)
+            .expect("3x2 gray8 header should be valid");
+        let frame = [10, 200, 200, 10, 50, 50];
+
+        let mut out = String::new();
+        render_truecolor_gray(&frame, &header, &mut out);
+
+        assert_eq!(
+            out,
+            "\x1b[48;2;10;10;10m \x1b[38;2;200;200;200m\x1b[48;2;50;50;50m▀▀\x1b[0m"
+        );
+    }
+
+    #[test]
+    fn test_render_truecolor_gray_short_frame_does_not_panic() {
+        let gray4_header = VideoHeader::new(PixelFormat::Gray4, Compression::Deflate, 4, 4, 30)
+            .expect("4x4 gray4 header should be valid");
+        let mut out = String::new();
+        render_truecolor_gray(&[0xF0], &gray4_header, &mut out);
+        assert_eq!(
+            out,
+            "\x1b[38;2;255;255;255m\x1b[48;2;0;0;0m▀   \x1b[0m\n\x1b[48;2;0;0;0m    \x1b[0m"
+        );
+
+        let gray8_header = VideoHeader::new(PixelFormat::Gray8, Compression::Deflate, 3, 2, 30)
+            .expect("3x2 gray8 header should be valid");
+        render_truecolor_gray(&[123], &gray8_header, &mut out);
+        assert_eq!(out, "\x1b[38;2;123;123;123m\x1b[48;2;0;0;0m▀  \x1b[0m");
+    }
+
+    #[test]
+    fn test_render_frame_dispatches_by_pixel_format() {
+        let mut out = String::new();
+
+        let gray1 = VideoHeader::new(PixelFormat::Gray1, Compression::Deflate, 8, 2, 30)
+            .expect("8x2 gray1 header should be valid");
+        render_frame(&[0x80, 0x00], &gray1, &mut out);
+        assert_eq!(out, "▀       ");
+
+        let gray4 = VideoHeader::new(PixelFormat::Gray4, Compression::Deflate, 2, 2, 30)
+            .expect("2x2 gray4 header should be valid");
+        render_frame(&[0xF0, 0x00], &gray4, &mut out);
+        assert_eq!(out, "\x1b[38;2;255;255;255m\x1b[48;2;0;0;0m▀ \x1b[0m");
+
+        let gray8 = VideoHeader::new(PixelFormat::Gray8, Compression::Deflate, 2, 2, 30)
+            .expect("2x2 gray8 header should be valid");
+        render_frame(&[42, 42, 42, 42], &gray8, &mut out);
+        assert_eq!(out, "\x1b[48;2;42;42;42m  \x1b[0m");
     }
 }

@@ -1,6 +1,22 @@
 // SPDX-FileCopyrightText: 2026 The Craft Port Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+//! ```text
+//!                 ██  ▄▄████▄
+//!                ██ ▄███████▀
+//!                ██ ▀████▀▀
+//!      ▄▄██████▄▄▀▀▄▄██████▄▄
+//!    ▄██▀▀████████████████████▄
+//!   ███  ███████████████████████
+//!   ███ ████████████████████████
+//!   ███▄▀███████████████████████
+//!   ▀██████████████████████████▀
+//!    ▀████████████████████████▀
+//!     ▀██████████████████████▀
+//!       ▀████████▀▀████████▀
+//!         ▀▀▀▀▀▀    ▀▀▀▀▀▀
+//! ```
+
 use std::io::{Read, Write};
 
 use anyhow::Context;
@@ -878,6 +894,97 @@ mod tests {
         assert!(
             err.to_string().contains("flush"),
             "unexpected flush error message: {err}"
+        );
+    }
+
+    #[test]
+    fn test_video_header_frame_buffer_capacity() {
+        let gray1 = VideoHeader::new(PixelFormat::Gray1, Compression::Deflate, 64, 48, 30)
+            .expect("gray1 header should be valid");
+        assert_eq!(gray1.frame_buffer_capacity(), (64 * 3 + 1) * 24);
+
+        let gray4 = VideoHeader::new(PixelFormat::Gray4, Compression::Deflate, 10, 4, 24)
+            .expect("gray4 header should be valid");
+        assert_eq!(gray4.frame_buffer_capacity(), (10 * 41 + 5) * 2);
+
+        // Odd width and non-square height must compute rows from height, not width.
+        let gray8 = VideoHeader::new(PixelFormat::Gray8, Compression::Deflate, 1, 48, 30)
+            .expect("gray8 1x48 header should be valid");
+        assert_eq!(gray8.frame_buffer_capacity(), (41 + 5) * 24);
+    }
+
+    #[test]
+    fn test_encode_gray4_frames_quantization_and_roundtrip() {
+        let header = VideoHeader::new(PixelFormat::Gray4, Compression::Deflate, 6, 2, 24)
+            .expect("6x2 gray4 header should be valid");
+
+        // Exact nearest-neighbor rounding boundaries for (px * 15 + 127) / 255:
+        // 0 -> 0, 8 -> 0, 9 -> 1, 25 -> 1, 26 -> 2, 128 -> 8  => [0x00, 0x11, 0x28]
+        // 238 -> 14, 246 -> 14, 247 -> 15, 255 -> 15, 17 -> 1, 221 -> 13 => [0xEE, 0xFF, 0x1D]
+        let gray = [0u8, 8, 9, 25, 26, 128, 238, 246, 247, 255, 17, 221];
+
+        let mut encoded = Vec::new();
+        // threshold is ignored for gray4.
+        let count = encode_gray_frames(gray.as_slice(), &mut encoded, &header, 255)
+            .expect("encoding gray4 frame should succeed");
+        assert_eq!(count, 1);
+
+        let mut decoder =
+            FrameDecoder::new(encoded.as_slice()).expect("encoded gray4 stream should decode");
+        assert_eq!(decoder.header, header);
+        assert_eq!(
+            decoder
+                .next_frame()
+                .expect("gray4 frame should decode")
+                .expect("expected gray4 frame"),
+            [0x00, 0x11, 0x28, 0xEE, 0xFF, 0x1D]
+        );
+        assert!(
+            decoder
+                .next_frame()
+                .expect("EOF after gray4 frame should succeed")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn test_encode_gray8_frames_lossless_roundtrip() {
+        let header = VideoHeader::new(PixelFormat::Gray8, Compression::Deflate, 5, 2, 30)
+            .expect("5x2 gray8 header should be valid");
+
+        let frame0 = [0u8, 1, 127, 128, 255, 17, 64, 192, 254, 42];
+        let frame1 = [255u8, 200, 150, 100, 50, 0, 10, 20, 30, 40];
+        let mut raw = Vec::with_capacity(20);
+        raw.extend_from_slice(&frame0);
+        raw.extend_from_slice(&frame1);
+
+        let mut encoded = Vec::new();
+        let count = encode_gray_frames(raw.as_slice(), &mut encoded, &header, 0)
+            .expect("encoding gray8 frames should succeed");
+        assert_eq!(count, 2);
+
+        let mut decoder =
+            FrameDecoder::new(encoded.as_slice()).expect("encoded gray8 stream should decode");
+        assert_eq!(decoder.header, header);
+        assert_eq!(
+            decoder
+                .next_frame()
+                .expect("first gray8 frame should decode")
+                .expect("expected first gray8 frame"),
+            frame0
+        );
+        assert_eq!(
+            decoder
+                .next_frame()
+                .expect("second gray8 frame should decode")
+                .expect("expected second gray8 frame"),
+            frame1
+        );
+        assert!(
+            decoder
+                .next_frame()
+                .expect("EOF after gray8 frames should succeed")
+                .is_none()
         );
     }
 }

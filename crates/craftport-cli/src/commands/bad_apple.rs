@@ -1,6 +1,33 @@
 // SPDX-FileCopyrightText: 2026 The Craft Port Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+//! ```text
+//! ████████████████████████████████████████████████████████████████
+//! █████████████████████████████████████▀▀▀████████████████████████
+//! ████████████████████████████████████      ▀██▀▀█████████████████
+//! ████████████████████████████████████▄           ▀███████████████
+//! ██████████████████████████████████▀▀              ██████████████
+//! ████████████████████████████████▀                  █████████████
+//! ████████████████████████████████                   ▀████████████
+//! ███████████████████████████████                     ████████████
+//! ███████████████████████████████                      ███████████
+//! ████████████████████████████████▄                    ███████████
+//! ███████████████████████████████████                  ███████████
+//! ██████████████████████████████████▄                  ███████████
+//! ████████████████████████████████████▄                ███████████
+//! █████████████████████████████████████   ▀            ███████████
+//! █████████████████████████████████████               ▄███████████
+//! ██████████████████▀▀    ▀████████████             ██████████████
+//! █████████████████▀       ██████████▀▀            ▄██████████████
+//! ██████████████████       ▀▀███████               █▄█████████████
+//! ██████████████████▄           ▀▀█▀                ██████████████
+//! █████████████████████▄▄                           ██████████████
+//! ███████████████████████                           ██▀▀██████████
+//! ███████████████████████                             ▄▄██████████
+//! ██████████████████████▀                            ▀████████████
+//! ██████████████████████                              ▀███████████
+//! ```
+
 pub mod codec;
 pub mod render;
 
@@ -351,5 +378,36 @@ mod tests {
                 "output file must not be created when header validation fails"
             );
         }
+
+        // Pre-existing output file must stay intact and leave no temp files on validation failure.
+        let existing_payload = b"existing valid ba1b";
+        std::fs::write(&output, existing_payload)
+            .expect("writing sentinel existing output file should succeed");
+        let existing_invalid_args = BadAppleArgs {
+            command: BadAppleCommand::Encode(EncodeArgs {
+                input: dummy_input,
+                output: output.clone(),
+                width: 65,
+                height: 48,
+                fps: 30,
+                threshold: 128,
+                format: PixelFormat::Gray4,
+                compression: Compression::Deflate,
+            }),
+        };
+        assert!(run(&ctx, &existing_invalid_args).await.is_err());
+        assert_eq!(
+            std::fs::read(&output).expect("existing output file should remain readable"),
+            existing_payload
+        );
+        let leftover_tmp: Vec<_> = std::fs::read_dir(temp.path())
+            .expect("reading temp dir should succeed")
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".tmp."))
+            .collect();
+        assert!(
+            leftover_tmp.is_empty(),
+            "unexpected leftover temp files: {leftover_tmp:?}"
+        );
     }
 }
