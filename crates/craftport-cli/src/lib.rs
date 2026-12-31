@@ -152,6 +152,7 @@ pub fn try_run_from_env(mode: EntryMode) -> Option<ExitCode> {
         Some(cli::Commands::Instance(args)) => rt.block_on(commands::instance::run(&ctx, &args)),
         Some(cli::Commands::Interactive) | None => rt.block_on(commands::interactive::run(&ctx)),
         Some(cli::Commands::Account(args)) => rt.block_on(commands::account::run(&ctx, &args)),
+        Some(cli::Commands::BadApple(args)) => rt.block_on(commands::bad_apple::run(&ctx, &args)),
     };
 
     let code = match result {

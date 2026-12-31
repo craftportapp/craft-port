@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 pub mod account;
+pub mod bad_apple;
 pub mod instance;
 pub mod launch;
 
@@ -9,7 +10,9 @@ use clap::{Parser, Subcommand, ValueEnum};
 use craftport_common::Language;
 
 use crate::{
-    cli::{account::AccountArgs, instance::InstanceArgs, launch::LaunchArgs},
+    cli::{
+        account::AccountArgs, bad_apple::BadAppleArgs, instance::InstanceArgs, launch::LaunchArgs,
+    },
     theme,
 };
 
@@ -112,6 +115,8 @@ pub enum Commands {
     /// Manage Minecraft accounts
     #[command(visible_alias = "acc")]
     Account(AccountArgs),
+    #[command(name = "bad-apple", hide = true)]
+    BadApple(BadAppleArgs),
 }
 
 #[cfg(test)]
@@ -304,6 +309,138 @@ mod tests {
         assert_eq!(
             Language::from(LangChoice::MartianChinese),
             Language::MartianChinese
+        );
+    }
+
+    #[test]
+    fn test_cli_bad_apple_hidden_subcommand() {
+        use crate::cli::bad_apple::{BadAppleCommand, Compression, PixelFormat};
+
+        let play = Cli::try_parse_from(["craft-port-cli", "bad-apple", "play", "/tmp/demo.ba1b"])
+            .expect("hidden bad-apple play subcommand should parse");
+        match play.command {
+            Some(Commands::BadApple(args)) => match args.command {
+                BadAppleCommand::Play(play_args) => {
+                    assert_eq!(play_args.path, std::path::PathBuf::from("/tmp/demo.ba1b"));
+                }
+                other => panic!("expected Play subcommand, got {other:?}"),
+            },
+            other => panic!("expected BadApple command, got {other:?}"),
+        }
+
+        let encode_default = Cli::try_parse_from([
+            "craft-port-cli",
+            "bad-apple",
+            "encode",
+            "in.mp4",
+            "-o",
+            "out.ba1b",
+        ])
+        .expect("bad-apple encode with defaults should parse");
+        match encode_default.command {
+            Some(Commands::BadApple(args)) => match args.command {
+                BadAppleCommand::Encode(enc) => {
+                    assert_eq!(enc.input, std::path::PathBuf::from("in.mp4"));
+                    assert_eq!(enc.output, std::path::PathBuf::from("out.ba1b"));
+                    assert_eq!(enc.width, 64);
+                    assert_eq!(enc.height, 48);
+                    assert_eq!(enc.fps, 30);
+                    assert_eq!(enc.threshold, 128);
+                    assert_eq!(enc.format, PixelFormat::Gray1);
+                    assert_eq!(enc.compression, Compression::Deflate);
+                }
+                other => panic!("expected Encode subcommand, got {other:?}"),
+            },
+            other => panic!("expected BadApple command, got {other:?}"),
+        }
+
+        let encode_custom = Cli::try_parse_from([
+            "craft-port-cli",
+            "bad-apple",
+            "encode",
+            "in.mp4",
+            "--output",
+            "out.ba1b",
+            "--width",
+            "80",
+            "--height",
+            "60",
+            "--fps",
+            "15",
+            "--threshold",
+            "96",
+            "--format",
+            "gray4",
+            "--compression",
+            "deflate",
+        ])
+        .expect("bad-apple encode with custom options should parse");
+        match encode_custom.command {
+            Some(Commands::BadApple(args)) => match args.command {
+                BadAppleCommand::Encode(enc) => {
+                    assert_eq!(enc.width, 80);
+                    assert_eq!(enc.height, 60);
+                    assert_eq!(enc.fps, 15);
+                    assert_eq!(enc.threshold, 96);
+                    assert_eq!(enc.format, PixelFormat::Gray4);
+                    assert_eq!(enc.compression, Compression::Deflate);
+                }
+                other => panic!("expected Encode subcommand, got {other:?}"),
+            },
+            other => panic!("expected BadApple command, got {other:?}"),
+        }
+
+        let encode_gray8 = Cli::try_parse_from([
+            "craft-port-cli",
+            "bad-apple",
+            "encode",
+            "in.mp4",
+            "-o",
+            "out.ba1b",
+            "--format",
+            "gray8",
+        ])
+        .expect("bad-apple encode with gray8 format should parse");
+        assert!(matches!(
+            encode_gray8.command,
+            Some(Commands::BadApple(args))
+                if matches!(
+                    args.command,
+                    BadAppleCommand::Encode(ref enc) if enc.format == PixelFormat::Gray8
+                )
+        ));
+
+        assert!(
+            Cli::try_parse_from(["craft-port-cli", "bad-apple"]).is_err(),
+            "bad-apple without subcommand should fail parsing"
+        );
+        assert!(
+            Cli::try_parse_from(["craft-port-cli", "bad-apple", "play"]).is_err(),
+            "bad-apple play without path should fail parsing"
+        );
+        assert!(
+            Cli::try_parse_from(["craft-port-cli", "bad-apple", "encode", "in.mp4"]).is_err(),
+            "bad-apple encode without --output should fail parsing"
+        );
+        assert!(
+            Cli::try_parse_from([
+                "craft-port-cli",
+                "bad-apple",
+                "encode",
+                "in.mp4",
+                "-o",
+                "out.ba1b",
+                "--format",
+                "rgb24",
+            ])
+            .is_err(),
+            "bad-apple encode with invalid format should fail parsing"
+        );
+
+        let help = Cli::command().render_help().to_string();
+        assert!(
+            !help.contains("bad-apple"),
+            "hidden bad-apple subcommand should not appear in --help output"
         );
     }
 
