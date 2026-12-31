@@ -7,22 +7,57 @@ use anyhow::{Context, bail};
 use flate2::read::DeflateDecoder;
 
 use crate::{
-    cli::bad_apple::{BadAppleArgs, BadAppleCommand, EncodeArgs, PlayArgs},
+    cli::bad_apple::{
+        BadAppleArgs, BadAppleCommand, Compression, EncodeArgs, PixelFormat, PlayArgs,
+    },
     commands::CliContext,
 };
 
 const MAGIC: &[u8; 4] = b"BA1B";
-const HEADER_LEN: usize = 10;
+const HEADER_LEN: usize = 16;
+const VERSION: u8 = 1;
 
+/// Binary header of a `.ba1b` animation file (16 bytes, little-endian).
+///
+/// ```text
+/// Offset  Size  Field         Description
+/// 0..4     4    magic         b"BA1B"
+/// 4        1    version       1
+/// 5        1    pixel_format  0 = 1-bit, 1 = 4-bit gray, 2 = 8-bit gray
+/// 6        1    compression   0 = raw deflate
+/// 7        1    flags         0 (reserved bitflags)
+/// 8..10    2    width         u16 LE (multiple of 8, < 1024)
+/// 10..12   2    height        u16 LE (even, < 1024)
+/// 12       1    fps           u8 (> 0)
+/// 13..16   3    reserved      [0; 3]
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VideoHeader {
+    pixel_format: PixelFormat,
+
     width: u16,
     height: u16,
     fps: u8,
 }
 
 impl VideoHeader {
-    pub fn new(width: u16, height: u16, fps: u8) -> anyhow::Result<Self> {
+    pub fn new(
+        pixel_format: PixelFormat,
+        compression: Compression,
+        width: u16,
+        height: u16,
+        fps: u8,
+    ) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            pixel_format == PixelFormat::Gray1,
+            "Unsupported pixel format: {pixel_format} (only gray1 is currently supported)"
+        );
+
+        anyhow::ensure!(
+            compression == Compression::Deflate,
+            "Unsupported compression type: {compression} (only deflate is currently supported)"
+        );
+
         anyhow::ensure!(
             width > 0 && width.is_multiple_of(8) && width < 1024,
             "Invalid video width: {width}"
@@ -33,23 +68,41 @@ impl VideoHeader {
         );
         anyhow::ensure!(fps > 0, "Invalid video FPS: {fps}");
 
-        Ok(Self { width, height, fps })
+        Ok(Self {
+            pixel_format,
+            width,
+            height,
+            fps,
+        })
     }
 
     pub fn parse(bytes: &[u8]) -> anyhow::Result<Self> {
-        let Some(&[m0, m1, m2, m3, w0, w1, h0, h1, fps, flags]) = bytes.first_chunk::<HEADER_LEN>()
-        else {
+        let Some(hdr) = bytes.first_chunk::<HEADER_LEN>() else {
             anyhow::bail!("Bad Apple header is too short");
         };
 
-        anyhow::ensure!([m0, m1, m2, m3] == *MAGIC, "Invalid Bad Apple magic header");
+        anyhow::ensure!(&hdr[0..4] == MAGIC, "Invalid Bad Apple magic header");
+        anyhow::ensure!(
+            hdr[4] == VERSION,
+            "Unsupported Bad Apple version: {}",
+            hdr[4]
+        );
 
-        let width = u16::from_le_bytes([w0, w1]);
-        let height = u16::from_le_bytes([h0, h1]);
+        let pixel_format = PixelFormat::try_from(hdr[5])?;
+        let compression = Compression::try_from(hdr[6])?;
 
-        anyhow::ensure!(flags == 0, "Unsupported Bad Apple flags: {flags}");
+        anyhow::ensure!(hdr[7] == 0, "Unsupported Bad Apple flags: {}", hdr[7]);
 
-        VideoHeader::new(width, height, fps)
+        let width = u16::from_le_bytes([hdr[8], hdr[9]]);
+        let height = u16::from_le_bytes([hdr[10], hdr[11]]);
+        let fps = hdr[12];
+
+        anyhow::ensure!(
+            hdr[13..16] == [0, 0, 0],
+            "Unsupported non-zero reserved bytes in Bad Apple header"
+        );
+
+        VideoHeader::new(pixel_format, compression, width, height, fps)
     }
 
     pub fn frame_bytes(&self) -> usize {
@@ -60,7 +113,22 @@ impl VideoHeader {
         let [w0, w1] = self.width.to_le_bytes();
         let [h0, h1] = self.height.to_le_bytes();
         [
-            MAGIC[0], MAGIC[1], MAGIC[2], MAGIC[3], w0, w1, h0, h1, self.fps, 0,
+            MAGIC[0],
+            MAGIC[1],
+            MAGIC[2],
+            MAGIC[3],
+            VERSION,
+            self.pixel_format as u8,
+            Compression::Deflate as u8,
+            0,
+            w0,
+            w1,
+            h0,
+            h1,
+            self.fps,
+            0,
+            0,
+            0,
         ]
     }
 }
@@ -198,7 +266,13 @@ fn run_encode(ctx: &CliContext, args: &EncodeArgs) -> anyhow::Result<()> {
         args.input.display()
     );
 
-    let header = VideoHeader::new(args.width, args.height, args.fps)?;
+    let header = VideoHeader::new(
+        args.format,
+        args.compression,
+        args.width,
+        args.height,
+        args.fps,
+    )?;
     let filter = format!(
         "fps={},scale={}:{}:flags=area,format=gray",
         header.fps, header.width, header.height
@@ -345,28 +419,62 @@ mod tests {
     use std::{fs::File, io, path::PathBuf};
 
     use craftport_common::fs::TempDirGuard;
-    use flate2::{Compression, write::DeflateEncoder};
+    use flate2::{Compression as FlateCompression, write::DeflateEncoder};
 
     use super::*;
     use crate::test_util::non_interactive_ctx;
 
-    fn build_header(
+    #[allow(clippy::too_many_arguments)]
+    fn build_header_raw(
         magic: [u8; 4],
+        version: u8,
+        pixel_format: u8,
+        compression: u8,
+        flags: u8,
         width: u16,
         height: u16,
         fps: u8,
-        flags: u8,
+        reserved: [u8; 3],
     ) -> [u8; HEADER_LEN] {
         let [w0, w1] = width.to_le_bytes();
         let [h0, h1] = height.to_le_bytes();
         [
-            magic[0], magic[1], magic[2], magic[3], w0, w1, h0, h1, fps, flags,
+            magic[0],
+            magic[1],
+            magic[2],
+            magic[3],
+            version,
+            pixel_format,
+            compression,
+            flags,
+            w0,
+            w1,
+            h0,
+            h1,
+            fps,
+            reserved[0],
+            reserved[1],
+            reserved[2],
         ]
     }
 
+    fn build_header(width: u16, height: u16, fps: u8) -> [u8; HEADER_LEN] {
+        build_header_raw(
+            *MAGIC,
+            VERSION,
+            PixelFormat::Gray1 as u8,
+            Compression::Deflate as u8,
+            0,
+            width,
+            height,
+            fps,
+            [0, 0, 0],
+        )
+    }
+
     fn encode_stream(width: u16, height: u16, fps: u8, raw_frames: &[u8]) -> Vec<u8> {
-        let mut out = build_header(*MAGIC, width, height, fps, 0).to_vec();
-        let mut encoder = DeflateEncoder::new(Vec::new(), Compression::fast());
+        let mut out = build_header(width, height, fps).to_vec();
+        let mut encoder = DeflateEncoder::new(Vec::new(), FlateCompression::fast());
         encoder
             .write_all(raw_frames)
             .expect("writing raw frames into deflate encoder should succeed");
@@ -414,12 +522,29 @@ mod tests {
     }
 
     #[test]
+    fn test_pixel_format_and_compression_try_from_and_display() {
+        assert_eq!(PixelFormat::try_from(0).unwrap(), PixelFormat::Gray1);
+        assert_eq!(PixelFormat::try_from(1).unwrap(), PixelFormat::Gray4);
+        assert_eq!(PixelFormat::try_from(2).unwrap(), PixelFormat::Gray8);
+        assert!(PixelFormat::try_from(3).is_err());
+
+        assert_eq!(PixelFormat::Gray1.to_string(), "gray1");
+        assert_eq!(PixelFormat::Gray4.to_string(), "gray4");
+        assert_eq!(PixelFormat::Gray8.to_string(), "gray8");
+
+        assert_eq!(Compression::try_from(0).unwrap(), Compression::Deflate);
+        assert!(Compression::try_from(1).is_err());
+        assert_eq!(Compression::Deflate.to_string(), "deflate");
+    }
+
+    #[test]
     fn test_video_header_parse_valid_and_frame_bytes() {
-        let bytes = build_header(*MAGIC, 64, 48, 30, 0);
+        let bytes = build_header(64, 48, 30);
         let header = VideoHeader::parse(&bytes).expect("valid 64x48 header should parse");
         assert_eq!(
             header,
             VideoHeader {
+                pixel_format: PixelFormat::Gray1,
                 width: 64,
                 height: 48,
                 fps: 30,
@@ -428,14 +553,14 @@ mod tests {
         assert_eq!(header.frame_bytes(), 384);
 
         // Trailing bytes beyond HEADER_LEN should be ignored by parse.
-        let mut with_trailing = build_header(*MAGIC, 8, 2, 15, 0).to_vec();
+        let mut with_trailing = build_header(8, 2, 15).to_vec();
         with_trailing.extend_from_slice(&[0xDE, 0xAD]);
         let small =
             VideoHeader::parse(&with_trailing).expect("header with trailing data should parse");
         assert_eq!(small.frame_bytes(), 2);
 
         // Largest valid dimensions below the 1024 upper bound.
-        let max_valid = build_header(*MAGIC, 1016, 1022, 255, 0);
+        let max_valid = build_header(1016, 1022, 255);
         let parsed_max = VideoHeader::parse(&max_valid).expect("max valid header should parse");
         assert_eq!(parsed_max.frame_bytes(), 127 * 1022);
     }
@@ -446,24 +571,78 @@ mod tests {
         assert!(VideoHeader::parse(&[0u8; HEADER_LEN - 1]).is_err());
 
         let invalid_cases = [
-            ("wrong magic", build_header(*b"BA2B", 64, 48, 30, 0)),
-            ("zero width", build_header(*MAGIC, 0, 48, 30, 0)),
+            (
+                "wrong magic",
+                build_header_raw(*b"BA2B", VERSION, 0, 0, 0, 64, 48, 30, [0, 0, 0]),
+            ),
+            (
+                "version 0",
+                build_header_raw(*MAGIC, 0, 0, 0, 0, 64, 48, 30, [0, 0, 0]),
+            ),
+            (
+                "unsupported version 2",
+                build_header_raw(*MAGIC, 2, 0, 0, 0, 64, 48, 30, [0, 0, 0]),
+            ),
+            (
+                "unimplemented gray4 pixel format",
+                build_header_raw(*MAGIC, VERSION, 1, 0, 0, 64, 48, 30, [0, 0, 0]),
+            ),
+            (
+                "unimplemented gray8 pixel format",
+                build_header_raw(*MAGIC, VERSION, 2, 0, 0, 64, 48, 30, [0, 0, 0]),
+            ),
+            (
+                "unknown pixel format",
+                build_header_raw(*MAGIC, VERSION, 99, 0, 0, 64, 48, 30, [0, 0, 0]),
+            ),
+            (
+                "unknown compression",
+                build_header_raw(*MAGIC, VERSION, 0, 1, 0, 64, 48, 30, [0, 0, 0]),
+            ),
+            (
+                "non-zero flags",
+                build_header_raw(*MAGIC, VERSION, 0, 0, 1, 64, 48, 30, [0, 0, 0]),
+            ),
+            (
+                "zero width",
+                build_header_raw(*MAGIC, VERSION, 0, 0, 0, 0, 48, 30, [0, 0, 0]),
+            ),
             (
                 "non-multiple-of-8 width",
-                build_header(*MAGIC, 12, 48, 30, 0),
+                build_header_raw(*MAGIC, VERSION, 0, 0, 0, 12, 48, 30, [0, 0, 0]),
             ),
             (
                 "width at upper bound",
-                build_header(*MAGIC, 1024, 48, 30, 0),
+                build_header_raw(*MAGIC, VERSION, 0, 0, 0, 1024, 48, 30, [0, 0, 0]),
             ),
-            ("zero height", build_header(*MAGIC, 64, 0, 30, 0)),
-            ("odd height", build_header(*MAGIC, 64, 49, 30, 0)),
+            (
+                "zero height",
+                build_header_raw(*MAGIC, VERSION, 0, 0, 0, 64, 0, 30, [0, 0, 0]),
+            ),
+            (
+                "odd height",
+                build_header_raw(*MAGIC, VERSION, 0, 0, 0, 64, 49, 30, [0, 0, 0]),
+            ),
             (
                 "height at upper bound",
-                build_header(*MAGIC, 64, 1024, 30, 0),
+                build_header_raw(*MAGIC, VERSION, 0, 0, 0, 64, 1024, 30, [0, 0, 0]),
             ),
-            ("zero fps", build_header(*MAGIC, 64, 48, 0, 0)),
-            ("non-zero flags", build_header(*MAGIC, 64, 48, 30, 1)),
+            (
+                "zero fps",
+                build_header_raw(*MAGIC, VERSION, 0, 0, 0, 64, 48, 0, [0, 0, 0]),
+            ),
+            (
+                "non-zero reserved[0]",
+                build_header_raw(*MAGIC, VERSION, 0, 0, 0, 64, 48, 30, [1, 0, 0]),
+            ),
+            (
+                "non-zero reserved[1]",
+                build_header_raw(*MAGIC, VERSION, 0, 0, 0, 64, 48, 30, [0, 1, 0]),
+            ),
+            (
+                "non-zero reserved[2]",
+                build_header_raw(*MAGIC, VERSION, 0, 0, 0, 64, 48, 30, [0, 0, 1]),
+            ),
         ];
 
         for (label, header) in invalid_cases {
@@ -485,6 +664,7 @@ mod tests {
         assert_eq!(
             decoder.header,
             VideoHeader {
+                pixel_format: PixelFormat::Gray1,
                 width: 8,
                 height: 2,
                 fps: 30,
@@ -549,7 +729,7 @@ mod tests {
 
     #[test]
     fn test_frame_decoder_errors_on_short_header_truncated_frame_and_corrupt_deflate() {
-        // Header shorter than 10 bytes.
+        // Header shorter than HEADER_LEN bytes.
         assert!(FrameDecoder::new(&b"BA1B"[..]).is_err());
 
         // Truncated second frame: 4 bytes per frame, provide 7 bytes total.
@@ -571,7 +751,7 @@ mod tests {
         );
 
         // Corrupt raw deflate bytes after a valid header.
-        let mut corrupt = build_header(*MAGIC, 8, 2, 30, 0).to_vec();
+        let mut corrupt = build_header(8, 2, 30).to_vec();
         corrupt.extend_from_slice(&[0xFF, 0xFF, 0xFF, 0xFF]);
         let mut corrupt_decoder =
             FrameDecoder::new(corrupt.as_slice()).expect("valid header should initialize");
@@ -623,6 +803,7 @@ mod tests {
         assert_eq!(
             decoder.header,
             VideoHeader {
+                pixel_format: PixelFormat::Gray1,
                 width: 64,
                 height: 48,
                 fps: 30,
@@ -670,13 +851,28 @@ mod tests {
 
     #[test]
     fn test_video_header_new_and_to_bytes_roundtrip() {
-        let header = VideoHeader::new(64, 48, 30).expect("valid dimensions should succeed");
+        let header = VideoHeader::new(PixelFormat::Gray1, Compression::Deflate, 64, 48, 30)
+            .expect("valid header parameters should succeed");
         let bytes = header.to_bytes();
-        assert_eq!(&bytes[..4], MAGIC);
-        assert_eq!(bytes[9], 0);
+        assert_eq!(&bytes[0..4], MAGIC);
+        assert_eq!(bytes[4], VERSION);
+        assert_eq!(bytes[5], PixelFormat::Gray1 as u8);
+        assert_eq!(bytes[6], Compression::Deflate as u8);
+        assert_eq!(bytes[7], 0);
+        assert_eq!(u16::from_le_bytes([bytes[8], bytes[9]]), 64);
+        assert_eq!(u16::from_le_bytes([bytes[10], bytes[11]]), 48);
+        assert_eq!(bytes[12], 30);
+        assert_eq!(&bytes[13..16], &[0, 0, 0]);
 
         let parsed = VideoHeader::parse(&bytes).expect("serialized header should parse back");
         assert_eq!(parsed, header);
+
+        for format in [PixelFormat::Gray4, PixelFormat::Gray8] {
+            assert!(
+                VideoHeader::new(format, Compression::Deflate, 64, 48, 30).is_err(),
+                "unimplemented pixel format {format} should be rejected"
+            );
+        }
 
         for (w, h, fps) in [
             (0, 48, 30),
@@ -688,7 +884,7 @@ mod tests {
             (64, 48, 0),
         ] {
             assert!(
-                VideoHeader::new(w, h, fps).is_err(),
+                VideoHeader::new(PixelFormat::Gray1, Compression::Deflate, w, h, fps).is_err(),
                 "VideoHeader::new({w}, {h}, {fps}) should fail"
             );
         }
@@ -696,7 +892,8 @@ mod tests {
 
     #[test]
     fn test_encode_gray_frames_roundtrip_threshold_and_render() {
-        let header = VideoHeader::new(8, 2, 15).expect("8x2 header should be valid");
+        let header = VideoHeader::new(PixelFormat::Gray1, Compression::Deflate, 8, 2, 15)
+            .expect("8x2 header should be valid");
         let threshold = 100u8;
 
         // Frame 0: row 0 = [100, 99, 255, 0, 100, 0, 200, 99] -> 0b1010_1010 = 0xAA
@@ -743,7 +940,8 @@ mod tests {
 
     #[test]
     fn test_encode_gray_frames_empty_short_reads_truncated_and_flush_error() {
-        let header = VideoHeader::new(8, 2, 30).expect("8x2 header should be valid");
+        let header = VideoHeader::new(PixelFormat::Gray1, Compression::Deflate, 8, 2, 30)
+            .expect("8x2 header should be valid");
 
         // Empty grayscale input -> 0 frames, valid header + empty deflate payload.
         let mut empty_out = Vec::new();
@@ -817,7 +1015,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_run_encode_rejects_missing_input_and_invalid_dimensions() {
+    async fn test_run_encode_rejects_missing_input_invalid_dimensions_and_unsupported_format() {
         let temp = TempDirGuard::create_in_temp("cli_bad_apple_encode_guard")
             .expect("failed to create temp test dir");
         let ctx = non_interactive_ctx();
@@ -832,6 +1030,8 @@ mod tests {
                 height: 48,
                 fps: 30,
                 threshold: 128,
+                format: PixelFormat::Gray1,
+                compression: Compression::Deflate,
             }),
         };
         let err = run(&ctx, &missing_args)
@@ -852,12 +1052,14 @@ mod tests {
             .expect("writing dummy input file should succeed");
         let invalid_dim_args = BadAppleArgs {
             command: BadAppleCommand::Encode(EncodeArgs {
-                input: dummy_input,
+                input: dummy_input.clone(),
                 output: output.clone(),
                 width: 65,
                 height: 48,
                 fps: 30,
                 threshold: 128,
+                format: PixelFormat::Gray1,
+                compression: Compression::Deflate,
             }),
         };
         let err = run(&ctx, &invalid_dim_args)
@@ -870,6 +1072,31 @@ mod tests {
         assert!(
             !output.exists(),
             "output file must not be created when header validation fails"
+        );
+
+        // Unimplemented pixel format must be rejected rather than silently downgraded to gray1.
+        let unsupported_format_args = BadAppleArgs {
+            command: BadAppleCommand::Encode(EncodeArgs {
+                input: dummy_input,
+                output: output.clone(),
+                width: 64,
+                height: 48,
+                fps: 30,
+                threshold: 128,
+                format: PixelFormat::Gray4,
+                compression: Compression::Deflate,
+            }),
+        };
+        let err = run(&ctx, &unsupported_format_args)
+            .await
+            .expect_err("gray4 format should fail validation");
+        assert!(
+            err.to_string().contains("Unsupported pixel format"),
+            "unexpected format error: {err}"
+        );
+        assert!(
+            !output.exists(),
+            "output file must not be created when format validation fails"
         );
     }
 }

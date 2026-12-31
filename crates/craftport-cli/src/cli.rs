@@ -314,7 +314,7 @@ mod tests {
 
     #[test]
     fn test_cli_bad_apple_hidden_subcommand() {
-        use crate::cli::bad_apple::BadAppleCommand;
+        use crate::cli::bad_apple::{BadAppleCommand, Compression, PixelFormat};
 
         let play = Cli::try_parse_from(["craft-port-cli", "bad-apple", "play", "/tmp/demo.ba1b"])
             .expect("hidden bad-apple play subcommand should parse");
@@ -346,6 +346,8 @@ mod tests {
                     assert_eq!(enc.height, 48);
                     assert_eq!(enc.fps, 30);
                     assert_eq!(enc.threshold, 128);
+                    assert_eq!(enc.format, PixelFormat::Gray1);
+                    assert_eq!(enc.compression, Compression::Deflate);
                 }
                 other => panic!("expected Encode subcommand, got {other:?}"),
             },
@@ -367,6 +369,10 @@ mod tests {
             "15",
             "--threshold",
             "96",
+            "--format",
+            "gray4",
+            "--compression",
+            "deflate",
         ])
         .expect("bad-apple encode with custom options should parse");
         match encode_custom.command {
@@ -376,11 +382,33 @@ mod tests {
                     assert_eq!(enc.height, 60);
                     assert_eq!(enc.fps, 15);
                     assert_eq!(enc.threshold, 96);
+                    assert_eq!(enc.format, PixelFormat::Gray4);
+                    assert_eq!(enc.compression, Compression::Deflate);
                 }
                 other => panic!("expected Encode subcommand, got {other:?}"),
             },
             other => panic!("expected BadApple command, got {other:?}"),
         }
+
+        let encode_gray8 = Cli::try_parse_from([
+            "craft-port-cli",
+            "bad-apple",
+            "encode",
+            "in.mp4",
+            "-o",
+            "out.ba1b",
+            "--format",
+            "gray8",
+        ])
+        .expect("bad-apple encode with gray8 format should parse");
+        assert!(matches!(
+            encode_gray8.command,
+            Some(Commands::BadApple(args))
+                if matches!(
+                    args.command,
+                    BadAppleCommand::Encode(ref enc) if enc.format == PixelFormat::Gray8
+                )
+        ));
 
         assert!(
             Cli::try_parse_from(["craft-port-cli", "bad-apple"]).is_err(),
@@ -393,6 +421,20 @@ mod tests {
         assert!(
             Cli::try_parse_from(["craft-port-cli", "bad-apple", "encode", "in.mp4"]).is_err(),
             "bad-apple encode without --output should fail parsing"
+        );
+        assert!(
+            Cli::try_parse_from([
+                "craft-port-cli",
+                "bad-apple",
+                "encode",
+                "in.mp4",
+                "-o",
+                "out.ba1b",
+                "--format",
+                "rgb24",
+            ])
+            .is_err(),
+            "bad-apple encode with invalid format should fail parsing"
         );
 
         let help = Cli::command().render_help().to_string();

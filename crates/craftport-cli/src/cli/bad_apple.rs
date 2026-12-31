@@ -3,7 +3,66 @@
 
 use std::path::PathBuf;
 
-use clap::{Args, Subcommand};
+use anyhow::bail;
+use clap::{Args, Subcommand, ValueEnum};
+
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
+pub enum Compression {
+    #[default]
+    Deflate = 0,
+}
+
+impl TryFrom<u8> for Compression {
+    type Error = anyhow::Error;
+
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        match value {
+            0 => Ok(Self::Deflate),
+            other => bail!("Unsupported compression method: {other}"),
+        }
+    }
+}
+
+impl std::fmt::Display for Compression {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Deflate => f.write_str("deflate"),
+        }
+    }
+}
+
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Default)]
+pub enum PixelFormat {
+    #[default]
+    Gray1 = 0,
+    Gray4 = 1,
+    Gray8 = 2,
+}
+
+impl TryFrom<u8> for PixelFormat {
+    type Error = anyhow::Error;
+
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        match value {
+            0 => Ok(Self::Gray1),
+            1 => Ok(Self::Gray4),
+            2 => Ok(Self::Gray8),
+            other => bail!("Unsupported pixel format: {other}"),
+        }
+    }
+}
+
+impl std::fmt::Display for PixelFormat {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Gray1 => f.write_str("gray1"),
+            Self::Gray4 => f.write_str("gray4"),
+            Self::Gray8 => f.write_str("gray8"),
+        }
+    }
+}
 
 #[derive(Debug, Args)]
 pub struct BadAppleArgs {
@@ -47,4 +106,12 @@ pub struct EncodeArgs {
     /// Grayscale binarization threshold (0..=255)
     #[arg(long, default_value_t = 128)]
     pub threshold: u8,
+
+    /// Pixel format
+    #[arg(long, value_enum, default_value_t)]
+    pub format: PixelFormat,
+
+    /// Compression algorithm
+    #[arg(long, value_enum, default_value_t)]
+    pub compression: Compression,
 }
