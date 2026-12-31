@@ -4,9 +4,10 @@
 pub mod codec;
 pub mod render;
 
-use std::io::{BufReader, BufWriter, IsTerminal, Write};
+use std::io::{BufReader, BufWriter, IsTerminal, Read, Write};
 
 use anyhow::{Context, bail};
+use craftport_common::fs::TempFileGuard;
 
 use crate::{
     cli::bad_apple::{BadAppleArgs, BadAppleCommand, EncodeArgs, PlayArgs},
@@ -18,6 +19,13 @@ use crate::{
         },
     },
 };
+
+fn read_bounded_stderr(mut stderr: std::process::ChildStderr) -> String {
+    let mut buf = Vec::new();
+    let _ = stderr.by_ref().take(16 * 1024).read_to_end(&mut buf);
+    let _ = std::io::copy(&mut stderr, &mut std::io::sink());
+    String::from_utf8_lossy(&buf).trim().to_string()
+}
 
 fn run_encode(ctx: &CliContext, args: &EncodeArgs) -> anyhow::Result<()> {
     anyhow::ensure!(
@@ -40,13 +48,17 @@ fn run_encode(ctx: &CliContext, args: &EncodeArgs) -> anyhow::Result<()> {
         header.height()
     );
 
+    let mut tmp = TempFileGuard::new(&args.output);
+    let out_file = std::fs::File::create(tmp.path())
+        .with_context(|| format!("Failed to create output file: {}", args.output.display()))?;
+
     let mut child = match std::process::Command::new("ffmpeg")
         .args(["-v", "error", "-i"])
         .arg(&args.input)
         .args(["-vf", &filter, "-f", "rawvideo", "-"])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
         .spawn()
     {
         Ok(child) => child,
@@ -60,17 +72,12 @@ fn run_encode(ctx: &CliContext, args: &EncodeArgs) -> anyhow::Result<()> {
         .stdout
         .take()
         .context("Failed to capture ffmpeg stdout")?;
+    let stderr = child
+        .stderr
+        .take()
+        .context("Failed to capture ffmpeg stderr")?;
 
-    let out_file = match std::fs::File::create(&args.output) {
-        Ok(file) => file,
-        Err(err) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(err).with_context(|| {
-                format!("Failed to create output file: {}", args.output.display())
-            });
-        }
-    };
+    let stderr_handle = std::thread::spawn(move || read_bounded_stderr(stderr));
 
     let frames = match encode_gray_frames(
         BufReader::new(stdout),
@@ -82,16 +89,30 @@ fn run_encode(ctx: &CliContext, args: &EncodeArgs) -> anyhow::Result<()> {
         Err(err) => {
             let _ = child.kill();
             let _ = child.wait();
-            let _ = std::fs::remove_file(&args.output);
-            return Err(err);
+
+            let stderr_msg = stderr_handle.join().unwrap_or_default();
+            if stderr_msg.is_empty() {
+                return Err(err);
+            }
+            return Err(err.context(format!("ffmpeg stderr: {stderr_msg}")));
         }
     };
 
     let status = child.wait().context("Failed to wait for ffmpeg")?;
+    let stderr_msg = stderr_handle.join().unwrap_or_default();
     if !status.success() {
-        let _ = std::fs::remove_file(&args.output);
-        bail!("ffmpeg exited with status {status}");
+        if stderr_msg.is_empty() {
+            bail!("ffmpeg exited with status {status}");
+        } else {
+            bail!("ffmpeg exited with status {status}: {stderr_msg}")
+        }
     }
+
+    anyhow::ensure!(frames > 0, "ffmpeg produced no video frames");
+
+    std::fs::rename(tmp.path(), &args.output)
+        .with_context(|| format!("Failed to write output file: {}", args.output.display()))?;
+    tmp.disarm();
 
     ctx.print_ok(&format!(
         "Encoded {frames} frames to {}",
