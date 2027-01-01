@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: 2026 The Craft Port Authors
+# SPDX-FileCopyrightText: 2026-2027 The Craft Port Authors
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 # Source: Built With

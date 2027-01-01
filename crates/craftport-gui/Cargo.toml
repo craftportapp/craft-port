@@ -50,7 +50,7 @@ parking_lot = { workspace = true }
 [package.metadata.deb]
 name = "craft-port"
 maintainer = "The Craft Port Authors <104683324+zhenyan121@users.noreply.github.com>"
-copyright = "2026, The Craft Port Authors"
+copyright = "2026-2027, The Craft Port Authors"
 license-file = ["../../LICENSE", "0"]
 section = "games"
 priority = "optional"
