@@ -20,7 +20,7 @@ pub fn show_about_dialog(parent: &impl IsA<gtk::Widget>, dirs: &LauncherDirs) {
         ))
         .website("https://github.com/craftportapp/craft-port")
         .issue_url("https://github.com/craftportapp/craft-port/issues")
-        .copyright("© 2026 The Craft Port Authors")
+        .copyright("© 2026-2027 The Craft Port Authors")
         .license_type(gtk::License::Gpl30)
         .debug_info(build_debug_info(dirs))
         .debug_info_filename("craft-port-debug-info.txt")
