@@ -39,7 +39,7 @@ pub fn apply_java_native_patch(
         if let Some(table) = NativePatchTable::for_arch(arch)? {
             info!(
                 "Applying native library patch for {}",
-                arch.linux_platform_id()
+                arch.current_platform_id()
             );
             metadata.apply_native_patch(table);
         }

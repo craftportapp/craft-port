@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::platform::Os;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Arch {
@@ -11,6 +13,14 @@ pub enum Arch {
 }
 
 impl Arch {
+    pub fn from_mojang_arch(arch: &str) -> Option<Self> {
+        match arch {
+            "x86_64" | "amd64" => Some(Arch::X64),
+            "arm64" | "aarch64" => Some(Arch::Aarch64),
+            _ => None,
+        }
+    }
+
     /// Parses a JVM `os.arch` property string into a supported `Arch`.
     pub fn from_java_arch(arch: &str) -> Option<Self> {
         match arch.trim().to_ascii_lowercase().as_str() {
@@ -20,11 +30,17 @@ impl Arch {
         }
     }
 
-    pub const fn linux_platform_id(self) -> &'static str {
-        match self {
-            Self::X64 => "linux-x86_64",
-            Self::Aarch64 => "linux-arm64",
+    pub const fn platform_id(self, os: Os) -> &'static str {
+        match (os, self) {
+            (Os::Linux, Self::X64) => "linux-x86_64",
+            (Os::Linux, Self::Aarch64) => "linux-arm64",
+            (Os::Macos, Self::X64) => "macos-x86_64",
+            (Os::Macos, Self::Aarch64) => "macos-arm64",
         }
+    }
+
+    pub const fn current_platform_id(self) -> &'static str {
+        self.platform_id(Os::current())
     }
 
     /// Returns the current host CPU architecture if supported.
@@ -94,9 +110,36 @@ mod tests {
     }
 
     #[test]
-    fn test_linux_platform_id() {
-        assert_eq!(Arch::X64.linux_platform_id(), "linux-x86_64");
-        assert_eq!(Arch::Aarch64.linux_platform_id(), "linux-arm64");
+    fn test_from_mojang_arch() {
+        assert_eq!(Arch::from_mojang_arch("x86_64"), Some(Arch::X64));
+        assert_eq!(Arch::from_mojang_arch("amd64"), Some(Arch::X64));
+        assert_eq!(Arch::from_mojang_arch("arm64"), Some(Arch::Aarch64));
+        assert_eq!(Arch::from_mojang_arch("aarch64"), Some(Arch::Aarch64));
+
+        for unsupported in ["", "x86", "i386", "arm", "x64", "ARM64", "X86_64"] {
+            assert_eq!(
+                Arch::from_mojang_arch(unsupported),
+                None,
+                "unexpected match for '{unsupported}'"
+            );
+        }
+    }
+
+    #[test]
+    fn test_platform_id() {
+        assert_eq!(Arch::X64.platform_id(Os::Linux), "linux-x86_64");
+        assert_eq!(Arch::Aarch64.platform_id(Os::Linux), "linux-arm64");
+        assert_eq!(Arch::X64.platform_id(Os::Macos), "macos-x86_64");
+        assert_eq!(Arch::Aarch64.platform_id(Os::Macos), "macos-arm64");
+
+        assert_eq!(
+            Arch::X64.current_platform_id(),
+            Arch::X64.platform_id(Os::current())
+        );
+        assert_eq!(
+            Arch::Aarch64.current_platform_id(),
+            Arch::Aarch64.platform_id(Os::current())
+        );
     }
 
     #[test]

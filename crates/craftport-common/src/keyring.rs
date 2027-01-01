@@ -1,7 +1,20 @@
 // SPDX-FileCopyrightText: 2026 The Craft Port Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use oo7::Keyring;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux as backend;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos as backend;
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+compile_error!("Unsupported target OS for keyring");
+
+pub use backend::{delete_secret, get_secret, set_secret};
+
 use parking_lot::RwLock;
 use thiserror::Error;
 
@@ -9,51 +22,17 @@ pub const SERVICE_NAME: &str = "craft-port";
 
 #[derive(Debug, Error)]
 pub enum KeyringError {
+    #[cfg(target_os = "linux")]
     #[error("{0}")]
     Keyring(#[from] oo7::Error),
-}
 
-pub async fn set_secret(
-    label: &str,
-    attr_key: &str,
-    attr_val: &str,
-    secret: &str,
-) -> Result<(), KeyringError> {
-    let keyring = open_unlocked_keyring().await?;
-    let attrs = [("service", SERVICE_NAME), (attr_key, attr_val)];
+    #[cfg(target_os = "macos")]
+    #[error("{0}")]
+    Keyring(#[from] security_framework::base::Error),
 
-    keyring
-        .create_item(label, &attrs, oo7::Secret::text(secret), true)
-        .await?;
-
-    Ok(())
-}
-
-pub async fn get_secret(attr_key: &str, attr_val: &str) -> Result<Option<Vec<u8>>, KeyringError> {
-    let keyring = open_unlocked_keyring().await?;
-    let attrs = [("service", SERVICE_NAME), (attr_key, attr_val)];
-    let items = keyring.search_items(&attrs).await?;
-    let Some(item) = items.into_iter().next() else {
-        return Ok(None);
-    };
-
-    let secret = item.secret().await?;
-    Ok(Some(secret.as_bytes().to_vec()))
-}
-
-pub async fn delete_secret(attr_key: &str, attr_val: &str) -> Result<(), KeyringError> {
-    let keyring = open_unlocked_keyring().await?;
-    let attrs = [("service", SERVICE_NAME), (attr_key, attr_val)];
-    keyring.delete(&attrs).await?;
-    Ok(())
-}
-
-async fn open_unlocked_keyring() -> Result<Keyring, KeyringError> {
-    let keyring = Keyring::new().await?;
-    if keyring.is_locked().await? {
-        keyring.unlock().await?;
-    }
-    Ok(keyring)
+    #[cfg(target_os = "macos")]
+    #[error("Keyring task failed: {0}")]
+    Task(#[from] tokio::task::JoinError),
 }
 
 #[derive(Debug, Default)]
@@ -98,7 +77,7 @@ impl CachedSecret {
     }
 
     /// Loads the custom secret from the keyring once and caches the result.
-    /// Subsequent calls return the cached value directly without querying `oo7`.
+    /// Subsequent calls return the cached value directly without querying the system keyring.
     pub async fn load(&self) -> Result<Option<String>, KeyringError> {
         if let CacheState::Loaded(val) = &*self.cache.read() {
             return Ok(val.clone());
@@ -166,14 +145,6 @@ mod tests {
     #[test]
     fn test_service_name_constant() {
         assert_eq!(SERVICE_NAME, "craft-port");
-    }
-
-    #[test]
-    fn test_keyring_error_from_oo7_and_display() {
-        let oo7_err = oo7::Error::from(oo7::dbus::Error::NotFound("item".to_string()));
-        let expected = oo7_err.to_string();
-        let err = KeyringError::from(oo7_err);
-        assert_eq!(err.to_string(), expected);
     }
 
     #[test]

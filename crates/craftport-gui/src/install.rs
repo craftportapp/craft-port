@@ -333,7 +333,7 @@ fn apply_native_patch(
     {
         info!(
             "Applying native library patch for {}",
-            arch.linux_platform_id()
+            arch.current_platform_id()
         );
         metadata.apply_native_patch(table);
     }

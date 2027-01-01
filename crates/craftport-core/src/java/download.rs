@@ -161,6 +161,7 @@ impl From<ZuluPackage> for JavaPackage {
     }
 }
 
+/// doc <https://api.adoptium.net/q/swagger-ui>
 async fn fetch_temurin(
     client: &reqwest::Client,
     version: ManagedJavaVersion,
@@ -179,6 +180,7 @@ async fn fetch_temurin(
     let os = match libc {
         Libc::Glibc => "linux",
         Libc::Musl => "alpine-linux",
+        Libc::LibSystem => "mac",
     };
 
     let url = format!(
@@ -222,6 +224,7 @@ async fn fetch_temurin(
     })
 }
 
+/// doc <https://docs.azul.com/core/install/metadata-api.html>
 async fn fetch_zulu(client: &reqwest::Client, version: ManagedJavaVersion) -> Result<JavaPackage> {
     let arch = Arch::current().ok_or(CoreError::UnsupportedArchitecture {
         arch: std::env::consts::ARCH.to_string(),
@@ -237,6 +240,7 @@ async fn fetch_zulu(client: &reqwest::Client, version: ManagedJavaVersion) -> Re
     let os = match libc {
         Libc::Glibc => "linux_glibc",
         Libc::Musl => "linux_musl",
+        Libc::LibSystem => "macos",
     };
     let major = version.major().to_string();
 
