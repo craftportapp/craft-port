@@ -1209,9 +1209,19 @@ mod tests {
         )
         .expect("build should succeed");
 
+        let expected_tail: &[&str] = if Os::current().is_macos() {
+            &["-XX:+UseG1GC", "-Dcustom.prop=true", "-XstartOnFirstThread"]
+        } else {
+            &["-XX:+UseG1GC", "-Dcustom.prop=true"]
+        };
         let len = cmd.jvm_args.len();
-        assert_eq!(cmd.jvm_args[len - 2], "-XX:+UseG1GC");
-        assert_eq!(cmd.jvm_args[len - 1], "-Dcustom.prop=true");
+        assert!(
+            len >= expected_tail.len(),
+            "expected at least {} JVM args, got {:?}",
+            expected_tail.len(),
+            cmd.jvm_args
+        );
+        assert_eq!(&cmd.jvm_args[len - expected_tail.len()..], expected_tail);
     }
 
     #[test]

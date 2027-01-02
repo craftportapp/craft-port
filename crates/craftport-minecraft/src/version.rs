@@ -667,9 +667,7 @@ impl VersionMetadata {
 mod tests {
     use super::*;
     use crate::rule::{OsRule, RuleAction};
-    use crate::test_util::{
-        create_test_zip, make_legacy_linux_native, make_modern_linux_native, make_test_metadata,
-    };
+    use crate::test_util::{create_test_zip, make_modern_linux_native, make_test_metadata};
 
     #[test]
     fn test_string_or_vec_to_vec() {
@@ -1951,30 +1949,62 @@ mod tests {
     #[test]
     fn test_native_archives_version_deduplication() {
         let libraries_dir = Path::new("/mock/libraries");
+        let os = Os::current();
+        let modern_classifier = format!("natives-{}", os.as_str());
+        let legacy_os_key = os.mojang_name();
+        let legacy_classifier = format!("natives-{legacy_os_key}");
+
+        let make_legacy_native = |name: &str, path: &str| Library {
+            name: name.to_string(),
+            downloads: Some(LibraryDownloads {
+                artifact: None,
+                classifiers: Some(HashMap::from([(
+                    legacy_classifier.clone(),
+                    LibraryArtifact {
+                        path: Some(path.to_string()),
+                        sha1: "sha_dummy".to_string(),
+                        size: 100,
+                        url: "https://example.com/native.jar".to_string(),
+                    },
+                )])),
+            }),
+            natives: Some(HashMap::from([(
+                legacy_os_key.to_string(),
+                legacy_classifier.clone(),
+            )])),
+            rules: None,
+            extract: None,
+            url: None,
+            sha1: None,
+            size: None,
+        };
 
         let freetype_old = make_modern_linux_native(
-            "org.lwjgl:lwjgl-freetype:3.3.3:natives-linux",
-            "org/lwjgl/lwjgl-freetype/3.3.3/lwjgl-freetype-3.3.3-natives-linux.jar",
+            &format!("org.lwjgl:lwjgl-freetype:3.3.3:{modern_classifier}"),
+            &format!("org/lwjgl/lwjgl-freetype/3.3.3/lwjgl-freetype-3.3.3-{modern_classifier}.jar"),
         );
-        let freetype_patched = make_modern_linux_native(
-            "org.lwjgl:lwjgl-freetype:3.3.3-mojang-2.15.0:natives-linux",
-            "org/lwjgl/lwjgl-freetype/3.3.3-mojang-2.15.0/lwjgl-freetype-3.3.3-mojang-2.15.0-natives-linux.jar",
+        let freetype_patched_name =
+            format!("org.lwjgl:lwjgl-freetype:3.3.3-mojang-2.15.0:{modern_classifier}");
+        let freetype_patched_rel = format!(
+            "org/lwjgl/lwjgl-freetype/3.3.3-mojang-2.15.0/lwjgl-freetype-3.3.3-mojang-2.15.0-{modern_classifier}.jar"
         );
+        let freetype_patched =
+            make_modern_linux_native(&freetype_patched_name, &freetype_patched_rel);
         // Same latest version with a distinct path should still be deduplicated by key
         let freetype_patched_alt_path = make_modern_linux_native(
-            "org.lwjgl:lwjgl-freetype:3.3.3-mojang-2.15.0:natives-linux",
-            "alt/lwjgl-freetype-3.3.3-mojang-2.15.0-natives-linux.jar",
+            &freetype_patched_name,
+            &format!("alt/lwjgl-freetype-3.3.3-mojang-2.15.0-{modern_classifier}.jar"),
         );
-        let legacy_old = make_legacy_linux_native(
+        let legacy_old = make_legacy_native(
             "org.lwjgl:lwjgl-platform:2.9.4",
-            "org/lwjgl/lwjgl-platform/2.9.4/lwjgl-platform-2.9.4-natives-linux.jar",
+            &format!("org/lwjgl/lwjgl-platform/2.9.4/lwjgl-platform-2.9.4-{legacy_classifier}.jar"),
         );
-        let legacy_new = make_legacy_linux_native(
+        let legacy_new = make_legacy_native(
             "org.lwjgl:lwjgl-platform:2.9.5",
-            "org/lwjgl/lwjgl-platform/2.9.5/lwjgl-platform-2.9.5-natives-linux.jar",
+            &format!("org/lwjgl/lwjgl-platform/2.9.5/lwjgl-platform-2.9.5-{legacy_classifier}.jar"),
         );
         // Invalid Maven coordinate (fewer than 3 segments) should be skipped
-        let invalid_native = make_legacy_linux_native("invalid-coord", "invalid/native.jar");
+        let invalid_native = make_legacy_native("invalid-coord", "invalid/native.jar");
 
         // 1. Older declared before newer
         let meta_old_first = make_test_metadata(vec![
@@ -1987,38 +2017,31 @@ mod tests {
         ]);
         let archives = meta_old_first.native_archives(libraries_dir);
         assert_eq!(archives.len(), 2);
-        assert_eq!(
-            archives[0].name,
-            "org.lwjgl:lwjgl-freetype:3.3.3-mojang-2.15.0:natives-linux"
-        );
+        assert_eq!(archives[0].name, freetype_patched_name);
         assert_eq!(
             archives[0].archive_path,
-            libraries_dir.join(
-                "org/lwjgl/lwjgl-freetype/3.3.3-mojang-2.15.0/lwjgl-freetype-3.3.3-mojang-2.15.0-natives-linux.jar"
-            )
+            libraries_dir.join(&freetype_patched_rel)
         );
         assert_eq!(
             archives[1].name,
-            "org.lwjgl:lwjgl-platform:2.9.5:natives-linux"
+            format!("org.lwjgl:lwjgl-platform:2.9.5:{legacy_classifier}")
         );
 
         // 2. Newer declared before older (e.g. vanilla patched + loader pinning older version)
         let meta_new_first = make_test_metadata(vec![freetype_patched, freetype_old]);
         let archives_rev = meta_new_first.native_archives(libraries_dir);
         assert_eq!(archives_rev.len(), 1);
-        assert_eq!(
-            archives_rev[0].name,
-            "org.lwjgl:lwjgl-freetype:3.3.3-mojang-2.15.0:natives-linux"
-        );
+        assert_eq!(archives_rev[0].name, freetype_patched_name);
     }
 
     #[test]
     fn test_vulnerable_freetype_version() {
+        let modern_classifier = format!("natives-{}", Os::current().as_str());
         let check = |version: &str| -> Option<String> {
             let lib = make_modern_linux_native(
-                &format!("org.lwjgl:lwjgl-freetype:{version}:natives-linux"),
+                &format!("org.lwjgl:lwjgl-freetype:{version}:{modern_classifier}"),
                 &format!(
-                    "org/lwjgl/lwjgl-freetype/{version}/lwjgl-freetype-{version}-natives-linux.jar"
+                    "org/lwjgl/lwjgl-freetype/{version}/lwjgl-freetype-{version}-{modern_classifier}.jar"
                 ),
             );
             make_test_metadata(vec![lib]).vulnerable_freetype_version()
@@ -2041,8 +2064,8 @@ mod tests {
 
         // Metadata without lwjgl-freetype
         let no_freetype = make_test_metadata(vec![make_modern_linux_native(
-            "org.lwjgl:lwjgl:3.3.3:natives-linux",
-            "org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-linux.jar",
+            &format!("org.lwjgl:lwjgl:3.3.3:{modern_classifier}"),
+            &format!("org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-{modern_classifier}.jar"),
         )]);
         assert_eq!(no_freetype.vulnerable_freetype_version(), None);
 
@@ -2081,12 +2104,16 @@ mod tests {
         // Deduplication selects patched version when both unpatched and patched exist
         let mixed = make_test_metadata(vec![
             make_modern_linux_native(
-                "org.lwjgl:lwjgl-freetype:3.3.3:natives-linux",
-                "org/lwjgl/lwjgl-freetype/3.3.3/lwjgl-freetype-3.3.3-natives-linux.jar",
+                &format!("org.lwjgl:lwjgl-freetype:3.3.3:{modern_classifier}"),
+                &format!(
+                    "org/lwjgl/lwjgl-freetype/3.3.3/lwjgl-freetype-3.3.3-{modern_classifier}.jar"
+                ),
             ),
             make_modern_linux_native(
-                "org.lwjgl:lwjgl-freetype:3.3.3-mojang-2.15.0:natives-linux",
-                "org/lwjgl/lwjgl-freetype/3.3.3-mojang-2.15.0/lwjgl-freetype-3.3.3-mojang-2.15.0-natives-linux.jar",
+                &format!("org.lwjgl:lwjgl-freetype:3.3.3-mojang-2.15.0:{modern_classifier}"),
+                &format!(
+                    "org/lwjgl/lwjgl-freetype/3.3.3-mojang-2.15.0/lwjgl-freetype-3.3.3-mojang-2.15.0-{modern_classifier}.jar"
+                ),
             ),
         ]);
         assert_eq!(mixed.vulnerable_freetype_version(), None);
@@ -2171,9 +2198,10 @@ java = "remove"
         );
 
         let mut metadata = make_test_metadata(vec![lwjgl_java, removed_java, vuln_freetype]);
+        let expected_pre_patch = Os::current().is_linux().then_some("3.3.3");
         assert_eq!(
             metadata.vulnerable_freetype_version().as_deref(),
-            Some("3.3.3")
+            expected_pre_patch
         );
 
         metadata.apply_native_patch(&table);
@@ -2196,13 +2224,17 @@ java = "remove"
             "https://repo.example.com/maven/org/lwjgl/lwjgl-freetype/3.3.3-mojang-2.15.0/lwjgl-freetype-3.3.3-mojang-2.15.0-natives-linux-arm64.jar"
         );
 
-        // Native archives contain only the patched arm64 native jar.
+        // Native archives contain the patched Linux arm64 native jar on Linux, and none on macOS.
         let archives = metadata.native_archives(libs_dir);
-        assert_eq!(archives.len(), 1);
-        assert_eq!(
-            archives[0].name,
-            "org.lwjgl:lwjgl-freetype:3.3.3-mojang-2.15.0:natives-linux-arm64"
-        );
+        if Os::current().is_linux() {
+            assert_eq!(archives.len(), 1);
+            assert_eq!(
+                archives[0].name,
+                "org.lwjgl:lwjgl-freetype:3.3.3-mojang-2.15.0:natives-linux-arm64"
+            );
+        } else {
+            assert!(archives.is_empty());
+        }
 
         // Classpath contains patched lwjgl 3.3.4, modern arm64 native jar (for LWJGL 3 / MC 26.3+),
         // and client jar (without the removed lib).

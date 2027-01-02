@@ -104,7 +104,7 @@ fn build_debug_info(dirs: &LauncherDirs) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use craftport_common::test_util::run_in_gtk_subprocess_with_env;
+    use craftport_common::test_util::{run_in_gtk_subprocess, run_in_gtk_subprocess_with_env};
     use craftport_core::test_util::mock_dirs_in;
     use std::path::Path;
 
@@ -112,8 +112,8 @@ mod tests {
         mock_dirs_in(Path::new("/virtual"))
     }
 
+    #[cfg(target_os = "linux")]
     enum SessionEnv<'a> {
-        Inherit,
         Set(&'a str),
         Unset,
     }
@@ -121,13 +121,13 @@ mod tests {
     /// Runs a test in an isolated single-test subprocess so GTK/libadwaita initialization
     /// happens on the main thread and `XDG_SESSION_TYPE` can be controlled deterministically
     /// without mutating the parent process environment.
+    #[cfg(target_os = "linux")]
     fn run_in_isolated_subprocess(
         test_name: &str,
         guard_env: &str,
         session_env: SessionEnv<'_>,
     ) -> bool {
         match session_env {
-            SessionEnv::Inherit => run_in_gtk_subprocess_with_env(test_name, guard_env, &[], &[]),
             SessionEnv::Set(value) => run_in_gtk_subprocess_with_env(
                 test_name,
                 guard_env,
@@ -142,10 +142,9 @@ mod tests {
 
     #[test]
     fn test_build_debug_info_structure_and_paths() {
-        if run_in_isolated_subprocess(
+        if run_in_gtk_subprocess(
             "widgets::about::tests::test_build_debug_info_structure_and_paths",
             "CRAFTPORT_ABOUT_STRUCTURE_TEST_CHILD",
-            SessionEnv::Inherit,
         ) {
             return;
         }
@@ -206,6 +205,7 @@ mod tests {
         assert_eq!(lines[8], format!("Logs Dir: {}", dirs.logs_dir().display()));
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn test_build_debug_info_session_from_env() {
         if run_in_isolated_subprocess(
@@ -225,6 +225,7 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn test_build_debug_info_session_unset_fallback() {
         if run_in_isolated_subprocess(
@@ -244,6 +245,7 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn test_build_debug_info_session_empty_fallback() {
         if run_in_isolated_subprocess(
@@ -260,6 +262,27 @@ mod tests {
         assert!(
             info.lines().any(|line| line == "Session: unknown"),
             "expected 'Session: unknown' in:\n{info}"
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn test_build_debug_info_session_macos_quartz() {
+        if run_in_gtk_subprocess_with_env(
+            "widgets::about::tests::test_build_debug_info_session_macos_quartz",
+            "CRAFTPORT_ABOUT_SESSION_MACOS_TEST_CHILD",
+            &[],
+            &["GDK_BACKEND"],
+        ) {
+            return;
+        }
+
+        adw::init().expect("adw::init failed in isolated test subprocess");
+
+        let info = build_debug_info(&mock_dirs());
+        assert!(
+            info.lines().any(|line| line == "Session: quartz"),
+            "expected 'Session: quartz' in:\n{info}"
         );
     }
 }

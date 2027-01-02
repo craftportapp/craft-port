@@ -897,6 +897,7 @@ mod tests {
     use crate::test_util::{mock_dirs, mock_dirs_in, save_test_instance};
     use craftport_common::fs::TempDirGuard;
     use craftport_common::hash::sha1_hex;
+    use craftport_common::platform::Os;
     use craftport_common::test_util::test_http_client;
     use craftport_minecraft::test_util::make_test_metadata;
     use wiremock::matchers::{method, path};
@@ -2010,20 +2011,27 @@ game_version = "1.20.1"
             is_virtual: false,
         };
 
-        // Prepare a mock native library jar containing an empty .so file (CRC32 of b"" is 0)
-        let rel_native_jar = "org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-linux.jar";
-        let native_jar_path = dirs.libraries_dir().join(rel_native_jar);
+        // Prepare a mock native library jar containing an empty native file (CRC32 of b"" is 0)
+        let os = Os::current();
+        let modern_classifier = format!("natives-{}", os.as_str());
+        let native_file = if os.is_macos() {
+            "liblwjgl.dylib"
+        } else {
+            "liblwjgl.so"
+        };
+        let rel_native_jar = format!("org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-{modern_classifier}.jar");
+        let native_jar_path = dirs.libraries_dir().join(&rel_native_jar);
         fs::create_dir_all(native_jar_path.parent().expect("parent should exist"))
             .expect("failed to create native jar parent dir");
-        let zip_bytes = build_stored_zip("liblwjgl.so", b"", 0);
+        let zip_bytes = build_stored_zip(native_file, b"", 0);
         fs::write(&native_jar_path, zip_bytes).expect("failed to write native jar");
 
         let mut metadata = sample_version_metadata();
         metadata.libraries = vec![Library {
-            name: "org.lwjgl:lwjgl:3.3.3:natives-linux".to_string(),
+            name: format!("org.lwjgl:lwjgl:3.3.3:{modern_classifier}"),
             downloads: Some(LibraryDownloads {
                 artifact: Some(LibraryArtifact {
-                    path: Some(rel_native_jar.to_string()),
+                    path: Some(rel_native_jar),
                     sha1: "0000000000000000000000000000000000000000".to_string(),
                     size: 100,
                     url: "https://example.com/native.jar".to_string(),
@@ -2056,8 +2064,8 @@ game_version = "1.20.1"
             b"legacy-asset-bytes"
         );
 
-        let extracted_so = instance.natives_dir().join("liblwjgl.so");
-        assert!(extracted_so.exists());
+        let extracted_native = instance.natives_dir().join(native_file);
+        assert!(extracted_native.exists());
         assert!(!stale_lib.exists());
         assert!(!instance.game_dir().join(".abnormal").exists());
     }
@@ -2077,19 +2085,26 @@ game_version = "1.20.1"
             &dirs.versions_dir(),
         );
 
-        let rel_native_jar = "org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-linux.jar";
-        let native_jar_path = dirs.libraries_dir().join(rel_native_jar);
+        let os = Os::current();
+        let modern_classifier = format!("natives-{}", os.as_str());
+        let native_file = if os.is_macos() {
+            "liblwjgl.dylib"
+        } else {
+            "liblwjgl.so"
+        };
+        let rel_native_jar = format!("org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-{modern_classifier}.jar");
+        let native_jar_path = dirs.libraries_dir().join(&rel_native_jar);
         fs::create_dir_all(native_jar_path.parent().expect("parent should exist"))
             .expect("failed to create native jar parent dir");
-        let zip_bytes = build_stored_zip("liblwjgl.so", b"", 0);
+        let zip_bytes = build_stored_zip(native_file, b"", 0);
         fs::write(&native_jar_path, zip_bytes).expect("failed to write native jar");
 
         let mut metadata = sample_version_metadata();
         metadata.libraries = vec![Library {
-            name: "org.lwjgl:lwjgl:3.3.3:natives-linux".to_string(),
+            name: format!("org.lwjgl:lwjgl:3.3.3:{modern_classifier}"),
             downloads: Some(LibraryDownloads {
                 artifact: Some(LibraryArtifact {
-                    path: Some(rel_native_jar.to_string()),
+                    path: Some(rel_native_jar),
                     sha1: "0000000000000000000000000000000000000000".to_string(),
                     size: 100,
                     url: "https://example.com/native.jar".to_string(),
@@ -2116,7 +2131,7 @@ game_version = "1.20.1"
 
         assert!(!instance.game_dir().join("resources").exists());
         assert!(!dirs.assets_dir().join("virtual").exists());
-        assert!(instance.natives_dir().join("liblwjgl.so").exists());
+        assert!(instance.natives_dir().join(native_file).exists());
         assert!(!stale_lib.exists());
         assert!(!instance.game_dir().join(".abnormal").exists());
     }
@@ -2138,31 +2153,39 @@ game_version = "1.20.1"
         );
         instance.config.disable_default_lwjgl = true;
 
-        let lwjgl_rel = "org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-linux.jar";
-        let lwjgl_jar = dirs.libraries_dir().join(lwjgl_rel);
+        let os = Os::current();
+        let modern_classifier = format!("natives-{}", os.as_str());
+        let legacy_os_key = os.mojang_name();
+        let legacy_classifier = format!("natives-{legacy_os_key}");
+        let (lwjgl_file, jinput_file) = if os.is_macos() {
+            ("liblwjgl.dylib", "libjinput-osx.jnilib")
+        } else {
+            ("liblwjgl.so", "libjinput-linux64.so")
+        };
+
+        let lwjgl_rel = format!("org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-{modern_classifier}.jar");
+        let lwjgl_jar = dirs.libraries_dir().join(&lwjgl_rel);
         fs::create_dir_all(lwjgl_jar.parent().expect("parent should exist"))
             .expect("failed to create lwjgl jar parent dir");
-        fs::write(&lwjgl_jar, build_stored_zip("liblwjgl.so", b"", 0))
+        fs::write(&lwjgl_jar, build_stored_zip(lwjgl_file, b"", 0))
             .expect("failed to write lwjgl native jar");
 
-        let jinput_rel =
-            "net/java/jinput/jinput-platform/2.0.5/jinput-platform-2.0.5-natives-linux.jar";
-        let jinput_jar = dirs.libraries_dir().join(jinput_rel);
+        let jinput_rel = format!(
+            "net/java/jinput/jinput-platform/2.0.5/jinput-platform-2.0.5-{legacy_classifier}.jar"
+        );
+        let jinput_jar = dirs.libraries_dir().join(&jinput_rel);
         fs::create_dir_all(jinput_jar.parent().expect("parent should exist"))
             .expect("failed to create jinput jar parent dir");
-        fs::write(
-            &jinput_jar,
-            build_stored_zip("libjinput-linux64.so", b"", 0),
-        )
-        .expect("failed to write jinput native jar");
+        fs::write(&jinput_jar, build_stored_zip(jinput_file, b"", 0))
+            .expect("failed to write jinput native jar");
 
         let mut metadata = sample_version_metadata();
         metadata.libraries = vec![
             Library {
-                name: "org.lwjgl:lwjgl:3.3.3:natives-linux".to_string(),
+                name: format!("org.lwjgl:lwjgl:3.3.3:{modern_classifier}"),
                 downloads: Some(LibraryDownloads {
                     artifact: Some(LibraryArtifact {
-                        path: Some(lwjgl_rel.to_string()),
+                        path: Some(lwjgl_rel),
                         sha1: "0000000000000000000000000000000000000000".to_string(),
                         size: 100,
                         url: "https://example.com/lwjgl.jar".to_string(),
@@ -2181,9 +2204,9 @@ game_version = "1.20.1"
                 downloads: Some(LibraryDownloads {
                     artifact: None,
                     classifiers: Some(HashMap::from([(
-                        "natives-linux".to_string(),
+                        legacy_classifier.clone(),
                         LibraryArtifact {
-                            path: Some(jinput_rel.to_string()),
+                            path: Some(jinput_rel),
                             sha1: "0000000000000000000000000000000000000000".to_string(),
                             size: 100,
                             url: "https://example.com/jinput.jar".to_string(),
@@ -2191,8 +2214,8 @@ game_version = "1.20.1"
                     )])),
                 }),
                 natives: Some(HashMap::from([(
-                    "linux".to_string(),
-                    "natives-linux".to_string(),
+                    legacy_os_key.to_string(),
+                    legacy_classifier,
                 )])),
                 rules: None,
                 extract: None,
@@ -2213,8 +2236,8 @@ game_version = "1.20.1"
 
         assert!(instance.natives_dir().exists());
         assert!(!stale_lwjgl.exists());
-        assert!(!instance.natives_dir().join("liblwjgl.so").exists());
-        assert!(instance.natives_dir().join("libjinput-linux64.so").exists());
+        assert!(!instance.natives_dir().join(lwjgl_file).exists());
+        assert!(instance.natives_dir().join(jinput_file).exists());
     }
 
     #[test]

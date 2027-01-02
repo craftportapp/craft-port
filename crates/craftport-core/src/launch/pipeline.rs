@@ -179,6 +179,7 @@ mod tests {
     use craftport_common::arch::Arch;
     use craftport_common::fs::TempDirGuard;
     use craftport_common::language::Language;
+    use craftport_common::platform::Os;
     use craftport_common::test_util::test_http_client;
     use craftport_minecraft::test_util::{
         create_test_zip, make_modern_linux_native, make_test_metadata,
@@ -280,18 +281,26 @@ mod tests {
             "org.lwjgl:lwjgl:3.3.1:natives-linux"
         );
 
-        // Aarch64 applies the built-in Linux ARM64 native patch table.
+        // Aarch64 applies the built-in Linux ARM64 native patch table on Linux,
+        // and is a no-op on macOS where no native patch table is defined.
         let mut patched = test_metadata(vec![lwjgl_lib]);
         apply_java_native_patch(&mut patched, &test_java(Some(Arch::Aarch64)))
             .expect("aarch64 patch should succeed");
-        assert!(
-            patched
-                .libraries
-                .iter()
-                .any(|lib| lib.name.contains("arm64") || lib.name.contains("3.3.2")),
-            "expected ARM64 native patch to update LWJGL 3.3.1 library, got: {:?}",
-            patched.libraries
-        );
+        if Os::current().is_linux() {
+            assert!(
+                patched
+                    .libraries
+                    .iter()
+                    .any(|lib| lib.name.contains("arm64") || lib.name.contains("3.3.2")),
+                "expected ARM64 native patch to update LWJGL 3.3.1 library, got: {:?}",
+                patched.libraries
+            );
+        } else {
+            assert_eq!(
+                patched.libraries[0].name,
+                "org.lwjgl:lwjgl:3.3.1:natives-linux"
+            );
+        }
     }
 
     #[tokio::test]
@@ -374,20 +383,27 @@ mod tests {
             is_virtual: false,
         };
 
+        let os = Os::current();
+        let native_classifier = format!("natives-{}", os.as_str());
+        let native_file = if os.is_macos() {
+            "libfreetype.dylib"
+        } else {
+            "libfreetype.so"
+        };
         let native_rel_path =
-            "org/lwjgl/lwjgl-freetype/3.3.3/lwjgl-freetype-3.3.3-natives-linux.jar";
-        let native_jar_path = dirs.libraries_dir().join(native_rel_path);
+            format!("org/lwjgl/lwjgl-freetype/3.3.3/lwjgl-freetype-3.3.3-{native_classifier}.jar");
+        let native_jar_path = dirs.libraries_dir().join(&native_rel_path);
         fs::create_dir_all(
             native_jar_path
                 .parent()
                 .expect("native jar should have parent dir"),
         )
         .expect("create native library parent dir");
-        create_test_zip(&native_jar_path, &[("libfreetype.so", b"dummy native")]);
+        create_test_zip(&native_jar_path, &[(native_file, b"dummy native")]);
 
         let vulnerable_meta = test_metadata(vec![make_modern_linux_native(
-            "org.lwjgl:lwjgl-freetype:3.3.3:natives-linux",
-            native_rel_path,
+            &format!("org.lwjgl:lwjgl-freetype:3.3.3:{native_classifier}"),
+            &native_rel_path,
         )]);
 
         let global_config = LauncherConfig {
@@ -419,7 +435,7 @@ mod tests {
             .expect("options.txt should be created");
         assert_eq!(options_txt, "lang:zh_cn\n");
         assert!(
-            inst_warn.natives_dir().join("libfreetype.so").exists(),
+            inst_warn.natives_dir().join(native_file).exists(),
             "native library should be extracted into natives dir"
         );
 
