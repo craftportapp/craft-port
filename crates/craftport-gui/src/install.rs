@@ -329,7 +329,7 @@ fn apply_native_patch(
         .or_else(Arch::current);
 
     if let Some(arch) = target_arch
-        && let Some(table) = NativePatchTable::for_arch(arch).localize()?
+        && let Some(table) = NativePatchTable::for_current_platform(arch).localize()?
     {
         info!(
             "Applying native library patch for {}",

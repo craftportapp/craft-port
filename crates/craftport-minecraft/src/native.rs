@@ -7,6 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use craftport_common::platform::Os;
 use tracing::{debug, warn};
 use zip::ZipArchive;
 
@@ -38,6 +39,14 @@ impl NativeArchive {
 
 /// Extract a single native `.jar` archive into `natives_dir`.
 pub fn extract_native_archive(archive: &NativeArchive, natives_dir: &Path) -> Result<()> {
+    extract_native_archive_for_os(archive, natives_dir, Os::current())
+}
+
+pub fn extract_native_archive_for_os(
+    archive: &NativeArchive,
+    natives_dir: &Path,
+    os: Os,
+) -> Result<()> {
     debug!(
         "Extracting native library '{}' from {}",
         archive.name,
@@ -85,8 +94,7 @@ pub fn extract_native_archive(archive: &NativeArchive, natives_dir: &Path) -> Re
             continue;
         };
 
-        // Only extract Linux shared objects (.so).
-        if !file_name.ends_with(".so") && !file_name.contains(".so.") {
+        if !os.is_native_lib_file(file_name) {
             continue;
         }
 
@@ -149,12 +157,14 @@ mod tests {
     }
 
     #[test]
-    fn test_extract_native_archive_filters_and_flattens() {
+    fn test_extract_native_archive_filters_and_flattens_for_linux_and_macos() {
         let temp =
             TempDirGuard::create_in_temp("extract_filter").expect("failed to create temp test dir");
         let archive_path = temp.path().join("test_natives.jar");
-        let natives_dir = temp.path().join("natives_out");
-        std::fs::create_dir_all(&natives_dir).expect("failed to create natives output dir");
+        let linux_out = temp.path().join("natives_linux");
+        let macos_out = temp.path().join("natives_macos");
+        std::fs::create_dir_all(&linux_out).expect("failed to create linux natives output dir");
+        std::fs::create_dir_all(&macos_out).expect("failed to create macos natives output dir");
 
         create_test_zip(
             &archive_path,
@@ -164,45 +174,72 @@ mod tests {
                     "META-INF/dummy.so",
                     b"should be excluded by default META-INF/",
                 ),
+                (
+                    "META-INF/dummy.dylib",
+                    b"should be excluded by default META-INF/",
+                ),
                 ("exclude_me/libignored.so", b"custom excluded"),
+                ("exclude_me/libignored.dylib", b"custom excluded"),
                 ("libvalid.so", b"ELF_ROOT_SO"),
                 ("linux/x64/libnested.so", b"ELF_NESTED_SO"),
                 ("libversioned.so.3.3", b"ELF_VERSIONED_SO"),
                 ("windows.dll", b"DLL_FILE"),
-                ("macos.dylib", b"DYLIB_FILE"),
+                ("macos/arm64/liblwjgl.dylib", b"DYLIB_FILE"),
+                ("libjinput-osx.jnilib", b"JNILIB_FILE"),
                 ("readme.txt", b"TEXT_FILE"),
                 ("empty_dir/", b""),
             ],
         );
 
         let archive = NativeArchive {
-            name: "org.lwjgl:lwjgl:3.3.3:natives-linux".to_string(),
+            name: "org.lwjgl:lwjgl:3.3.3:natives".to_string(),
             archive_path,
             exclude: vec!["exclude_me/".to_string()],
         };
 
-        extract_native_archive(&archive, &natives_dir).expect("extraction should succeed");
+        extract_native_archive_for_os(&archive, &linux_out, Os::Linux)
+            .expect("linux extraction should succeed");
 
         assert_eq!(
-            std::fs::read(natives_dir.join("libvalid.so")).expect("libvalid.so should exist"),
+            std::fs::read(linux_out.join("libvalid.so")).expect("libvalid.so should exist"),
             b"ELF_ROOT_SO"
         );
         assert_eq!(
-            std::fs::read(natives_dir.join("libnested.so")).expect("libnested.so should exist"),
+            std::fs::read(linux_out.join("libnested.so")).expect("libnested.so should exist"),
             b"ELF_NESTED_SO"
         );
         assert_eq!(
-            std::fs::read(natives_dir.join("libversioned.so.3.3"))
+            std::fs::read(linux_out.join("libversioned.so.3.3"))
                 .expect("libversioned.so.3.3 should exist"),
             b"ELF_VERSIONED_SO"
         );
+        assert!(!linux_out.join("MANIFEST.MF").exists());
+        assert!(!linux_out.join("dummy.so").exists());
+        assert!(!linux_out.join("libignored.so").exists());
+        assert!(!linux_out.join("windows.dll").exists());
+        assert!(!linux_out.join("liblwjgl.dylib").exists());
+        assert!(!linux_out.join("libjinput-osx.jnilib").exists());
+        assert!(!linux_out.join("readme.txt").exists());
 
-        assert!(!natives_dir.join("MANIFEST.MF").exists());
-        assert!(!natives_dir.join("dummy.so").exists());
-        assert!(!natives_dir.join("libignored.so").exists());
-        assert!(!natives_dir.join("windows.dll").exists());
-        assert!(!natives_dir.join("macos.dylib").exists());
-        assert!(!natives_dir.join("readme.txt").exists());
+        extract_native_archive_for_os(&archive, &macos_out, Os::Macos)
+            .expect("macos extraction should succeed");
+
+        assert_eq!(
+            std::fs::read(macos_out.join("liblwjgl.dylib")).expect("liblwjgl.dylib should exist"),
+            b"DYLIB_FILE"
+        );
+        assert_eq!(
+            std::fs::read(macos_out.join("libjinput-osx.jnilib"))
+                .expect("libjinput-osx.jnilib should exist"),
+            b"JNILIB_FILE"
+        );
+        assert!(!macos_out.join("MANIFEST.MF").exists());
+        assert!(!macos_out.join("dummy.dylib").exists());
+        assert!(!macos_out.join("libignored.dylib").exists());
+        assert!(!macos_out.join("libvalid.so").exists());
+        assert!(!macos_out.join("libversioned.so.3.3").exists());
+        assert!(!macos_out.join("windows.dll").exists());
+        assert!(!macos_out.join("readme.txt").exists());
     }
 
     #[test]
@@ -213,9 +250,14 @@ mod tests {
         let natives_dir = temp.path().join("natives_out");
         std::fs::create_dir_all(&natives_dir).expect("failed to create natives output dir");
 
+        let (valid_name, escaping_name) = match Os::current() {
+            Os::Linux => ("valid.so", "../escaping.so"),
+            Os::Macos => ("valid.dylib", "../escaping.dylib"),
+        };
+
         create_test_zip(
             &archive_path,
-            &[("valid.so", b"VALID_SO"), ("../escaping.so", b"UNSAFE_SO")],
+            &[(valid_name, b"VALID_NATIVE"), (escaping_name, b"UNSAFE")],
         );
 
         let archive = NativeArchive {
@@ -226,8 +268,13 @@ mod tests {
 
         extract_native_archive(&archive, &natives_dir)
             .expect("extraction should ignore unsafe entry");
-        assert!(natives_dir.join("valid.so").exists());
-        assert!(!temp.path().join("escaping.so").exists());
+        assert!(natives_dir.join(valid_name).exists());
+        assert!(
+            !temp
+                .path()
+                .join(escaping_name.trim_start_matches("../"))
+                .exists()
+        );
     }
 
     #[test]
@@ -270,8 +317,13 @@ mod tests {
         let natives_dir = temp.path().join("natives_out");
         std::fs::create_dir_all(&natives_dir).expect("failed to create natives output dir");
 
-        create_test_zip(&jar1, &[("libone.so", b"ONE")]);
-        create_test_zip(&jar2, &[("libtwo.so", b"TWO")]);
+        let (lib1, lib2) = match Os::current() {
+            Os::Linux => ("libone.so", "libtwo.so"),
+            Os::Macos => ("libone.dylib", "libtwo.jnilib"),
+        };
+
+        create_test_zip(&jar1, &[(lib1, b"ONE")]);
+        create_test_zip(&jar2, &[(lib2, b"TWO")]);
 
         let archives = vec![
             NativeArchive {
@@ -288,11 +340,11 @@ mod tests {
 
         extract_all_natives(&archives, &natives_dir).expect("extract all should succeed");
         assert_eq!(
-            std::fs::read(natives_dir.join("libone.so")).expect("libone.so should exist"),
+            std::fs::read(natives_dir.join(lib1)).expect("first native should exist"),
             b"ONE"
         );
         assert_eq!(
-            std::fs::read(natives_dir.join("libtwo.so")).expect("libtwo.so should exist"),
+            std::fs::read(natives_dir.join(lib2)).expect("second native should exist"),
             b"TWO"
         );
     }

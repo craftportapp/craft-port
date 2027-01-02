@@ -7,9 +7,11 @@ use std::{
 };
 
 use craftport_common::{
+    arch::Arch,
     cache::disk::fetch_verified_json,
     lwjgl::{detect_lwjgl3_version, is_lwjgl_coord},
     maven::{MavenCoordinate, coordinate_to_path},
+    platform::Os,
     version::is_newer_version,
 };
 use serde::{Deserialize, Serialize};
@@ -86,12 +88,16 @@ pub struct Library {
 }
 
 impl Library {
-    /// Check whether this library should be enabled on Linux.
-    pub fn is_allowed_on_linux(&self) -> bool {
+    /// Check whether this library should be enabled
+    pub fn is_allowed_for(&self, os: Os, arch: Option<Arch>) -> bool {
         match &self.rules {
-            Some(rules) => Rule::is_allowed_on_linux(rules),
+            Some(rules) => Rule::is_allowed_for(rules, os, arch),
             None => true,
         }
+    }
+
+    pub fn is_allowed(&self) -> bool {
+        self.is_allowed_for(Os::current(), Arch::current())
     }
 
     /// Resolve relative artifact path from explicit `artifact.path` or Maven coordinate fallback.
@@ -102,16 +108,29 @@ impl Library {
             .or_else(|| coordinate_to_path(&self.name))
     }
 
-    /// Check whether the Maven coordinate represents a modern Linux native artifact (1.19+).
+    /// Check whether the Maven coordinate represents a modern Linux or macOS native artifact (1.19+).
     /// For example: `org.lwjgl:lwjgl:3.3.3:natives-linux` or `org.lwjgl:lwjgl:3.3.3:natives-linux-arm64`.
-    pub fn is_modern_linux_native(&self) -> bool {
+    pub fn is_modern_native(&self) -> bool {
+        self.is_modern_native_for(Os::current())
+    }
+
+    pub fn is_modern_native_for(&self, os: Os) -> bool {
+        let prefixes: &[&str] = match os {
+            Os::Linux => &["natives-linux"],
+            // Mojang couldn't decide between "macos" and "osx", so we have to check both.
+            Os::Macos => &["natives-macos", "natives-osx"],
+        };
+
         MavenCoordinate::parse(&self.name)
             .and_then(|coord| coord.classifier)
             .is_some_and(|classifier| {
-                classifier == "natives-linux"
-                    || classifier
-                        .strip_prefix("natives-linux-")
-                        .is_some_and(|arch| !arch.is_empty())
+                prefixes.iter().any(|prefix| {
+                    classifier == *prefix
+                        || classifier
+                            .strip_prefix(prefix)
+                            .and_then(|rest| rest.strip_prefix('-'))
+                            .is_some_and(|arch| !arch.is_empty())
+                })
             })
     }
 
@@ -166,12 +185,16 @@ pub enum ArgumentEntry {
 }
 
 impl ArgumentEntry {
-    /// Resolve argument values if allowed on Linux.
-    pub fn resolve_for_linux(&self) -> Vec<String> {
+    /// Resolve argument values if allowed.
+    pub fn resolve(&self) -> Vec<String> {
+        self.resolve_for(Os::current(), Arch::current())
+    }
+
+    pub fn resolve_for(&self, os: Os, arch: Option<Arch>) -> Vec<String> {
         match self {
             Self::Simple(arg) => vec![arg.clone()],
             Self::Conditional { rules, value } => {
-                if Rule::is_allowed_on_linux(rules) {
+                if Rule::is_allowed_for(rules, os, arch) {
                     value.to_vec()
                 } else {
                     Vec::new()
@@ -263,21 +286,21 @@ impl VersionMetadata {
         .await?)
     }
 
-    /// Return all libraries that are enabled on Linux.
+    /// Return all libraries that are enabled.
     pub fn active_libraries(&self) -> Vec<&Library> {
         self.libraries
             .iter()
-            .filter(|lib| lib.is_allowed_on_linux())
+            .filter(|lib| lib.is_allowed())
             .collect()
     }
 
-    /// Resolve game arguments for Linux (supports both modern `arguments.game` and legacy `minecraftArguments`).
+    /// Resolve game arguments (supports both modern `arguments.game` and legacy `minecraftArguments`).
     pub fn resolve_game_arguments(&self) -> Vec<String> {
         let mut result = Vec::new();
 
         // Collect both the old and new formats at the same time to ensure nothing is missed
         if let Some(args) = &self.arguments {
-            result.extend(args.game.iter().flat_map(ArgumentEntry::resolve_for_linux));
+            result.extend(args.game.iter().flat_map(ArgumentEntry::resolve));
         }
 
         if let Some(legacy) = &self.minecraft_arguments {
@@ -287,20 +310,23 @@ impl VersionMetadata {
         result
     }
 
-    /// Resolve JVM arguments for Linux.
+    /// Resolve JVM arguments.
     pub fn resolve_jvm_arguments(&self) -> Vec<String> {
         if let Some(args) = &self.arguments {
-            args.jvm
-                .iter()
-                .flat_map(ArgumentEntry::resolve_for_linux)
-                .collect()
+            args.jvm.iter().flat_map(ArgumentEntry::resolve).collect()
         } else {
             // for old version
-            vec![
+            let mut jvm = Vec::new();
+            if Os::current().is_macos() {
+                jvm.push("-XstartOnFirstThread".to_owned());
+            }
+            jvm.extend([
                 "-Djava.library.path=${natives_directory}".to_owned(),
                 "-cp".to_owned(),
                 "${classpath}".to_owned(),
-            ]
+            ]);
+
+            jvm
         }
     }
 
@@ -357,7 +383,7 @@ impl VersionMetadata {
 
             if let Some(downloads) = &lib.downloads
                 && let (Some(natives), Some(classifiers)) = (&lib.natives, &downloads.classifiers)
-                && let Some(classifier_key) = natives.get("linux")
+                && let Some(classifier_key) = natives.get(Os::current().mojang_name())
                 && let Some(native_artifact) = classifiers.get(classifier_key)
                 && let Some(rel_path) = &native_artifact.path
             {
@@ -396,7 +422,7 @@ impl VersionMetadata {
             };
 
             if let (Some(natives), Some(classifiers)) = (&lib.natives, &downloads.classifiers)
-                && let Some(classifier_key) = natives.get("linux")
+                && let Some(classifier_key) = natives.get(Os::current().mojang_name())
                 && let Some(native_artifact) = classifiers.get(classifier_key)
                 && let Some(rel_path) = &native_artifact.path
             {
@@ -410,7 +436,7 @@ impl VersionMetadata {
                 }
             }
 
-            if lib.is_modern_linux_native()
+            if lib.is_modern_native()
                 && let Some(artifact) = &downloads.artifact
                 && let Some(rel_path) = lib.artifact_relative_path(artifact)
             {
@@ -659,16 +685,17 @@ mod tests {
     }
 
     #[test]
-    fn test_argument_entry_resolve_for_linux() {
+    fn test_argument_entry_resolve() {
         let simple = ArgumentEntry::Simple("--demo".to_string());
-        assert_eq!(simple.resolve_for_linux(), vec!["--demo".to_string()]);
+        assert_eq!(simple.resolve(), vec!["--demo".to_string()]);
 
-        let allowed_cond = ArgumentEntry::Conditional {
+        let linux_cond = ArgumentEntry::Conditional {
             rules: vec![Rule {
                 action: RuleAction::Allow,
                 os: Some(OsRule {
                     name: Some("linux".to_string()),
                     arch: None,
+                    version: None,
                 }),
                 features: None,
             }],
@@ -678,11 +705,38 @@ mod tests {
             ]),
         };
         assert_eq!(
-            allowed_cond.resolve_for_linux(),
+            linux_cond.resolve_for(Os::Linux, Some(Arch::X64)),
             vec![
                 "-Dos.name=Linux".to_string(),
                 "-Dlinux.only=true".to_string()
             ]
+        );
+        assert!(
+            linux_cond
+                .resolve_for(Os::Macos, Some(Arch::Aarch64))
+                .is_empty()
+        );
+
+        let macos_cond = ArgumentEntry::Conditional {
+            rules: vec![Rule {
+                action: RuleAction::Allow,
+                os: Some(OsRule {
+                    name: Some("osx".to_string()),
+                    arch: None,
+                    version: None,
+                }),
+                features: None,
+            }],
+            value: StringOrVec::Single("-XstartOnFirstThread".to_string()),
+        };
+        assert_eq!(
+            macos_cond.resolve_for(Os::Macos, Some(Arch::Aarch64)),
+            vec!["-XstartOnFirstThread".to_string()]
+        );
+        assert!(
+            macos_cond
+                .resolve_for(Os::Linux, Some(Arch::X64))
+                .is_empty()
         );
 
         let disallowed_cond = ArgumentEntry::Conditional {
@@ -691,18 +745,19 @@ mod tests {
                 os: Some(OsRule {
                     name: Some("windows".to_string()),
                     arch: None,
+                    version: None,
                 }),
                 features: None,
             }],
             value: StringOrVec::Single("-Dwindows.only=true".to_string()),
         };
-        assert!(disallowed_cond.resolve_for_linux().is_empty());
+        assert!(disallowed_cond.resolve().is_empty());
     }
 
     #[test]
     fn test_active_libraries() {
-        let linux_lib = Library {
-            name: "org.lwjgl:lwjgl-linux:3.3.3".to_string(),
+        let current_os_lib = Library {
+            name: format!("org.lwjgl:lwjgl-{}:3.3.3", Os::current().as_str()),
             downloads: None,
             url: None,
             sha1: None,
@@ -711,8 +766,9 @@ mod tests {
             rules: Some(vec![Rule {
                 action: RuleAction::Allow,
                 os: Some(OsRule {
-                    name: Some("linux".to_string()),
+                    name: Some(Os::current().mojang_name().to_string()),
                     arch: None,
+                    version: None,
                 }),
                 features: None,
             }]),
@@ -731,6 +787,7 @@ mod tests {
                 os: Some(OsRule {
                     name: Some("windows".to_string()),
                     arch: None,
+                    version: None,
                 }),
                 features: None,
             }]),
@@ -751,12 +808,16 @@ mod tests {
         let metadata = VersionMetadata {
             id: "1.21".to_string(),
             assets: Some("17".to_string()),
-            ..make_test_metadata(vec![linux_lib.clone(), windows_lib, common_lib.clone()])
+            ..make_test_metadata(vec![
+                current_os_lib.clone(),
+                windows_lib,
+                common_lib.clone(),
+            ])
         };
 
         let active = metadata.active_libraries();
         assert_eq!(active.len(), 2);
-        assert_eq!(active[0].name, linux_lib.name);
+        assert_eq!(active[0].name, current_os_lib.name);
         assert_eq!(active[1].name, common_lib.name);
     }
 
@@ -775,8 +836,9 @@ mod tests {
                         rules: vec![Rule {
                             action: RuleAction::Disallow,
                             os: Some(OsRule {
-                                name: Some("linux".to_string()),
+                                name: Some(Os::current().mojang_name().to_string()),
                                 arch: None,
+                                version: None,
                             }),
                             features: None,
                         }],
@@ -810,14 +872,17 @@ mod tests {
                 "${version_name}"
             ]
         );
-        assert_eq!(
-            metadata_legacy.resolve_jvm_arguments(),
-            vec![
-                "-Djava.library.path=${natives_directory}",
-                "-cp",
-                "${classpath}"
-            ]
-        );
+
+        let mut expected_legacy_jvm = Vec::new();
+        if Os::current().is_macos() {
+            expected_legacy_jvm.push("-XstartOnFirstThread");
+        }
+        expected_legacy_jvm.extend([
+            "-Djava.library.path=${natives_directory}",
+            "-cp",
+            "${classpath}",
+        ]);
+        assert_eq!(metadata_legacy.resolve_jvm_arguments(), expected_legacy_jvm);
     }
 
     #[test]
@@ -950,14 +1015,17 @@ mod tests {
             extract: None,
         };
 
-        // 3. Library with native classifier for linux
+        // 3. Library with native classifier for current OS
+        let native_os_key = Os::current().mojang_name().to_string();
+        let native_classifier = format!("natives-{}", Os::current().mojang_name());
+        let native_rel_path = format!("org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-{native_classifier}.jar");
         let mut natives_map = HashMap::new();
-        natives_map.insert("linux".to_string(), "natives-linux".to_string());
+        natives_map.insert(native_os_key, native_classifier.clone());
         let mut classifiers_map = HashMap::new();
         classifiers_map.insert(
-            "natives-linux".to_string(),
+            native_classifier.clone(),
             LibraryArtifact {
-                path: Some("org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-linux.jar".to_string()),
+                path: Some(native_rel_path.clone()),
                 sha1: "sha_lwjgl_natives".to_string(),
                 size: 3000,
                 url: "https://example.com/lwjgl-natives.jar".to_string(),
@@ -997,7 +1065,7 @@ mod tests {
             extract: None,
         };
 
-        // 5. Library disallowed on Linux (should be excluded)
+        // 5. Library restricted to Windows (should be excluded)
         let lib_windows_only = Library {
             name: "windows:only:1.0".to_string(),
             downloads: Some(LibraryDownloads {
@@ -1018,6 +1086,7 @@ mod tests {
                 os: Some(OsRule {
                     name: Some("windows".to_string()),
                     arch: None,
+                    version: None,
                 }),
                 features: None,
             }]),
@@ -1034,7 +1103,7 @@ mod tests {
 
         let tasks = metadata.library_download_tasks(libraries_dir);
 
-        // Expected 3 tasks: standard, maven fallback, and linux native (duplicate & windows-only excluded)
+        // Expected 3 tasks: standard, maven fallback, and current-OS native (duplicate & windows-only excluded)
         assert_eq!(tasks.len(), 3);
 
         let standard_task = tasks
@@ -1063,16 +1132,19 @@ mod tests {
             .expect("native task should exist");
         assert_eq!(
             native_task.destination,
-            libraries_dir.join("org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-linux.jar")
+            libraries_dir.join(&native_rel_path)
         );
-        assert_eq!(native_task.name, "org.lwjgl:lwjgl:3.3.3:natives-linux");
+        assert_eq!(
+            native_task.name,
+            format!("org.lwjgl:lwjgl:3.3.3:{native_classifier}")
+        );
         assert_eq!(native_task.size, 3000);
     }
 
     #[test]
-    fn test_artifact_relative_path_and_is_modern_linux_native() {
-        let lib_explicit = Library {
-            name: "org.lwjgl:lwjgl:3.3.3".to_string(),
+    fn test_artifact_relative_path_and_is_modern_native() {
+        let make_bare_lib = |name: &str| Library {
+            name: name.to_string(),
             downloads: None,
             natives: None,
             rules: None,
@@ -1081,6 +1153,8 @@ mod tests {
             sha1: None,
             size: None,
         };
+
+        let lib_explicit = make_bare_lib("org.lwjgl:lwjgl:3.3.3");
         let artifact_explicit = LibraryArtifact {
             path: Some("explicit/path/to/lib.jar".to_string()),
             sha1: "abc".to_string(),
@@ -1103,106 +1177,84 @@ mod tests {
             Some("org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3.jar".to_string())
         );
 
-        let lib_invalid = Library {
-            name: "invalid-coordinate".to_string(),
-            downloads: None,
-            natives: None,
-            rules: None,
-            extract: None,
-            url: None,
-            sha1: None,
-            size: None,
-        };
+        let lib_invalid = make_bare_lib("invalid-coordinate");
         assert_eq!(lib_invalid.artifact_relative_path(&artifact_fallback), None);
 
-        let modern_native = Library {
-            name: "org.lwjgl:lwjgl:3.3.3:natives-linux".to_string(),
-            downloads: None,
-            natives: None,
-            rules: None,
-            extract: None,
-            url: None,
-            sha1: None,
-            size: None,
-        };
-        assert!(modern_native.is_modern_linux_native());
+        for linux_coord in [
+            "org.lwjgl:lwjgl:3.3.3:natives-linux",
+            "org.lwjgl:lwjgl:3.4.3:natives-linux-arm64",
+            "org.lwjgl:lwjgl:3.4.3:natives-linux-arm64@jar",
+        ] {
+            let lib = make_bare_lib(linux_coord);
+            assert!(
+                lib.is_modern_native_for(Os::Linux),
+                "expected Linux native: {linux_coord}"
+            );
+            assert!(
+                !lib.is_modern_native_for(Os::Macos),
+                "unexpected macOS native: {linux_coord}"
+            );
+        }
 
-        let modern_arm64_native = Library {
-            name: "org.lwjgl:lwjgl:3.4.3:natives-linux-arm64".to_string(),
-            downloads: None,
-            natives: None,
-            rules: None,
-            extract: None,
-            url: None,
-            sha1: None,
-            size: None,
-        };
-        assert!(modern_arm64_native.is_modern_linux_native());
+        for macos_coord in [
+            "org.lwjgl:lwjgl:3.3.3:natives-macos",
+            "org.lwjgl:lwjgl:3.3.3:natives-macos-arm64",
+            "org.lwjgl:lwjgl:3.3.3:natives-macos-patch",
+            "org.lwjgl:lwjgl:3.3.3:natives-osx",
+            "org.lwjgl:lwjgl:3.3.3:natives-osx-arm64@jar",
+        ] {
+            let lib = make_bare_lib(macos_coord);
+            assert!(
+                lib.is_modern_native_for(Os::Macos),
+                "expected macOS native: {macos_coord}"
+            );
+            assert!(
+                !lib.is_modern_native_for(Os::Linux),
+                "unexpected Linux native: {macos_coord}"
+            );
+        }
 
-        let modern_arm64_with_ext = Library {
-            name: "org.lwjgl:lwjgl:3.4.3:natives-linux-arm64@jar".to_string(),
-            downloads: None,
-            natives: None,
-            rules: None,
-            extract: None,
-            url: None,
-            sha1: None,
-            size: None,
-        };
-        assert!(modern_arm64_with_ext.is_modern_linux_native());
-
-        let empty_arch_suffix = Library {
-            name: "org.lwjgl:lwjgl:3.4.3:natives-linux-".to_string(),
-            downloads: None,
-            natives: None,
-            rules: None,
-            extract: None,
-            url: None,
-            sha1: None,
-            size: None,
-        };
-        assert!(!empty_arch_suffix.is_modern_linux_native());
-
-        let modern_windows = Library {
-            name: "org.lwjgl:lwjgl:3.3.3:natives-windows".to_string(),
-            downloads: None,
-            natives: None,
-            rules: None,
-            extract: None,
-            url: None,
-            sha1: None,
-            size: None,
-        };
-        assert!(!modern_windows.is_modern_linux_native());
-
-        let standard_lib = Library {
-            name: "org.lwjgl:lwjgl:3.3.3".to_string(),
-            downloads: None,
-            natives: None,
-            rules: None,
-            extract: None,
-            url: None,
-            sha1: None,
-            size: None,
-        };
-        assert!(!standard_lib.is_modern_linux_native());
+        for invalid_coord in [
+            "org.lwjgl:lwjgl:3.4.3:natives-linux-",
+            "org.lwjgl:lwjgl:3.4.3:natives-macos-",
+            "org.lwjgl:lwjgl:3.4.3:natives-osx-",
+            "org.lwjgl:lwjgl:3.3.3:natives-windows",
+            "org.lwjgl:lwjgl:3.3.3",
+        ] {
+            let lib = make_bare_lib(invalid_coord);
+            assert!(
+                !lib.is_modern_native_for(Os::Linux),
+                "unexpected Linux native: {invalid_coord}"
+            );
+            assert!(
+                !lib.is_modern_native_for(Os::Macos),
+                "unexpected macOS native: {invalid_coord}"
+            );
+        }
     }
 
     #[test]
     fn test_native_archives() {
         let libraries_dir = Path::new("/mock/libraries");
+        let os = Os::current();
+        let legacy_os_key = os.mojang_name().to_string();
+        let legacy_classifier = format!("natives-{}", os.mojang_name());
+        let modern_classifier = format!("natives-{}", os.as_str());
+
+        let legacy_rel_path =
+            format!("org/lwjgl/lwjgl-platform/2.9.4/lwjgl-platform-2.9.4-{legacy_classifier}.jar");
+        let modern_rel_path = format!("org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-{modern_classifier}.jar");
+        let jemalloc_rel_path =
+            format!("org/lwjgl/lwjgl-jemalloc/3.3.3/lwjgl-jemalloc-3.3.3-{modern_classifier}.jar");
 
         // 1. Legacy native library with classifiers
         let mut natives_map = HashMap::new();
-        natives_map.insert("linux".to_string(), "natives-linux".to_string());
+        natives_map.insert(legacy_os_key, legacy_classifier.clone());
         let mut classifiers_map = HashMap::new();
         classifiers_map.insert(
-            "natives-linux".to_string(),
+            legacy_classifier.clone(),
             LibraryArtifact {
-                path: Some(
-                    "org/lwjgl/lwjgl-platform/2.9.4/lwjgl-platform-2.9.4-natives-linux.jar"
-                        .to_string(),
-                ),
+                path: Some(legacy_rel_path.clone()),
                 sha1: "sha_legacy".to_string(),
                 size: 100,
                 url: "https://example.com".to_string(),
@@ -1226,10 +1278,10 @@ mod tests {
 
         // 2. Modern native library (1.19+)
         let lib_modern = Library {
-            name: "org.lwjgl:lwjgl:3.3.3:natives-linux".to_string(),
+            name: format!("org.lwjgl:lwjgl:3.3.3:{modern_classifier}"),
             downloads: Some(LibraryDownloads {
                 artifact: Some(LibraryArtifact {
-                    path: Some("org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-linux.jar".to_string()),
+                    path: Some(modern_rel_path.clone()),
                     sha1: "sha_modern".to_string(),
                     size: 200,
                     url: "https://example.com".to_string(),
@@ -1246,7 +1298,7 @@ mod tests {
 
         // 3. Modern native with fallback path
         let lib_modern_fallback = Library {
-            name: "org.lwjgl:lwjgl-jemalloc:3.3.3:natives-linux".to_string(),
+            name: format!("org.lwjgl:lwjgl-jemalloc:3.3.3:{modern_classifier}"),
             downloads: Some(LibraryDownloads {
                 artifact: Some(LibraryArtifact {
                     path: None,
@@ -1282,6 +1334,7 @@ mod tests {
                 os: Some(OsRule {
                     name: Some("windows".to_string()),
                     arch: None,
+                    version: None,
                 }),
                 features: None,
             }]),
@@ -1307,30 +1360,31 @@ mod tests {
 
         assert_eq!(
             archives[0].name,
-            "org.lwjgl:lwjgl-platform:2.9.4:natives-linux"
+            format!("org.lwjgl:lwjgl-platform:2.9.4:{legacy_classifier}")
         );
         assert_eq!(
             archives[0].archive_path,
-            libraries_dir
-                .join("org/lwjgl/lwjgl-platform/2.9.4/lwjgl-platform-2.9.4-natives-linux.jar")
+            libraries_dir.join(&legacy_rel_path)
         );
         assert_eq!(archives[0].exclude, vec!["META-INF/"]);
 
-        assert_eq!(archives[1].name, "org.lwjgl:lwjgl:3.3.3:natives-linux");
+        assert_eq!(
+            archives[1].name,
+            format!("org.lwjgl:lwjgl:3.3.3:{modern_classifier}")
+        );
         assert_eq!(
             archives[1].archive_path,
-            libraries_dir.join("org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-linux.jar")
+            libraries_dir.join(&modern_rel_path)
         );
         assert!(archives[1].exclude.is_empty());
 
         assert_eq!(
             archives[2].name,
-            "org.lwjgl:lwjgl-jemalloc:3.3.3:natives-linux"
+            format!("org.lwjgl:lwjgl-jemalloc:3.3.3:{modern_classifier}")
         );
         assert_eq!(
             archives[2].archive_path,
-            libraries_dir
-                .join("org/lwjgl/lwjgl-jemalloc/3.3.3/lwjgl-jemalloc-3.3.3-natives-linux.jar")
+            libraries_dir.join(&jemalloc_rel_path)
         );
         assert!(archives[2].exclude.is_empty());
     }
@@ -1378,7 +1432,7 @@ mod tests {
             size: None,
         };
 
-        // Disallowed on Linux
+        // Disallowed on current OS
         let lib_windows = Library {
             name: "win:only:1.0".to_string(),
             downloads: Some(LibraryDownloads {
@@ -1396,6 +1450,7 @@ mod tests {
                 os: Some(OsRule {
                     name: Some("windows".to_string()),
                     arch: None,
+                    version: None,
                 }),
                 features: None,
             }]),
@@ -1446,8 +1501,15 @@ mod tests {
             .expect("failed to create temp test dir");
         let libraries_dir = temp.path().join("libraries");
         let natives_dir = temp.path().join("natives");
-        let rel_jar_path = "org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-linux.jar";
-        let jar_path = libraries_dir.join(rel_jar_path);
+        let os = Os::current();
+        let modern_classifier = format!("natives-{}", os.as_str());
+        let native_file = if os.is_macos() {
+            "liblwjgl.dylib"
+        } else {
+            "liblwjgl.so"
+        };
+        let rel_jar_path = format!("org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-{modern_classifier}.jar");
+        let jar_path = libraries_dir.join(&rel_jar_path);
 
         if let Some(parent) = jar_path.parent() {
             std::fs::create_dir_all(parent).expect("failed to create library parent dir");
@@ -1455,10 +1517,12 @@ mod tests {
         std::fs::create_dir_all(&natives_dir).expect("failed to create natives dir");
 
         // Create a mock native jar
-        create_test_zip(&jar_path, &[("liblwjgl.so", b"ELF_NATIVE_CONTENT")]);
+        create_test_zip(&jar_path, &[(native_file, b"NATIVE_CONTENT")]);
 
-        let lib_native =
-            make_modern_linux_native("org.lwjgl:lwjgl:3.3.3:natives-linux", rel_jar_path);
+        let lib_native = make_modern_linux_native(
+            &format!("org.lwjgl:lwjgl:3.3.3:{modern_classifier}"),
+            &rel_jar_path,
+        );
 
         let metadata = make_test_metadata(vec![lib_native]);
 
@@ -1467,9 +1531,9 @@ mod tests {
             .expect("extract_natives should succeed");
 
         assert_eq!(
-            std::fs::read(natives_dir.join("liblwjgl.so"))
-                .expect("extracted liblwjgl.so should exist"),
-            b"ELF_NATIVE_CONTENT"
+            std::fs::read(natives_dir.join(native_file))
+                .expect("extracted native library should exist"),
+            b"NATIVE_CONTENT"
         );
     }
 
@@ -1549,22 +1613,34 @@ mod tests {
             create_test_zip(&jar_path, &[(entry_name, content)]);
         };
 
-        let lwjgl3_rel = "org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-linux.jar";
-        let lwjgl2_rel =
-            "org/lwjgl/lwjgl/lwjgl-platform/2.9.4/lwjgl-platform-2.9.4-natives-linux.jar";
-        let jinput_rel =
-            "net/java/jinput/jinput-platform/2.0.5/jinput-platform-2.0.5-natives-linux.jar";
+        let os = Os::current();
+        let legacy_os_key = os.mojang_name();
+        let legacy_classifier = format!("natives-{legacy_os_key}");
+        let modern_classifier = format!("natives-{}", os.as_str());
+        let (lwjgl3_file, lwjgl2_file, jinput_file) = if os.is_macos() {
+            ("liblwjgl.dylib", "liblwjgl.jnilib", "libjinput-osx.jnilib")
+        } else {
+            ("liblwjgl.so", "liblwjgl64.so", "libjinput-linux64.so")
+        };
 
-        write_native_jar(lwjgl3_rel, "liblwjgl.so", b"LWJGL3_SO");
-        write_native_jar(lwjgl2_rel, "liblwjgl64.so", b"LWJGL2_SO");
-        write_native_jar(jinput_rel, "libjinput-linux64.so", b"JINPUT_SO");
+        let lwjgl3_rel = format!("org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-{modern_classifier}.jar");
+        let lwjgl2_rel = format!(
+            "org/lwjgl/lwjgl/lwjgl-platform/2.9.4/lwjgl-platform-2.9.4-{legacy_classifier}.jar"
+        );
+        let jinput_rel = format!(
+            "net/java/jinput/jinput-platform/2.0.5/jinput-platform-2.0.5-{legacy_classifier}.jar"
+        );
+
+        write_native_jar(&lwjgl3_rel, lwjgl3_file, b"LWJGL3_NATIVE");
+        write_native_jar(&lwjgl2_rel, lwjgl2_file, b"LWJGL2_NATIVE");
+        write_native_jar(&jinput_rel, jinput_file, b"JINPUT_NATIVE");
 
         let make_classifier_lib = |name: &str, rel_path: &str| Library {
             name: name.to_string(),
             downloads: Some(LibraryDownloads {
                 artifact: None,
                 classifiers: Some(HashMap::from([(
-                    "natives-linux".to_string(),
+                    legacy_classifier.clone(),
                     LibraryArtifact {
                         path: Some(rel_path.to_string()),
                         sha1: "sha".to_string(),
@@ -1574,8 +1650,8 @@ mod tests {
                 )])),
             }),
             natives: Some(HashMap::from([(
-                "linux".to_string(),
-                "natives-linux".to_string(),
+                legacy_os_key.to_string(),
+                legacy_classifier.clone(),
             )])),
             rules: None,
             extract: None,
@@ -1585,10 +1661,10 @@ mod tests {
         };
 
         let lib_lwjgl3 = Library {
-            name: "org.lwjgl:lwjgl:3.3.3:natives-linux".to_string(),
+            name: format!("org.lwjgl:lwjgl:3.3.3:{modern_classifier}"),
             downloads: Some(LibraryDownloads {
                 artifact: Some(LibraryArtifact {
-                    path: Some(lwjgl3_rel.to_string()),
+                    path: Some(lwjgl3_rel),
                     sha1: "sha".to_string(),
                     size: 100,
                     url: "https://example.com".to_string(),
@@ -1605,8 +1681,8 @@ mod tests {
 
         let metadata = make_test_metadata(vec![
             lib_lwjgl3,
-            make_classifier_lib("org.lwjgl.lwjgl:lwjgl-platform:2.9.4", lwjgl2_rel),
-            make_classifier_lib("net.java.jinput:jinput-platform:2.0.5", jinput_rel),
+            make_classifier_lib("org.lwjgl.lwjgl:lwjgl-platform:2.9.4", &lwjgl2_rel),
+            make_classifier_lib("net.java.jinput:jinput-platform:2.0.5", &jinput_rel),
         ]);
 
         // Excluding LWJGL skips both LWJGL 2 and LWJGL 3 natives while keeping non-LWJGL natives
@@ -1616,12 +1692,12 @@ mod tests {
             .extract_natives(&libraries_dir, &excluded_dir, true)
             .expect("extract_natives(exclude_lwjgl=true) should succeed");
 
-        assert!(!excluded_dir.join("liblwjgl.so").exists());
-        assert!(!excluded_dir.join("liblwjgl64.so").exists());
+        assert!(!excluded_dir.join(lwjgl3_file).exists());
+        assert!(!excluded_dir.join(lwjgl2_file).exists());
         assert_eq!(
-            std::fs::read(excluded_dir.join("libjinput-linux64.so"))
+            std::fs::read(excluded_dir.join(jinput_file))
                 .expect("jinput native should still be extracted"),
-            b"JINPUT_SO"
+            b"JINPUT_NATIVE"
         );
 
         // Including LWJGL extracts all three native libraries
@@ -1632,17 +1708,16 @@ mod tests {
             .expect("extract_natives(exclude_lwjgl=false) should succeed");
 
         assert_eq!(
-            std::fs::read(included_dir.join("liblwjgl.so")).expect("liblwjgl.so should exist"),
-            b"LWJGL3_SO"
+            std::fs::read(included_dir.join(lwjgl3_file)).expect("lwjgl3 native should exist"),
+            b"LWJGL3_NATIVE"
         );
         assert_eq!(
-            std::fs::read(included_dir.join("liblwjgl64.so")).expect("liblwjgl64.so should exist"),
-            b"LWJGL2_SO"
+            std::fs::read(included_dir.join(lwjgl2_file)).expect("lwjgl2 native should exist"),
+            b"LWJGL2_NATIVE"
         );
         assert_eq!(
-            std::fs::read(included_dir.join("libjinput-linux64.so"))
-                .expect("libjinput-linux64.so should exist"),
-            b"JINPUT_SO"
+            std::fs::read(included_dir.join(jinput_file)).expect("jinput native should exist"),
+            b"JINPUT_NATIVE"
         );
     }
 
@@ -1971,7 +2046,7 @@ mod tests {
         )]);
         assert_eq!(no_freetype.vulnerable_freetype_version(), None);
 
-        // Non-Linux lwjgl-freetype should be ignored
+        // Non-current-OS lwjgl-freetype should be ignored
         let windows_freetype = make_test_metadata(vec![Library {
             name: "org.lwjgl:lwjgl-freetype:3.3.3:natives-windows".to_string(),
             downloads: Some(LibraryDownloads {
@@ -1992,6 +2067,7 @@ mod tests {
                 os: Some(OsRule {
                     name: Some("windows".to_string()),
                     arch: None,
+                    version: None,
                 }),
                 features: None,
             }]),

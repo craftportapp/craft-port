@@ -36,7 +36,7 @@ pub fn apply_java_native_patch(
     java: &JavaInstallation,
 ) -> Result<()> {
     if let Some(arch) = java.info.arch {
-        if let Some(table) = NativePatchTable::for_arch(arch)? {
+        if let Some(table) = NativePatchTable::for_current_platform(arch)? {
             info!(
                 "Applying native library patch for {}",
                 arch.current_platform_id()

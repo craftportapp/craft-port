@@ -2207,6 +2207,7 @@ mod tests {
                 os: Some(OsRule {
                     name: Some("windows".to_string()),
                     arch: None,
+                    version: None,
                 }),
                 features: None,
             }]),
