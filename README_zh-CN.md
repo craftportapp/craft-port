@@ -108,6 +108,10 @@ sudo apt install ./craft-port_*.deb
 
 暂未提供预编译包，请[从源码构建](#从源码构建)。
 
+### macOS（实验性支持）
+
+暂未提供预编译包，请[从源码构建](#从源码构建)。测试环境与已知的 GTK4 上游问题请参阅 [macOS 支持现状与已知问题](docs/macos_zh-CN.md)。
+
 ## 从源码构建
 
 ### 1. 安装系统依赖
@@ -134,6 +138,12 @@ sudo dnf install -y gcc pkg-config gtk4-devel libadwaita-devel glib2-devel opens
 ```bash
 sudo apt-get update
 sudo apt-get install -y build-essential pkg-config libgtk-4-dev libadwaita-1-dev libssl-dev libxml2-utils
+```
+
+**macOS（Homebrew）：**
+
+```bash
+brew install pkgconf gtk4 libadwaita adwaita-icon-theme
 ```
 
 ### 2. 编译与运行
