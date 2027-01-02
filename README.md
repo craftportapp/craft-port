@@ -140,7 +140,7 @@ sudo apt-get update
 sudo apt-get install -y build-essential pkg-config libgtk-4-dev libadwaita-1-dev libssl-dev libxml2-utils
 ```
 
-**macOS（Homebrew）：**
+**macOS (Homebrew):**
 
 ```bash
 brew install pkgconf gtk4 libadwaita adwaita-icon-theme

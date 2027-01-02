@@ -288,9 +288,13 @@ impl VersionMetadata {
 
     /// Return all libraries that are enabled.
     pub fn active_libraries(&self) -> Vec<&Library> {
+        self.active_libraries_for(Os::current(), Arch::current())
+    }
+
+    pub fn active_libraries_for(&self, os: Os, arch: Option<Arch>) -> Vec<&Library> {
         self.libraries
             .iter()
-            .filter(|lib| lib.is_allowed())
+            .filter(|lib| lib.is_allowed_for(os, arch))
             .collect()
     }
 
@@ -399,11 +403,59 @@ impl VersionMetadata {
     }
 
     pub fn native_archives(&self, libraries_dir: &Path) -> Vec<NativeArchive> {
+        self.native_archives_for(libraries_dir, Os::current(), Arch::current())
+    }
+
+    fn filter_macos_native_archives(candidates: &mut Vec<NativeArchive>, target_arch: Arch) {
+        let classifier_arch = |name: &str| -> Option<(String, Option<Arch>)> {
+            let coord = MavenCoordinate::parse(name)?;
+            let arch = coord.classifier.and_then(|cls| {
+                ["natives-macos-", "natives-osx-"]
+                    .iter()
+                    .find_map(|prefix| cls.strip_prefix(prefix))
+                    .and_then(Arch::from_mojang_arch)
+            });
+            Some((coord.group_artifact(), arch))
+        };
+
+        // Drop archives explicitly targeting a different architecture.
+        candidates.retain(|archive| {
+            classifier_arch(&archive.name)
+                .and_then(|(_, arch)| arch)
+                .is_none_or(|arch| arch == target_arch)
+        });
+
+        // On ARM64, prefer explicit `-arm64` archives over arch-less ones for the same library,
+        // while keeping universal macOS archives (e.g. `com.mojang:jtracy:...:natives-macos`).
+        if target_arch == Arch::Aarch64 {
+            let arm64_libs: HashSet<String> = candidates
+                .iter()
+                .filter_map(|archive| {
+                    let (ga, arch) = classifier_arch(&archive.name)?;
+                    (arch == Some(Arch::Aarch64)).then_some(ga)
+                })
+                .collect();
+
+            candidates.retain(|archive| {
+                let Some((ga, arch)) = classifier_arch(&archive.name) else {
+                    return true;
+                };
+                arch.is_some() || !arm64_libs.contains(&ga)
+            });
+        }
+    }
+
+    pub fn native_archives_for(
+        &self,
+        libraries_dir: &Path,
+        os: Os,
+        arch: Option<Arch>,
+    ) -> Vec<NativeArchive> {
         // Collect all items first, then remove old versions at the end
         let mut candidates = Vec::new();
         let mut seen_paths = HashSet::new();
 
-        for lib in self.active_libraries() {
+        for lib in self.active_libraries_for(os, arch) {
             let Some(downloads) = &lib.downloads else {
                 continue;
             };
@@ -416,7 +468,7 @@ impl VersionMetadata {
             };
 
             if let (Some(natives), Some(classifiers)) = (&lib.natives, &downloads.classifiers)
-                && let Some(classifier_key) = natives.get(Os::current().mojang_name())
+                && let Some(classifier_key) = natives.get(os.mojang_name())
                 && let Some(native_artifact) = classifiers.get(classifier_key)
                 && let Some(rel_path) = &native_artifact.path
             {
@@ -430,7 +482,7 @@ impl VersionMetadata {
                 }
             }
 
-            if lib.is_modern_native()
+            if lib.is_modern_native_for(os)
                 && let Some(artifact) = &downloads.artifact
                 && let Some(rel_path) = lib.artifact_relative_path(artifact)
             {
@@ -456,6 +508,13 @@ impl VersionMetadata {
                     }
                 }
             }
+        }
+
+        // Classic Mojang "why not all?" philosophy: specifies OS without arch, ships everything like bandwidth is free, and lets LWJGL sort it out.
+        if os.is_macos()
+            && let Some(target_arch) = arch
+        {
+            Self::filter_macos_native_archives(&mut candidates, target_arch);
         }
 
         // Filter out older or duplicate versions
@@ -661,7 +720,7 @@ impl VersionMetadata {
 mod tests {
     use super::*;
     use crate::rule::{OsRule, RuleAction};
-    use crate::test_util::{create_test_zip, make_modern_linux_native, make_test_metadata};
+    use crate::test_util::{create_test_zip, make_modern_native, make_test_metadata};
 
     #[test]
     fn test_string_or_vec_to_vec() {
@@ -1380,6 +1439,133 @@ mod tests {
     }
 
     #[test]
+    fn test_native_archives_for_macos_arch_filtering() {
+        let libraries_dir = Path::new("/mock/libraries");
+        let osx_rule = || {
+            Some(vec![Rule {
+                action: RuleAction::Allow,
+                os: Some(OsRule {
+                    name: Some("osx".to_string()),
+                    arch: None,
+                    version: None,
+                }),
+                features: None,
+            }])
+        };
+        let make_osx_modern = |name: &str, path: &str| {
+            let mut lib = make_modern_native(name, path);
+            lib.rules = osx_rule();
+            lib
+        };
+
+        let lwjgl_x64 = make_osx_modern(
+            "org.lwjgl:lwjgl:3.3.3:natives-macos",
+            "org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-macos.jar",
+        );
+        let lwjgl_arm64 = make_osx_modern(
+            "org.lwjgl:lwjgl:3.3.3:natives-macos-arm64",
+            "org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-macos-arm64.jar",
+        );
+        let glfw_patch = make_osx_modern(
+            "org.lwjgl:lwjgl-glfw:3.3.1:natives-macos-patch",
+            "org/lwjgl/lwjgl-glfw/3.3.1/lwjgl-glfw-3.3.1-natives-macos-patch.jar",
+        );
+        let glfw_arm64 = make_osx_modern(
+            "org.lwjgl:lwjgl-glfw:3.3.1:natives-macos-arm64",
+            "org/lwjgl/lwjgl-glfw/3.3.1/lwjgl-glfw-3.3.1-natives-macos-arm64.jar",
+        );
+        let jtracy_universal = make_osx_modern(
+            "com.mojang:jtracy:1.14.38:natives-macos",
+            "com/mojang/jtracy/1.14.38/jtracy-1.14.38-natives-macos.jar",
+        );
+        let jinput_legacy = Library {
+            name: "net.java.jinput:jinput-platform:2.0.5".to_string(),
+            downloads: Some(LibraryDownloads {
+                artifact: None,
+                classifiers: Some(HashMap::from([(
+                    "natives-osx".to_string(),
+                    LibraryArtifact {
+                        path: Some(
+                            "net/java/jinput/jinput-platform/2.0.5/jinput-platform-2.0.5-natives-osx.jar"
+                                .to_string(),
+                        ),
+                        sha1: "sha_jinput".to_string(),
+                        size: 100,
+                        url: "https://example.com/jinput.jar".to_string(),
+                    },
+                )])),
+            }),
+            natives: Some(HashMap::from([(
+                "osx".to_string(),
+                "natives-osx".to_string(),
+            )])),
+            rules: osx_rule(),
+            extract: None,
+            url: None,
+            sha1: None,
+            size: None,
+        };
+
+        let metadata = make_test_metadata(vec![
+            lwjgl_x64,
+            lwjgl_arm64,
+            glfw_patch,
+            glfw_arm64,
+            jtracy_universal,
+            jinput_legacy,
+        ]);
+
+        let names = |os: Os, arch: Option<Arch>| -> Vec<String> {
+            metadata
+                .native_archives_for(libraries_dir, os, arch)
+                .into_iter()
+                .map(|a| a.name)
+                .collect()
+        };
+
+        // macOS x64 drops explicit arm64 archives and keeps x64/patch/universal/legacy entries.
+        assert_eq!(
+            names(Os::Macos, Some(Arch::X64)),
+            vec![
+                "org.lwjgl:lwjgl:3.3.3:natives-macos",
+                "org.lwjgl:lwjgl-glfw:3.3.1:natives-macos-patch",
+                "com.mojang:jtracy:1.14.38:natives-macos",
+                "net.java.jinput:jinput-platform:2.0.5:natives-osx",
+            ]
+        );
+
+        // macOS arm64 keeps explicit arm64 archives and drops arch-less siblings of the same
+        // library, while keeping universal macOS archives without an arm64 sibling and legacy osx.
+        assert_eq!(
+            names(Os::Macos, Some(Arch::Aarch64)),
+            vec![
+                "org.lwjgl:lwjgl:3.3.3:natives-macos-arm64",
+                "org.lwjgl:lwjgl-glfw:3.3.1:natives-macos-arm64",
+                "com.mojang:jtracy:1.14.38:natives-macos",
+                "net.java.jinput:jinput-platform:2.0.5:natives-osx",
+            ]
+        );
+
+        // Unknown architecture does not apply macOS architecture filtering.
+        assert_eq!(names(Os::Macos, None).len(), 6);
+
+        // Linux path is unaffected by macOS architecture filtering (e.g. patched arm64 on x64).
+        let linux_arm64_meta = make_test_metadata(vec![make_modern_native(
+            "org.lwjgl:lwjgl:3.3.3:natives-linux-arm64",
+            "org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-linux-arm64.jar",
+        )]);
+        let linux_names: Vec<String> = linux_arm64_meta
+            .native_archives_for(libraries_dir, Os::Linux, Some(Arch::X64))
+            .into_iter()
+            .map(|a| a.name)
+            .collect();
+        assert_eq!(
+            linux_names,
+            vec!["org.lwjgl:lwjgl:3.3.3:natives-linux-arm64"]
+        );
+    }
+
+    #[test]
     fn test_classpath_entries() {
         let libraries_dir = Path::new("/mock/libraries");
         let versions_dir = Path::new("/mock/versions");
@@ -1509,7 +1695,7 @@ mod tests {
         // Create a mock native jar
         create_test_zip(&jar_path, &[(native_file, b"NATIVE_CONTENT")]);
 
-        let lib_native = make_modern_linux_native(
+        let lib_native = make_modern_native(
             &format!("org.lwjgl:lwjgl:3.3.3:{modern_classifier}"),
             &rel_jar_path,
         );
@@ -1971,7 +2157,7 @@ mod tests {
             size: None,
         };
 
-        let freetype_old = make_modern_linux_native(
+        let freetype_old = make_modern_native(
             &format!("org.lwjgl:lwjgl-freetype:3.3.3:{modern_classifier}"),
             &format!("org/lwjgl/lwjgl-freetype/3.3.3/lwjgl-freetype-3.3.3-{modern_classifier}.jar"),
         );
@@ -1980,10 +2166,9 @@ mod tests {
         let freetype_patched_rel = format!(
             "org/lwjgl/lwjgl-freetype/3.3.3-mojang-2.15.0/lwjgl-freetype-3.3.3-mojang-2.15.0-{modern_classifier}.jar"
         );
-        let freetype_patched =
-            make_modern_linux_native(&freetype_patched_name, &freetype_patched_rel);
+        let freetype_patched = make_modern_native(&freetype_patched_name, &freetype_patched_rel);
         // Same latest version with a distinct path should still be deduplicated by key
-        let freetype_patched_alt_path = make_modern_linux_native(
+        let freetype_patched_alt_path = make_modern_native(
             &freetype_patched_name,
             &format!("alt/lwjgl-freetype-3.3.3-mojang-2.15.0-{modern_classifier}.jar"),
         );
@@ -2030,7 +2215,7 @@ mod tests {
     fn test_vulnerable_freetype_version() {
         let modern_classifier = format!("natives-{}", Os::current().as_str());
         let check = |version: &str| -> Option<String> {
-            let lib = make_modern_linux_native(
+            let lib = make_modern_native(
                 &format!("org.lwjgl:lwjgl-freetype:{version}:{modern_classifier}"),
                 &format!(
                     "org/lwjgl/lwjgl-freetype/{version}/lwjgl-freetype-{version}-{modern_classifier}.jar"
@@ -2055,7 +2240,7 @@ mod tests {
         assert_eq!(check("3.3.3-mojang-2.15.1"), None);
 
         // Metadata without lwjgl-freetype
-        let no_freetype = make_test_metadata(vec![make_modern_linux_native(
+        let no_freetype = make_test_metadata(vec![make_modern_native(
             &format!("org.lwjgl:lwjgl:3.3.3:{modern_classifier}"),
             &format!("org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-{modern_classifier}.jar"),
         )]);
@@ -2095,13 +2280,13 @@ mod tests {
 
         // Deduplication selects patched version when both unpatched and patched exist
         let mixed = make_test_metadata(vec![
-            make_modern_linux_native(
+            make_modern_native(
                 &format!("org.lwjgl:lwjgl-freetype:3.3.3:{modern_classifier}"),
                 &format!(
                     "org/lwjgl/lwjgl-freetype/3.3.3/lwjgl-freetype-3.3.3-{modern_classifier}.jar"
                 ),
             ),
-            make_modern_linux_native(
+            make_modern_native(
                 &format!("org.lwjgl:lwjgl-freetype:3.3.3-mojang-2.15.0:{modern_classifier}"),
                 &format!(
                     "org/lwjgl/lwjgl-freetype/3.3.3-mojang-2.15.0/lwjgl-freetype-3.3.3-mojang-2.15.0-{modern_classifier}.jar"
@@ -2184,7 +2369,7 @@ java = "remove"
             rules: None,
             extract: None,
         };
-        let vuln_freetype = make_modern_linux_native(
+        let vuln_freetype = make_modern_native(
             "org.lwjgl:lwjgl-freetype:3.3.3:natives-linux",
             "org/lwjgl/lwjgl-freetype/3.3.3/lwjgl-freetype-3.3.3-natives-linux.jar",
         );
@@ -2339,7 +2524,7 @@ native = "lwjgl-333-arm64"
         // 3. Same-version native-only replacement (3.3.3 -> 3.3.3) does NOT inject the flag.
         let mut same_version = make_test_metadata(vec![
             make_lwjgl_java("3.3.3"),
-            make_modern_linux_native(
+            make_modern_native(
                 "org.lwjgl:lwjgl:3.3.3:natives-linux",
                 "org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-linux.jar",
             ),

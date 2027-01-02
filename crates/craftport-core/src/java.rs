@@ -858,6 +858,44 @@ Property settings:
     }
 
     #[test]
+    fn test_probe_java_strips_inherited_jvm_option_env_vars() {
+        use craftport_common::fs::TempDirGuard;
+        use craftport_common::test_util::TempEnv;
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = TempDirGuard::create_in_temp("java_probe_strip_env").expect("create temp dir");
+        let mock_java = temp.path().join("java");
+        fs::write(
+            &mock_java,
+            b"#!/bin/sh\nif [ -n \"$_JAVA_OPTIONS$JAVA_TOOL_OPTIONS$JDK_JAVA_OPTIONS$IBM_JAVA_OPTIONS$OPENJ9_JAVA_OPTIONS\" ]; then\n  echo 'Unrecognized VM option' >&2\n  exit 1\nfi\necho 'java.version = 21.0.5'\necho 'java.specification.version = 21'\necho 'java.vendor = Eclipse Adoptium'\necho 'sun.arch.data.model = 64'\necho 'os.arch = x86_64'\n",
+        )
+        .expect("write mock java script");
+        fs::set_permissions(&mock_java, fs::Permissions::from_mode(0o755))
+            .expect("set executable permission");
+
+        let mut env = TempEnv::lock_blocking();
+        for var in [
+            "_JAVA_OPTIONS",
+            "JAVA_TOOL_OPTIONS",
+            "JDK_JAVA_OPTIONS",
+            "IBM_JAVA_OPTIONS",
+            "OPENJ9_JAVA_OPTIONS",
+        ] {
+            env.set(var, "-XX:+BrokenFlag");
+        }
+
+        let probed = probe_java_with_source(&mock_java, JavaSource::Imported)
+            .expect("probe should succeed after stripping JVM option env vars");
+        assert_eq!(probed.path, mock_java);
+        assert_eq!(probed.info.version, "21.0.5");
+        assert_eq!(probed.info.major_version, 21);
+        assert_eq!(probed.info.vendor.as_deref(), Some("Eclipse Adoptium"));
+        assert!(probed.info.is_64bit);
+        assert_eq!(probed.info.arch, Some(Arch::X64));
+        assert_eq!(probed.source, JavaSource::Imported);
+    }
+
+    #[test]
     fn test_managed_java_root_dir_valid_and_invalid_paths() {
         use craftport_common::fs::TempDirGuard;
         use std::os::unix::fs::symlink;

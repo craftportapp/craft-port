@@ -59,7 +59,7 @@ pub fn make_test_metadata(libraries: Vec<Library>) -> VersionMetadata {
     }
 }
 
-pub fn make_modern_linux_native(name: &str, path: &str) -> Library {
+pub fn make_modern_native(name: &str, path: &str) -> Library {
     Library {
         name: name.to_string(),
         downloads: Some(LibraryDownloads {

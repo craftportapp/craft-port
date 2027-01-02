@@ -181,9 +181,7 @@ mod tests {
     use craftport_common::language::Language;
     use craftport_common::platform::Os;
     use craftport_common::test_util::test_http_client;
-    use craftport_minecraft::test_util::{
-        create_test_zip, make_modern_linux_native, make_test_metadata,
-    };
+    use craftport_minecraft::test_util::{create_test_zip, make_modern_native, make_test_metadata};
     use craftport_minecraft::{AssetObject, Library};
     use std::collections::HashMap;
     use std::fs;
@@ -267,7 +265,7 @@ mod tests {
 
     #[test]
     fn test_apply_java_native_patch_none_and_aarch64() {
-        let lwjgl_lib = make_modern_linux_native(
+        let lwjgl_lib = make_modern_native(
             "org.lwjgl:lwjgl:3.3.1:natives-linux",
             "org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1-natives-linux.jar",
         );
@@ -401,7 +399,7 @@ mod tests {
         .expect("create native library parent dir");
         create_test_zip(&native_jar_path, &[(native_file, b"dummy native")]);
 
-        let vulnerable_meta = test_metadata(vec![make_modern_linux_native(
+        let vulnerable_meta = test_metadata(vec![make_modern_native(
             &format!("org.lwjgl:lwjgl-freetype:3.3.3:{native_classifier}"),
             &native_rel_path,
         )]);
