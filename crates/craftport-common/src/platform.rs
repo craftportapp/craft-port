@@ -63,6 +63,25 @@ pub fn is_wayland_session() -> bool {
     }
 }
 
+pub fn session_type() -> String {
+    #[cfg(target_os = "linux")]
+    {
+        linux::session_type()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if std::env::var("GDK_BACKEND").is_ok_and(|v| v.eq_ignore_ascii_case("x11")) {
+            "x11".to_string()
+        } else {
+            "quartz".to_string()
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        "unknown".to_string()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Os {
     Linux,
@@ -210,5 +229,24 @@ mod tests {
         env.set("WAYLAND_DISPLAY", "wayland-0");
         env.set("XDG_SESSION_TYPE", "wayland");
         assert!(!is_wayland_session());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn test_session_type_macos_detection() {
+        use crate::test_util::TempEnv;
+
+        let mut env = TempEnv::lock_blocking();
+        env.remove("GDK_BACKEND");
+        assert_eq!(session_type(), "quartz");
+
+        env.set("GDK_BACKEND", "macos");
+        assert_eq!(session_type(), "quartz");
+
+        env.set("GDK_BACKEND", "x11");
+        assert_eq!(session_type(), "x11");
+
+        env.set("GDK_BACKEND", "X11");
+        assert_eq!(session_type(), "x11");
     }
 }

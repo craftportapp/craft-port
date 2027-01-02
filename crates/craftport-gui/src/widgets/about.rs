@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use adw::prelude::*;
-use craftport_common::platform::{Libc, is_flatpak};
+use craftport_common::platform::{Libc, is_flatpak, session_type};
 use craftport_core::{LauncherDirs, system::memory_info};
 use relm4::adw;
 
@@ -72,10 +72,6 @@ pub fn show_about_dialog(parent: &impl IsA<gtk::Widget>, dirs: &LauncherDirs) {
 }
 
 fn build_debug_info(dirs: &LauncherDirs) -> String {
-    let session = std::env::var("XDG_SESSION_TYPE")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "unknown".to_string());
     let total_mem_mb = memory_info().total / (1024 * 1024);
 
     format!(
@@ -93,7 +89,7 @@ fn build_debug_info(dirs: &LauncherDirs) -> String {
         std::env::consts::ARCH,
         Libc::current().as_str(),
         is_flatpak(),
-        session,
+        session_type(),
         gtk::major_version(),
         gtk::minor_version(),
         gtk::micro_version(),

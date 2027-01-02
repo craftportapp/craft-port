@@ -83,6 +83,13 @@ pub(super) fn is_wayland_session() -> bool {
         || std::env::var("XDG_SESSION_TYPE").is_ok_and(|s| s.eq_ignore_ascii_case("wayland"))
 }
 
+pub(super) fn session_type() -> String {
+    std::env::var("XDG_SESSION_TYPE")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "unknown".to_string())
+}
+
 impl Libc {
     /// Detects the libc required by an ELF executable from its `PT_INTERP` header.
     pub fn from_elf(path: &Path) -> Option<Self> {
@@ -250,5 +257,23 @@ mod tests {
         env.set("XDG_SESSION_TYPE", "x11");
         env.set("WAYLAND_DISPLAY", "wayland-0");
         assert!(is_wayland_session());
+    }
+
+    #[test]
+    fn test_session_type_env_detection() {
+        use crate::test_util::TempEnv;
+
+        let mut env = TempEnv::lock_blocking();
+        env.remove("XDG_SESSION_TYPE");
+        assert_eq!(session_type(), "unknown");
+
+        env.set("XDG_SESSION_TYPE", "");
+        assert_eq!(session_type(), "unknown");
+
+        env.set("XDG_SESSION_TYPE", "wayland");
+        assert_eq!(session_type(), "wayland");
+
+        env.set("XDG_SESSION_TYPE", "x11");
+        assert_eq!(session_type(), "x11");
     }
 }
