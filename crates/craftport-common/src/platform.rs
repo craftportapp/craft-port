@@ -52,6 +52,17 @@ pub fn is_flatpak() -> bool {
     }
 }
 
+pub fn is_wayland_session() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        linux::is_wayland_session()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Os {
     Linux,
@@ -188,5 +199,16 @@ mod tests {
                 "unexpected macOS native lib: {invalid_macos}"
             );
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn test_is_wayland_session_false_on_macos() {
+        use crate::test_util::TempEnv;
+
+        let mut env = TempEnv::lock_blocking();
+        env.set("WAYLAND_DISPLAY", "wayland-0");
+        env.set("XDG_SESSION_TYPE", "wayland");
+        assert!(!is_wayland_session());
     }
 }

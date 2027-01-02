@@ -59,6 +59,9 @@ impl JavaProvider {
                 Arch::Aarch64,
                 Libc::Musl,
             ) => false,
+            (JavaProvider::Temurin, ManagedJavaVersion::Java8, Arch::Aarch64, Libc::LibSystem) => {
+                false
+            }
             _ => true,
         }
     }
@@ -315,6 +318,31 @@ pub async fn fetch_package(
     }
 }
 
+fn resolve_runtime_home(src_dir: PathBuf) -> PathBuf {
+    let top_java = src_dir.join("bin").join("java");
+    if top_java.is_file() {
+        // Unwrap macOS bundle symlinks (e.g., Zulu's `bin -> zulu-21.jre/Contents/Home/bin`)
+        // so the installed `bin/java` stays canonical at `<target_dir>/bin/java`.
+        if let (Ok(canon_src), Ok(canon_java)) =
+            (fs::canonicalize(&src_dir), fs::canonicalize(&top_java))
+            && let Some(home) = canon_java.parent().and_then(Path::parent)
+            && home.starts_with(&canon_src)
+            && home.ends_with(Path::new("Contents/Home"))
+        {
+            return home.to_path_buf();
+        }
+        return src_dir;
+    }
+
+    // Direct macOS bundle layout (e.g., Adoptium Temurin's `<top>/Contents/Home/bin/java`).
+    let macos_home = src_dir.join("Contents").join("Home");
+    if macos_home.join("bin").join("java").is_file() {
+        return macos_home;
+    }
+
+    src_dir
+}
+
 pub fn extract_java(archive_path: &Path, target_dir: &Path) -> Result<PathBuf> {
     let parent = target_dir
         .parent()
@@ -404,11 +432,13 @@ pub fn extract_java(archive_path: &Path, target_dir: &Path) -> Result<PathBuf> {
         .filter_map(|e| e.ok().map(|entry| entry.path()))
         .collect();
 
-    let src_dir = if top_entries.len() == 1 && top_entries[0].is_dir() {
+    let mut src_dir = if top_entries.len() == 1 && top_entries[0].is_dir() {
         top_entries.swap_remove(0)
     } else {
         guard.path().to_path_buf()
     };
+
+    src_dir = resolve_runtime_home(src_dir);
 
     // Verify the Java binary after extraction.
     let java_bin = src_dir.join("bin").join("java");
@@ -533,7 +563,7 @@ mod tests {
     fn test_java_provider_is_compatible_for_unsupported_arch() {
         for provider in JavaProvider::ALL {
             for version in ManagedJavaVersion::ALL {
-                for libc in [Libc::Glibc, Libc::Musl] {
+                for libc in [Libc::Glibc, Libc::Musl, Libc::LibSystem] {
                     assert!(
                         !provider.is_compatible_for(version, None, libc),
                         "expected {provider:?} {version:?} on {libc:?} without arch to be incompatible"
@@ -567,10 +597,32 @@ mod tests {
             Libc::Musl,
         ));
 
-        // Temurin supports all managed LTS versions on x64 (glibc/musl) and aarch64 glibc.
+        // Temurin does not provide Java 8 for macOS aarch64, but provides Java 17/21/25.
+        assert!(!JavaProvider::Temurin.is_compatible_for(
+            ManagedJavaVersion::Java8,
+            Some(Arch::Aarch64),
+            Libc::LibSystem,
+        ));
+        for version in [
+            ManagedJavaVersion::Java17,
+            ManagedJavaVersion::Java21,
+            ManagedJavaVersion::Java25,
+        ] {
+            assert!(
+                JavaProvider::Temurin.is_compatible_for(
+                    version,
+                    Some(Arch::Aarch64),
+                    Libc::LibSystem
+                ),
+                "expected Temurin {version:?} on macOS aarch64 to be compatible"
+            );
+        }
+
+        // Temurin supports all managed LTS versions on x64 (glibc/musl/macOS) and aarch64 glibc.
         for (arch, libc) in [
             (Arch::X64, Libc::Glibc),
             (Arch::X64, Libc::Musl),
+            (Arch::X64, Libc::LibSystem),
             (Arch::Aarch64, Libc::Glibc),
         ] {
             for version in ManagedJavaVersion::ALL {
@@ -583,7 +635,7 @@ mod tests {
 
         // Zulu supports all managed LTS versions across supported architectures and libcs.
         for arch in [Arch::X64, Arch::Aarch64] {
-            for libc in [Libc::Glibc, Libc::Musl] {
+            for libc in [Libc::Glibc, Libc::Musl, Libc::LibSystem] {
                 for version in ManagedJavaVersion::ALL {
                     assert!(
                         JavaProvider::Zulu.is_compatible_for(version, Some(arch), libc),
@@ -726,6 +778,91 @@ mod tests {
             .permissions()
             .mode();
         assert_ne!(mode & 0o111, 0, "expected executable bit to be preserved");
+    }
+
+    #[test]
+    fn test_extract_java_macos_temurin_bundle_unwraps_contents_home() {
+        let temp = TempDirGuard::create_in_temp("extract_macos_temurin").expect("create temp dir");
+        let archive = temp.path().join("temurin-mac.tar.gz");
+        let runtimes_dir = temp.path().join("runtimes");
+        let target_dir = runtimes_dir.join("temurin").join("21");
+
+        create_tar_gz(&archive, |builder| {
+            append_file(
+                builder,
+                "jdk-21.0.13+2-jre/Contents/Info.plist",
+                b"<plist/>",
+                0o644,
+            );
+            append_file(
+                builder,
+                "jdk-21.0.13+2-jre/Contents/Home/bin/java",
+                b"#!/bin/sh\n",
+                0o755,
+            );
+            append_file(
+                builder,
+                "jdk-21.0.13+2-jre/Contents/Home/release",
+                b"JAVA_VERSION=\"21.0.13\"\n",
+                0o644,
+            );
+        });
+
+        let java_bin = extract_java(&archive, &target_dir).expect("extract temurin bundle");
+        assert_eq!(java_bin, target_dir.join("bin").join("java"));
+        assert!(java_bin.is_file());
+        assert!(target_dir.join("release").is_file());
+        assert!(!target_dir.join("Contents").exists());
+        assert_eq!(
+            crate::java::managed_java_root_dir(&java_bin, &runtimes_dir),
+            Some(fs::canonicalize(&target_dir).expect("canonicalize target_dir"))
+        );
+    }
+
+    #[test]
+    fn test_extract_java_macos_zulu_symlink_bundle_unwraps_canonical_home() {
+        let temp = TempDirGuard::create_in_temp("extract_macos_zulu").expect("create temp dir");
+        let archive = temp.path().join("zulu-mac.tar.gz");
+        let runtimes_dir = temp.path().join("runtimes");
+        let target_dir = runtimes_dir.join("zulu").join("21");
+
+        create_tar_gz(&archive, |builder| {
+            append_file(
+                builder,
+                "zulu21.54-macosx_aarch64/zulu-21.jre/Contents/Home/bin/java",
+                b"#!/bin/sh\n",
+                0o755,
+            );
+            append_file(
+                builder,
+                "zulu21.54-macosx_aarch64/zulu-21.jre/Contents/Home/release",
+                b"JAVA_VERSION=\"21.0.13\"\n",
+                0o644,
+            );
+            append_link(
+                builder,
+                EntryType::Symlink,
+                "zulu21.54-macosx_aarch64/bin",
+                "zulu-21.jre/Contents/Home/bin",
+            );
+        });
+
+        let java_bin = extract_java(&archive, &target_dir).expect("extract zulu bundle");
+        assert_eq!(java_bin, target_dir.join("bin").join("java"));
+        assert!(java_bin.is_file());
+        assert!(
+            !fs::symlink_metadata(target_dir.join("bin"))
+                .expect("bin metadata")
+                .file_type()
+                .is_symlink(),
+            "expected unwrapped real bin directory instead of symlink"
+        );
+        assert!(target_dir.join("release").is_file());
+        assert!(!target_dir.join("zulu-21.jre").exists());
+        assert_eq!(
+            crate::java::managed_java_root_dir(&java_bin, &runtimes_dir),
+            Some(fs::canonicalize(&target_dir).expect("canonicalize target_dir"))
+        );
     }
 
     #[test]

@@ -14,7 +14,7 @@ use std::{
 use craftport_auth::{Account, AccountType};
 use craftport_common::{
     lwjgl::{LwjglMajor, detect_lwjgl_major},
-    platform::{Libc, is_flatpak},
+    platform::{Libc, Os, is_flatpak, is_wayland_session},
     string::normalize_wrapper_command,
 };
 use craftport_minecraft::{VersionMetadata, VersionType};
@@ -30,11 +30,6 @@ use crate::{
 
 const LAUNCHER_NAME: &str = "Craft Port";
 const LAUNCHER_VERSION: &str = env!("CARGO_PKG_VERSION");
-
-fn is_wayland_session() -> bool {
-    std::env::var_os("WAYLAND_DISPLAY").is_some()
-        || std::env::var("XDG_SESSION_TYPE").is_ok_and(|s| s.eq_ignore_ascii_case("wayland"))
-}
 
 pub struct GameProcess {
     pub id: Option<u32>,
@@ -105,7 +100,7 @@ impl LaunchCommand {
         instance: &Instance,
         global_config: &LauncherConfig,
     ) -> bool {
-        if is_flatpak() {
+        if !Os::current().is_linux() || is_flatpak() {
             return false;
         }
         if instance.config.custom_settings {
@@ -458,6 +453,10 @@ impl LaunchCommand {
         // User-defined JVM arguments.
         jvm_args.extend(instance.config.extra_jvm_args.iter().cloned());
 
+        if Os::current().is_macos() && !jvm_args.iter().any(|arg| arg == "-XstartOnFirstThread") {
+            jvm_args.push("-XstartOnFirstThread".to_string());
+        }
+
         if let Some(lib_path) = instance
             .config
             .custom_lwjgl_library_path
@@ -522,7 +521,7 @@ impl LaunchCommand {
 
         let is_wayland = is_wayland_session();
 
-        let mut env_vars = if use_discrete_gpu {
+        let mut env_vars = if Os::current().is_linux() && use_discrete_gpu {
             Self::resolve_env_vars(
                 instance,
                 global_config,
@@ -2001,7 +2000,7 @@ mod tests {
             use_system_native_libs: false,
             ..Default::default()
         };
-        let expected = |enabled: bool| !is_flatpak() && enabled;
+        let expected = |enabled: bool| Os::current().is_linux() && !is_flatpak() && enabled;
 
         // 1. Default global false with custom_settings = false
         assert_eq!(
@@ -2837,5 +2836,40 @@ mod tests {
             required_java_major(&mock_version_metadata("2.0", false, Some(29))),
             29
         );
+    }
+
+    #[test]
+    fn test_build_macos_start_on_first_thread_handling() {
+        let dirs = mock_dirs();
+        let mut instance = mock_instance("macos_thread_inst");
+        let global = LauncherConfig {
+            auto_memory: false,
+            ..Default::default()
+        };
+        let account = Account::new_offline("Steve").expect("failed to create account");
+        let java = mock_java("/mock/java/bin/java", 21);
+        let metadata = mock_version_metadata("1.21.4", false, Some(21));
+
+        // 1. Metadata without `-XstartOnFirstThread` injects it only on macOS.
+        let cmd = LaunchCommand::build(&instance, &global, &dirs, &metadata, &account, "0", &java)
+            .expect("build should succeed");
+        let count_without = cmd
+            .jvm_args
+            .iter()
+            .filter(|arg| arg.as_str() == "-XstartOnFirstThread")
+            .count();
+        assert_eq!(count_without, usize::from(Os::current().is_macos()));
+
+        // 2. When already present in extra_jvm_args, never duplicates `-XstartOnFirstThread`.
+        instance.config.extra_jvm_args = vec!["-XstartOnFirstThread".to_string()];
+        let cmd_existing =
+            LaunchCommand::build(&instance, &global, &dirs, &metadata, &account, "0", &java)
+                .expect("build with existing flag should succeed");
+        let count_existing = cmd_existing
+            .jvm_args
+            .iter()
+            .filter(|arg| arg.as_str() == "-XstartOnFirstThread")
+            .count();
+        assert_eq!(count_existing, 1);
     }
 }

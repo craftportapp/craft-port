@@ -10,7 +10,7 @@ use std::{
     process::Command,
 };
 
-use craftport_common::{arch::Arch, fs::host_path};
+use craftport_common::{arch::Arch, fs::host_path, platform::Os};
 use serde::{Deserialize, Serialize};
 use tracing::debug;
 
@@ -225,6 +225,20 @@ fn try_add(
     probe_java_with_source(&path, source).ok()
 }
 
+fn resolve_java_bin_in_dir(dir: &Path) -> PathBuf {
+    let standard = dir.join("bin").join("java");
+    if standard.is_file() {
+        return standard;
+    }
+
+    let macos_bundle = dir.join("Contents").join("Home").join("bin").join("java");
+    if macos_bundle.is_file() {
+        return macos_bundle;
+    }
+
+    standard
+}
+
 fn java_from_dir(
     seen: &mut HashSet<PathBuf>,
     dir: &Path,
@@ -236,7 +250,7 @@ fn java_from_dir(
 
     let mut javas = Vec::new();
     for entry in entries.flatten() {
-        let java_path = entry.path().join("bin").join("java");
+        let java_path = resolve_java_bin_in_dir(&entry.path());
         if let Some(java) = try_add(&java_path, seen, source) {
             javas.push(java);
         }
@@ -245,16 +259,27 @@ fn java_from_dir(
 }
 
 fn java_from_pattern(seen: &mut HashSet<PathBuf>) -> Vec<JavaInstallation> {
-    let mut dirs = vec![
-        host_path(&["usr", "lib", "jvm"]),
-        host_path(&["usr", "java"]),
-        host_path(&["usr", "lib64", "jvm"]),
-        host_path(&["opt", "java"]),
-        host_path(&["opt", "jdk"]),
-    ];
+    let mut dirs = match Os::current() {
+        Os::Linux => vec![
+            host_path(&["usr", "lib", "jvm"]),
+            host_path(&["usr", "java"]),
+            host_path(&["usr", "lib64", "jvm"]),
+            host_path(&["opt", "java"]),
+            host_path(&["opt", "jdk"]),
+        ],
+        Os::Macos => vec![
+            host_path(&["Library", "Java", "JavaVirtualMachines"]),
+            host_path(&["opt", "local", "Library", "Java", "JavaVirtualMachines"]),
+            host_path(&["opt", "homebrew", "opt"]),
+            host_path(&["usr", "local", "opt"]),
+        ],
+    };
 
     if let Some(home) = env::var_os("HOME") {
         let home = PathBuf::from(home);
+        if Os::current().is_macos() {
+            dirs.push(home.join("Library/Java/JavaVirtualMachines"));
+        }
         dirs.push(home.join(".jdks"));
         dirs.push(home.join(".sdkman/candidates/java"));
         dirs.push(home.join(".local/share/mise/installs/java"));
@@ -271,16 +296,22 @@ fn java_from_home(seen: &mut HashSet<PathBuf>) -> Option<JavaInstallation> {
     let raw = env::var_os("JAVA_HOME")?;
     let home = PathBuf::from(raw);
 
-    let java_path = home.join("bin").join("java");
+    let java_path = resolve_java_bin_in_dir(&home);
     try_add(&java_path, seen, JavaSource::Discovered)
 }
 
 fn java_from_path(seen: &mut HashSet<PathBuf>) -> Vec<JavaInstallation> {
     let mut vec = Vec::new();
+    let macos_stub = host_path(&["usr", "bin", "java"]);
 
     if let Some(path) = env::var_os("PATH") {
         for p in env::split_paths(&path) {
             let path = p.join("java");
+
+            // `/usr/bin/java` on macOS is an Apple stub that pops up an install dialog when no JDK is present.
+            if Os::current().is_macos() && path == macos_stub {
+                continue;
+            }
 
             if let Some(java) = try_add(&path, seen, JavaSource::Discovered) {
                 vec.push(java);
@@ -370,7 +401,7 @@ pub fn merge_java_installations(
 /// Imports a Java installation manually.
 pub fn import_java(input_path: &Path) -> Result<JavaInstallation> {
     let input_path = if input_path.is_dir() {
-        input_path.join("bin").join("java")
+        resolve_java_bin_in_dir(input_path)
     } else {
         input_path.to_path_buf()
     };
@@ -740,6 +771,76 @@ Property settings:
             }
             other => panic!("Unexpected error variant: {other:?}"),
         }
+    }
+
+    #[test]
+    fn test_resolve_java_bin_in_dir_standard_and_macos_bundle() {
+        use craftport_common::fs::TempDirGuard;
+
+        let temp = TempDirGuard::create_in_temp("resolve_java_bin").expect("create temp dir");
+
+        // Empty directory falls back to `<dir>/bin/java`.
+        let empty_dir = temp.path().join("empty");
+        fs::create_dir_all(&empty_dir).expect("create empty dir");
+        assert_eq!(
+            resolve_java_bin_in_dir(&empty_dir),
+            empty_dir.join("bin").join("java")
+        );
+
+        // macOS `.jdk` bundle layout resolves to `<dir>/Contents/Home/bin/java`.
+        let bundle_dir = temp.path().join("temurin-21.jdk");
+        let bundle_java = bundle_dir
+            .join("Contents")
+            .join("Home")
+            .join("bin")
+            .join("java");
+        fs::create_dir_all(bundle_java.parent().expect("parent")).expect("create bundle bin dir");
+        fs::write(&bundle_java, b"fake").expect("write bundle java");
+        assert_eq!(resolve_java_bin_in_dir(&bundle_dir), bundle_java);
+
+        // When both exist, top-level `<dir>/bin/java` takes precedence.
+        let standard_java = bundle_dir.join("bin").join("java");
+        fs::create_dir_all(standard_java.parent().expect("parent")).expect("create bin dir");
+        fs::write(&standard_java, b"fake").expect("write standard java");
+        assert_eq!(resolve_java_bin_in_dir(&bundle_dir), standard_java);
+    }
+
+    #[test]
+    fn test_java_from_dir_and_import_java_support_macos_bundle() {
+        use craftport_common::fs::TempDirGuard;
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = TempDirGuard::create_in_temp("java_macos_bundle").expect("create temp dir");
+        let jvm_root = temp.path().join("JavaVirtualMachines");
+        let bundle_dir = jvm_root.join("temurin-21.jdk");
+        let bundle_java = bundle_dir
+            .join("Contents")
+            .join("Home")
+            .join("bin")
+            .join("java");
+        fs::create_dir_all(bundle_java.parent().expect("parent")).expect("create bundle bin dir");
+        fs::write(
+            &bundle_java,
+            b"#!/bin/sh\necho 'java.version = 21.0.13'\necho 'java.specification.version = 21'\necho 'java.vendor = Eclipse Adoptium'\necho 'sun.arch.data.model = 64'\necho 'os.arch = aarch64'\n",
+        )
+        .expect("write mock java script");
+        fs::set_permissions(&bundle_java, fs::Permissions::from_mode(0o755))
+            .expect("set executable permission");
+
+        let canonical_java = fs::canonicalize(&bundle_java).expect("canonicalize bundle java");
+
+        let mut seen = HashSet::new();
+        let discovered = java_from_dir(&mut seen, &jvm_root, JavaSource::Discovered);
+        assert_eq!(discovered.len(), 1);
+        assert_eq!(discovered[0].path, canonical_java);
+        assert_eq!(discovered[0].info.major_version, 21);
+        assert_eq!(discovered[0].info.arch, Some(Arch::Aarch64));
+        assert_eq!(discovered[0].source, JavaSource::Discovered);
+
+        let imported = import_java(&bundle_dir).expect("import macOS .jdk bundle dir");
+        assert_eq!(imported.path, canonical_java);
+        assert_eq!(imported.info.major_version, 21);
+        assert_eq!(imported.source, JavaSource::Imported);
     }
 
     #[test]
