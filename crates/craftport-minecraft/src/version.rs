@@ -316,17 +316,11 @@ impl VersionMetadata {
             args.jvm.iter().flat_map(ArgumentEntry::resolve).collect()
         } else {
             // for old version
-            let mut jvm = Vec::new();
-            if Os::current().is_macos() {
-                jvm.push("-XstartOnFirstThread".to_owned());
-            }
-            jvm.extend([
+            vec![
                 "-Djava.library.path=${natives_directory}".to_owned(),
                 "-cp".to_owned(),
                 "${classpath}".to_owned(),
-            ]);
-
-            jvm
+            ]
         }
     }
 
@@ -871,16 +865,14 @@ mod tests {
             ]
         );
 
-        let mut expected_legacy_jvm = Vec::new();
-        if Os::current().is_macos() {
-            expected_legacy_jvm.push("-XstartOnFirstThread");
-        }
-        expected_legacy_jvm.extend([
-            "-Djava.library.path=${natives_directory}",
-            "-cp",
-            "${classpath}",
-        ]);
-        assert_eq!(metadata_legacy.resolve_jvm_arguments(), expected_legacy_jvm);
+        assert_eq!(
+            metadata_legacy.resolve_jvm_arguments(),
+            vec![
+                "-Djava.library.path=${natives_directory}",
+                "-cp",
+                "${classpath}",
+            ]
+        );
     }
 
     #[test]
