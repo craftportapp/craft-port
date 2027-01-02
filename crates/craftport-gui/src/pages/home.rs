@@ -1504,6 +1504,8 @@ mod tests {
         assert_eq!(format!("{cmd:?}"), format!("ShowToast({msg:?})"));
     }
 
+    // macOS AppKit requires GTK initialization on the OS main thread, which libtest cannot provide.
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn test_home_page_model_methods() {
         use craftport_common::test_util::run_in_gtk_subprocess;
@@ -1646,7 +1648,8 @@ mod tests {
         assert_eq!(page.active_account_index(), gtk::INVALID_LIST_POSITION);
     }
 
-    #[cfg(feature = "update-check")]
+    // macOS AppKit requires GTK initialization on the OS main thread, which libtest cannot provide.
+    #[cfg(all(feature = "update-check", not(target_os = "macos")))]
     #[test]
     fn test_home_update_banner_sync() {
         use craftport_common::test_util::run_in_gtk_subprocess;

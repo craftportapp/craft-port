@@ -101,7 +101,9 @@ fn build_debug_info(dirs: &LauncherDirs) -> String {
     )
 }
 
-#[cfg(test)]
+// macOS AppKit requires GTK/libadwaita initialization on the OS main thread, which libtest cannot
+// provide, and `adw::major_version()` asserts that GTK has been initialized.
+#[cfg(all(test, not(target_os = "macos")))]
 mod tests {
     use super::*;
     use craftport_common::test_util::{run_in_gtk_subprocess, run_in_gtk_subprocess_with_env};
@@ -262,27 +264,6 @@ mod tests {
         assert!(
             info.lines().any(|line| line == "Session: unknown"),
             "expected 'Session: unknown' in:\n{info}"
-        );
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn test_build_debug_info_session_macos_quartz() {
-        if run_in_gtk_subprocess_with_env(
-            "widgets::about::tests::test_build_debug_info_session_macos_quartz",
-            "CRAFTPORT_ABOUT_SESSION_MACOS_TEST_CHILD",
-            &[],
-            &["GDK_BACKEND"],
-        ) {
-            return;
-        }
-
-        adw::init().expect("adw::init failed in isolated test subprocess");
-
-        let info = build_debug_info(&mock_dirs());
-        assert!(
-            info.lines().any(|line| line == "Session: quartz"),
-            "expected 'Session: quartz' in:\n{info}"
         );
     }
 }

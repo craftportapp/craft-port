@@ -349,7 +349,8 @@ impl SimpleComponent for ConfigurePage {
     }
 }
 
-#[cfg(test)]
+// macOS AppKit requires GTK initialization on the OS main thread, which libtest cannot provide.
+#[cfg(all(test, not(target_os = "macos")))]
 mod tests {
     use super::*;
     use std::path::{Path, PathBuf};
