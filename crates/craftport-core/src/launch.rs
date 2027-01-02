@@ -14,7 +14,7 @@ use std::{
 use craftport_auth::{Account, AccountType};
 use craftport_common::{
     lwjgl::{LwjglMajor, detect_lwjgl_major},
-    platform::{Libc, is_flatpak},
+    platform::{Libc, Os, is_flatpak, is_wayland_session},
     string::normalize_wrapper_command,
 };
 use craftport_minecraft::{VersionMetadata, VersionType};
@@ -30,11 +30,6 @@ use crate::{
 
 const LAUNCHER_NAME: &str = "Craft Port";
 const LAUNCHER_VERSION: &str = env!("CARGO_PKG_VERSION");
-
-fn is_wayland_session() -> bool {
-    std::env::var_os("WAYLAND_DISPLAY").is_some()
-        || std::env::var("XDG_SESSION_TYPE").is_ok_and(|s| s.eq_ignore_ascii_case("wayland"))
-}
 
 pub struct GameProcess {
     pub id: Option<u32>,
@@ -105,7 +100,7 @@ impl LaunchCommand {
         instance: &Instance,
         global_config: &LauncherConfig,
     ) -> bool {
-        if is_flatpak() {
+        if !Os::current().is_linux() || is_flatpak() {
             return false;
         }
         if instance.config.custom_settings {
@@ -458,6 +453,20 @@ impl LaunchCommand {
         // User-defined JVM arguments.
         jvm_args.extend(instance.config.extra_jvm_args.iter().cloned());
 
+        let lwjgl_major = detect_lwjgl_major(
+            metadata
+                .active_libraries()
+                .iter()
+                .map(|lib| lib.name.as_str()),
+        );
+
+        if Os::current().is_macos()
+            && lwjgl_major == Some(LwjglMajor::V3)
+            && !jvm_args.iter().any(|arg| arg == "-XstartOnFirstThread")
+        {
+            jvm_args.push("-XstartOnFirstThread".to_string());
+        }
+
         if let Some(lib_path) = instance
             .config
             .custom_lwjgl_library_path
@@ -481,12 +490,7 @@ impl LaunchCommand {
         }
 
         if Self::should_use_system_allocator(instance, global_config)
-            && detect_lwjgl_major(
-                metadata
-                    .active_libraries()
-                    .iter()
-                    .map(|lib| lib.name.as_str()),
-            ) == Some(LwjglMajor::V3)
+            && lwjgl_major == Some(LwjglMajor::V3)
             && !jvm_args
                 .iter()
                 .any(|arg| arg.starts_with("-Dorg.lwjgl.system.allocator="))
@@ -522,7 +526,7 @@ impl LaunchCommand {
 
         let is_wayland = is_wayland_session();
 
-        let mut env_vars = if use_discrete_gpu {
+        let mut env_vars = if Os::current().is_linux() && use_discrete_gpu {
             Self::resolve_env_vars(
                 instance,
                 global_config,
@@ -1210,9 +1214,15 @@ mod tests {
         )
         .expect("build should succeed");
 
+        let expected_tail: &[&str] = &["-XX:+UseG1GC", "-Dcustom.prop=true"];
         let len = cmd.jvm_args.len();
-        assert_eq!(cmd.jvm_args[len - 2], "-XX:+UseG1GC");
-        assert_eq!(cmd.jvm_args[len - 1], "-Dcustom.prop=true");
+        assert!(
+            len >= expected_tail.len(),
+            "expected at least {} JVM args, got {:?}",
+            expected_tail.len(),
+            cmd.jvm_args
+        );
+        assert_eq!(&cmd.jvm_args[len - expected_tail.len()..], expected_tail);
     }
 
     #[test]
@@ -2001,7 +2011,7 @@ mod tests {
             use_system_native_libs: false,
             ..Default::default()
         };
-        let expected = |enabled: bool| !is_flatpak() && enabled;
+        let expected = |enabled: bool| Os::current().is_linux() && !is_flatpak() && enabled;
 
         // 1. Default global false with custom_settings = false
         assert_eq!(
@@ -2207,6 +2217,7 @@ mod tests {
                 os: Some(OsRule {
                     name: Some("windows".to_string()),
                     arch: None,
+                    version: None,
                 }),
                 features: None,
             }]),
@@ -2835,6 +2846,103 @@ mod tests {
         assert_eq!(
             required_java_major(&mock_version_metadata("2.0", false, Some(29))),
             29
+        );
+    }
+
+    #[test]
+    fn test_build_macos_start_on_first_thread_handling() {
+        let dirs = mock_dirs();
+        let mut instance = mock_instance("macos_thread_inst");
+        let global = LauncherConfig {
+            auto_memory: false,
+            ..Default::default()
+        };
+        let account = Account::new_offline("Steve").expect("failed to create account");
+        let java = mock_java("/mock/java/bin/java", 21);
+
+        // 1. LWJGL 3 metadata without `-XstartOnFirstThread` injects it only on macOS.
+        let mut lwjgl3_metadata = mock_version_metadata("1.21.4", false, Some(21));
+        lwjgl3_metadata
+            .libraries
+            .push(mock_lib("org.lwjgl:lwjgl:3.3.3", None));
+
+        let cmd = LaunchCommand::build(
+            &instance,
+            &global,
+            &dirs,
+            &lwjgl3_metadata,
+            &account,
+            "0",
+            &java,
+        )
+        .expect("build should succeed");
+        let count_without = cmd
+            .jvm_args
+            .iter()
+            .filter(|arg| arg.as_str() == "-XstartOnFirstThread")
+            .count();
+        assert_eq!(count_without, usize::from(Os::current().is_macos()));
+
+        // 2. When already present in extra_jvm_args, never duplicates `-XstartOnFirstThread`.
+        instance.config.extra_jvm_args = vec!["-XstartOnFirstThread".to_string()];
+        let cmd_existing = LaunchCommand::build(
+            &instance,
+            &global,
+            &dirs,
+            &lwjgl3_metadata,
+            &account,
+            "0",
+            &java,
+        )
+        .expect("build with existing flag should succeed");
+        let count_existing = cmd_existing
+            .jvm_args
+            .iter()
+            .filter(|arg| arg.as_str() == "-XstartOnFirstThread")
+            .count();
+        assert_eq!(count_existing, 1);
+
+        // 3. LWJGL 2 metadata (e.g., 1.12.2) does not inject `-XstartOnFirstThread` even on macOS.
+        instance.config.extra_jvm_args.clear();
+        let mut lwjgl2_metadata = mock_version_metadata("1.12.2", true, Some(8));
+        lwjgl2_metadata.libraries.push(mock_lib(
+            "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209",
+            None,
+        ));
+        let cmd_lwjgl2 = LaunchCommand::build(
+            &instance,
+            &global,
+            &dirs,
+            &lwjgl2_metadata,
+            &account,
+            "0",
+            &java,
+        )
+        .expect("build for LWJGL 2 should succeed");
+        assert!(
+            !cmd_lwjgl2
+                .jvm_args
+                .iter()
+                .any(|arg| arg == "-XstartOnFirstThread")
+        );
+
+        // 4. Metadata without any LWJGL libraries does not inject `-XstartOnFirstThread`.
+        let unknown_lwjgl_metadata = mock_version_metadata("1.21.4", false, Some(21));
+        let cmd_unknown = LaunchCommand::build(
+            &instance,
+            &global,
+            &dirs,
+            &unknown_lwjgl_metadata,
+            &account,
+            "0",
+            &java,
+        )
+        .expect("build without LWJGL libraries should succeed");
+        assert!(
+            !cmd_unknown
+                .jvm_args
+                .iter()
+                .any(|arg| arg == "-XstartOnFirstThread")
         );
     }
 }

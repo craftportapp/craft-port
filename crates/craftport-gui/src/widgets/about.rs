@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use adw::prelude::*;
-use craftport_common::platform::{Libc, is_flatpak};
+use craftport_common::platform::{Libc, is_flatpak, session_type};
 use craftport_core::{LauncherDirs, system::memory_info};
 use relm4::adw;
 
@@ -72,10 +72,6 @@ pub fn show_about_dialog(parent: &impl IsA<gtk::Widget>, dirs: &LauncherDirs) {
 }
 
 fn build_debug_info(dirs: &LauncherDirs) -> String {
-    let session = std::env::var("XDG_SESSION_TYPE")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "unknown".to_string());
     let total_mem_mb = memory_info().total / (1024 * 1024);
 
     format!(
@@ -93,7 +89,7 @@ fn build_debug_info(dirs: &LauncherDirs) -> String {
         std::env::consts::ARCH,
         Libc::current().as_str(),
         is_flatpak(),
-        session,
+        session_type(),
         gtk::major_version(),
         gtk::minor_version(),
         gtk::micro_version(),
@@ -105,10 +101,12 @@ fn build_debug_info(dirs: &LauncherDirs) -> String {
     )
 }
 
-#[cfg(test)]
+// macOS AppKit requires GTK/libadwaita initialization on the OS main thread, which libtest cannot
+// provide, and `adw::major_version()` asserts that GTK has been initialized.
+#[cfg(all(test, not(target_os = "macos")))]
 mod tests {
     use super::*;
-    use craftport_common::test_util::run_in_gtk_subprocess_with_env;
+    use craftport_common::test_util::{run_in_gtk_subprocess, run_in_gtk_subprocess_with_env};
     use craftport_core::test_util::mock_dirs_in;
     use std::path::Path;
 
@@ -116,8 +114,8 @@ mod tests {
         mock_dirs_in(Path::new("/virtual"))
     }
 
+    #[cfg(target_os = "linux")]
     enum SessionEnv<'a> {
-        Inherit,
         Set(&'a str),
         Unset,
     }
@@ -125,13 +123,13 @@ mod tests {
     /// Runs a test in an isolated single-test subprocess so GTK/libadwaita initialization
     /// happens on the main thread and `XDG_SESSION_TYPE` can be controlled deterministically
     /// without mutating the parent process environment.
+    #[cfg(target_os = "linux")]
     fn run_in_isolated_subprocess(
         test_name: &str,
         guard_env: &str,
         session_env: SessionEnv<'_>,
     ) -> bool {
         match session_env {
-            SessionEnv::Inherit => run_in_gtk_subprocess_with_env(test_name, guard_env, &[], &[]),
             SessionEnv::Set(value) => run_in_gtk_subprocess_with_env(
                 test_name,
                 guard_env,
@@ -146,10 +144,9 @@ mod tests {
 
     #[test]
     fn test_build_debug_info_structure_and_paths() {
-        if run_in_isolated_subprocess(
+        if run_in_gtk_subprocess(
             "widgets::about::tests::test_build_debug_info_structure_and_paths",
             "CRAFTPORT_ABOUT_STRUCTURE_TEST_CHILD",
-            SessionEnv::Inherit,
         ) {
             return;
         }
@@ -210,6 +207,7 @@ mod tests {
         assert_eq!(lines[8], format!("Logs Dir: {}", dirs.logs_dir().display()));
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn test_build_debug_info_session_from_env() {
         if run_in_isolated_subprocess(
@@ -229,6 +227,7 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn test_build_debug_info_session_unset_fallback() {
         if run_in_isolated_subprocess(
@@ -248,6 +247,7 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn test_build_debug_info_session_empty_fallback() {
         if run_in_isolated_subprocess(

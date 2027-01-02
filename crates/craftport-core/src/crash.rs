@@ -11,7 +11,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use craftport_common::platform::{Libc, is_flatpak};
+use craftport_common::platform::{Libc, is_flatpak, session_type};
 use zip::ZipWriter;
 
 use crate::{CoreError, ModLoader, mods::list_mods};
@@ -321,10 +321,7 @@ impl CrashContext {
         let _ = writeln!(out, "Max Memory: {} MiB", self.max_memory_mb);
         let _ = writeln!(out, "Exit Reason: {}", self.exit_reason);
 
-        let session = std::env::var("XDG_SESSION_TYPE")
-            .ok()
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "unknown".to_string());
+        let session = session_type();
         let total_mem_mib = memory_info().total / (1024 * 1024);
 
         let _ = writeln!(out);

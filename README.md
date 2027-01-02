@@ -108,6 +108,10 @@ sudo apt install ./craft-port_*.deb
 
 No prebuilt packages yet. Please [build from source](#building-from-source).
 
+### macOS (Experimental)
+
+No prebuilt packages yet. Please [build from source](#building-from-source). See [macOS Support Status and Known Issues](docs/macos.md) for tested environments and upstream GTK4 caveats.
+
 ## Building from Source
 
 ### 1. Install System Dependencies
@@ -134,6 +138,12 @@ sudo dnf install -y gcc pkg-config gtk4-devel libadwaita-devel glib2-devel opens
 ```bash
 sudo apt-get update
 sudo apt-get install -y build-essential pkg-config libgtk-4-dev libadwaita-1-dev libssl-dev libxml2-utils
+```
+
+**macOS (Homebrew):**
+
+```bash
+brew install pkgconf gtk4 libadwaita adwaita-icon-theme
 ```
 
 ### 2. Build and Run

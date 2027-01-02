@@ -607,6 +607,7 @@ dependencies = [
  "oo7",
  "parking_lot",
  "reqwest",
+ "security-framework",
  "semver",
  "serde",
  "serde_json",

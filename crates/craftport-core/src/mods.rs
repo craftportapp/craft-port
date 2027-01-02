@@ -478,7 +478,8 @@ mod tests {
         fs::write(mods_dir.join("notes.txt"), b"ignored").expect("write txt");
         fs::create_dir(mods_dir.join("subdir.jar")).expect("create subdir.jar");
 
-        #[cfg(unix)]
+        // macOS APFS rejects non-UTF-8 filenames at the filesystem level (EILSEQ).
+        #[cfg(target_os = "linux")]
         {
             use std::ffi::OsStr;
             use std::os::unix::ffi::OsStrExt;

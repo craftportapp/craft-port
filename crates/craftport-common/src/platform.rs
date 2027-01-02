@@ -1,238 +1,151 @@
 // SPDX-FileCopyrightText: 2026 The Craft Port Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::{fs::File, path::Path, process::Command, sync::OnceLock};
-
-use crate::fs::host_path;
-
-const HOST_PROBE_BINARIES: &[&[&str]] = &[
-    // The one path even NixOS and Flatpak agree on.
-    &["usr", "bin", "env"],
-    &["bin", "sh"],
-    &["usr", "bin", "sh"],
-    &["bin", "ls"],
-    &["usr", "bin", "ls"],
-];
-
-fn detect_host_libc() -> Libc {
-    for segments in HOST_PROBE_BINARIES {
-        if let Some(libc) = Libc::from_elf(&host_path(segments)) {
-            return libc;
-        }
-    }
-
-    if let Some(libc) = detect_libc_via_ldd() {
-        return libc;
-    }
-
-    if cfg!(target_env = "musl") {
-        Libc::Musl
-    } else {
-        Libc::Glibc
-    }
-}
-
-fn classify_interp(interp: &str) -> Option<Libc> {
-    // Only check the basename to avoid false matches from parent directories.
-    let name = interp.rsplit('/').next()?;
-    if name.starts_with("ld-musl") {
-        Some(Libc::Musl)
-    } else if name.starts_with("ld-linux") {
-        Some(Libc::Glibc)
-    } else {
-        None
-    }
-}
-
-fn classify_ldd_output(stdout: &str, stderr: &str) -> Option<Libc> {
-    let combined = format!("{stdout}\n{stderr}").to_ascii_lowercase();
-    if combined.contains("musl") {
-        Some(Libc::Musl)
-    } else if combined.contains("glibc") || combined.contains("gnu libc") {
-        Some(Libc::Glibc)
-    } else {
-        None
-    }
-}
-
-fn detect_libc_via_ldd() -> Option<Libc> {
-    let output = Command::new("ldd")
-        .env("LC_ALL", "C")
-        .arg("--version")
-        .output()
-        .ok()?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-
-    // musl's `ldd --version` exits non-zero and prints version info to stderr.
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    classify_ldd_output(&stdout, &stderr)
-}
+#[cfg(target_os = "linux")]
+mod linux;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Libc {
     Glibc,
     Musl,
+    LibSystem,
 }
 
 impl Libc {
     /// Returns the libc environment of the host system.
     pub fn current() -> Self {
-        static CURRENT: OnceLock<Libc> = OnceLock::new();
-        *CURRENT.get_or_init(detect_host_libc)
+        #[cfg(target_os = "linux")]
+        {
+            linux::current_libc()
+        }
+        #[cfg(target_os = "macos")]
+        {
+            Self::LibSystem
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        {
+            compile_error!("Unsupported target OS");
+        }
     }
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Glibc => "glibc",
             Self::Musl => "musl",
+            Self::LibSystem => "libsystem",
         }
     }
 
     pub fn is_musl(self) -> bool {
         matches!(self, Libc::Musl)
     }
-
-    /// Detects the libc required by an ELF executable from its `PT_INTERP` header.
-    pub fn from_elf(path: &Path) -> Option<Self> {
-        let mut file = File::open(path).ok()?;
-        let interp = crate::elf::read_elf_interp(&mut file)?;
-        classify_interp(&interp)
-    }
 }
 
 pub fn is_flatpak() -> bool {
-    Path::new("/.flatpak-info").exists()
+    #[cfg(target_os = "linux")]
+    {
+        linux::is_flatpak()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
+pub fn is_wayland_session() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        linux::is_wayland_session()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
+pub fn session_type() -> String {
+    #[cfg(target_os = "linux")]
+    {
+        linux::session_type()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if std::env::var("GDK_BACKEND").is_ok_and(|v| v.eq_ignore_ascii_case("x11")) {
+            "x11".to_string()
+        } else {
+            "quartz".to_string()
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        "unknown".to_string()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Os {
+    Linux,
+    Macos,
+}
+
+impl Os {
+    pub const fn current() -> Self {
+        #[cfg(target_os = "linux")]
+        {
+            Self::Linux
+        }
+        #[cfg(target_os = "macos")]
+        {
+            Self::Macos
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        {
+            compile_error!("Unsupported target OS");
+        }
+    }
+
+    pub fn is_linux(self) -> bool {
+        self == Self::Linux
+    }
+
+    pub fn is_macos(self) -> bool {
+        self == Self::Macos
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Linux => "linux",
+            Self::Macos => "macos",
+        }
+    }
+
+    pub const fn mojang_name(self) -> &'static str {
+        match self {
+            Self::Linux => "linux",
+            Self::Macos => "osx", // Mojang legacy holdover—it's 2027 and still called "osx".
+        }
+    }
+
+    pub fn is_native_lib_file(self, file_name: &str) -> bool {
+        match self {
+            Self::Linux => file_name.ends_with(".so") || file_name.contains(".so."),
+            Self::Macos => file_name.ends_with(".dylib") || file_name.ends_with(".jnilib"),
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
     use super::*;
-    use crate::fs::TempDirGuard;
-
-    fn make_elf64_with_interp(interp: Option<&[u8]>) -> Vec<u8> {
-        let phdr_count = usize::from(interp.is_some());
-        let data_offset = 64 + 56 * phdr_count;
-        let payload = interp.unwrap_or(&[]);
-        let mut buf = vec![0u8; data_offset + payload.len()];
-
-        buf[0..4].copy_from_slice(b"\x7fELF");
-        buf[4] = 2; // ELFCLASS64
-        buf[5] = 1; // ELFDATA2LSB
-
-        if !payload.is_empty() {
-            buf[32..40].copy_from_slice(&64u64.to_le_bytes()); // e_phoff
-            buf[54..56].copy_from_slice(&56u16.to_le_bytes()); // e_phentsize
-            buf[56..58].copy_from_slice(&1u16.to_le_bytes()); // e_phnum
-
-            let phdr = &mut buf[64..120];
-            phdr[0..4].copy_from_slice(&3u32.to_le_bytes()); // PT_INTERP
-            phdr[8..16].copy_from_slice(&(data_offset as u64).to_le_bytes()); // p_offset
-            phdr[32..40].copy_from_slice(&(payload.len() as u64).to_le_bytes()); // p_filesz
-
-            buf[data_offset..].copy_from_slice(payload);
-        }
-
-        buf
-    }
 
     #[test]
     fn test_libc_as_str_and_is_musl() {
         assert_eq!(Libc::Glibc.as_str(), "glibc");
         assert_eq!(Libc::Musl.as_str(), "musl");
+        assert_eq!(Libc::LibSystem.as_str(), "libsystem");
         assert!(!Libc::Glibc.is_musl());
         assert!(Libc::Musl.is_musl());
-    }
-
-    #[test]
-    fn test_classify_interp() {
-        for musl in [
-            "/lib/ld-musl-x86_64.so.1",
-            "/lib/ld-musl-aarch64.so.1",
-            "/nix/store/abc123-musl-1.2.5/lib/ld-musl-x86_64.so.1",
-            "/opt/ld-linux/ld-musl-x86_64.so.1",
-            "ld-musl-x86_64.so.1",
-        ] {
-            assert_eq!(classify_interp(musl), Some(Libc::Musl), "interp: {musl}");
-        }
-
-        for glibc in [
-            "/lib64/ld-linux-x86-64.so.2",
-            "/lib/ld-linux-aarch64.so.1",
-            "/lib/ld-linux.so.2",
-            "/lib/ld-linux-armhf.so.3",
-            "/nix/store/abc123-glibc-2.40/lib/ld-linux-x86-64.so.2",
-            "/opt/ld-musl/ld-linux-x86-64.so.2",
-            "ld-linux-x86-64.so.2",
-        ] {
-            assert_eq!(classify_interp(glibc), Some(Libc::Glibc), "interp: {glibc}");
-        }
-
-        for unknown in ["", "/", "/lib/ld-uClibc.so.0", "/usr/bin/env"] {
-            assert_eq!(classify_interp(unknown), None, "interp: {unknown}");
-        }
-    }
-
-    #[test]
-    fn test_classify_ldd_output() {
-        // musl ldd prints to stderr
-        assert_eq!(
-            classify_ldd_output("", "musl libc (x86_64)\nVersion 1.2.5\n"),
-            Some(Libc::Musl)
-        );
-        // Arch / Fedora glibc prints "GNU libc" to stdout
-        assert_eq!(
-            classify_ldd_output("ldd (GNU libc) 2.40\nCopyright (C) 2024", ""),
-            Some(Libc::Glibc)
-        );
-        // Ubuntu / Debian glibc prints "GLIBC" to stdout
-        assert_eq!(
-            classify_ldd_output("ldd (Ubuntu GLIBC 2.39-0ubuntu8) 2.39\n", ""),
-            Some(Libc::Glibc)
-        );
-        // Unknown or empty output
-        assert_eq!(classify_ldd_output("", ""), None);
-        assert_eq!(classify_ldd_output("unknown dynamic linker", "error"), None);
-    }
-
-    #[test]
-    fn test_libc_from_elf() {
-        let temp = TempDirGuard::create_in_temp("craftport-platform-elf").expect("create temp dir");
-
-        let musl_bin = temp.path().join("musl_bin");
-        fs::write(
-            &musl_bin,
-            make_elf64_with_interp(Some(b"/lib/ld-musl-x86_64.so.1\0")),
-        )
-        .expect("write musl bin");
-        assert_eq!(Libc::from_elf(&musl_bin), Some(Libc::Musl));
-
-        let glibc_bin = temp.path().join("glibc_bin");
-        fs::write(
-            &glibc_bin,
-            make_elf64_with_interp(Some(b"/lib64/ld-linux-x86-64.so.2\0")),
-        )
-        .expect("write glibc bin");
-        assert_eq!(Libc::from_elf(&glibc_bin), Some(Libc::Glibc));
-
-        let static_bin = temp.path().join("static_bin");
-        fs::write(&static_bin, make_elf64_with_interp(None)).expect("write static bin");
-        assert_eq!(Libc::from_elf(&static_bin), None);
-
-        let unknown_bin = temp.path().join("unknown_bin");
-        fs::write(
-            &unknown_bin,
-            make_elf64_with_interp(Some(b"/lib/ld-uClibc.so.0\0")),
-        )
-        .expect("write unknown bin");
-        assert_eq!(Libc::from_elf(&unknown_bin), None);
-
-        let script = temp.path().join("script.sh");
-        fs::write(&script, b"#!/bin/sh\necho hi\n").expect("write script");
-        assert_eq!(Libc::from_elf(&script), None);
-
-        assert_eq!(Libc::from_elf(&temp.path().join("missing")), None);
+        assert!(!Libc::LibSystem.is_musl());
     }
 
     #[test]
@@ -241,22 +154,99 @@ mod tests {
         let second = Libc::current();
         assert_eq!(first, second);
         assert_eq!(first.is_musl(), first == Libc::Musl);
+
+        #[cfg(target_os = "linux")]
+        assert_ne!(first, Libc::LibSystem);
+
+        #[cfg(target_os = "macos")]
+        assert_eq!(first, Libc::LibSystem);
     }
 
     #[test]
-    fn test_host_probe_binaries_paths() {
-        let resolved: Vec<std::path::PathBuf> =
-            HOST_PROBE_BINARIES.iter().copied().map(host_path).collect();
+    fn test_os_metadata_and_predicates() {
+        assert!(Os::Linux.is_linux());
+        assert!(!Os::Linux.is_macos());
+        assert_eq!(Os::Linux.as_str(), "linux");
+        assert_eq!(Os::Linux.mojang_name(), "linux");
 
-        assert_eq!(
-            resolved,
-            vec![
-                std::path::PathBuf::from("/usr/bin/env"),
-                std::path::PathBuf::from("/bin/sh"),
-                std::path::PathBuf::from("/usr/bin/sh"),
-                std::path::PathBuf::from("/bin/ls"),
-                std::path::PathBuf::from("/usr/bin/ls"),
-            ]
-        );
+        assert!(!Os::Macos.is_linux());
+        assert!(Os::Macos.is_macos());
+        assert_eq!(Os::Macos.as_str(), "macos");
+        assert_eq!(Os::Macos.mojang_name(), "osx");
+
+        #[cfg(target_os = "linux")]
+        assert_eq!(Os::current(), Os::Linux);
+
+        #[cfg(target_os = "macos")]
+        assert_eq!(Os::current(), Os::Macos);
+    }
+
+    #[test]
+    fn test_os_is_native_lib_file() {
+        for valid_linux in ["liblwjgl.so", "libglfw.so.3", "libopenal.so.1.23.1"] {
+            assert!(
+                Os::Linux.is_native_lib_file(valid_linux),
+                "expected Linux native lib: {valid_linux}"
+            );
+            assert!(
+                !Os::Macos.is_native_lib_file(valid_linux),
+                "unexpected macOS native lib: {valid_linux}"
+            );
+        }
+
+        for invalid_linux in ["foo.socket", "bar.source", "readme.txt", "lwjgl.dll", "so"] {
+            assert!(
+                !Os::Linux.is_native_lib_file(invalid_linux),
+                "unexpected Linux native lib: {invalid_linux}"
+            );
+        }
+
+        for valid_macos in ["liblwjgl.dylib", "libopenal.jnilib"] {
+            assert!(
+                Os::Macos.is_native_lib_file(valid_macos),
+                "expected macOS native lib: {valid_macos}"
+            );
+            assert!(
+                !Os::Linux.is_native_lib_file(valid_macos),
+                "unexpected Linux native lib: {valid_macos}"
+            );
+        }
+
+        for invalid_macos in ["liblwjgl.dylib.bak", "dylib", "jnilib", "lwjgl.dll", ""] {
+            assert!(
+                !Os::Macos.is_native_lib_file(invalid_macos),
+                "unexpected macOS native lib: {invalid_macos}"
+            );
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn test_is_wayland_session_false_on_macos() {
+        use crate::test_util::TempEnv;
+
+        let mut env = TempEnv::lock_blocking();
+        env.set("WAYLAND_DISPLAY", "wayland-0");
+        env.set("XDG_SESSION_TYPE", "wayland");
+        assert!(!is_wayland_session());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn test_session_type_macos_detection() {
+        use crate::test_util::TempEnv;
+
+        let mut env = TempEnv::lock_blocking();
+        env.remove("GDK_BACKEND");
+        assert_eq!(session_type(), "quartz");
+
+        env.set("GDK_BACKEND", "macos");
+        assert_eq!(session_type(), "quartz");
+
+        env.set("GDK_BACKEND", "x11");
+        assert_eq!(session_type(), "x11");
+
+        env.set("GDK_BACKEND", "X11");
+        assert_eq!(session_type(), "x11");
     }
 }

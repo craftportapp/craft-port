@@ -474,6 +474,7 @@ impl SimpleComponent for ModifyPage {
 mod tests {
     use super::*;
     use craftport_common::fs::TempDirGuard;
+    #[cfg(not(target_os = "macos"))]
     use parking_lot::Mutex;
 
     fn make_page() -> ModifyPage {
@@ -635,6 +636,7 @@ mod tests {
         assert!(ModifyPage::has_saves_in(&saves_dir));
     }
 
+    #[cfg(not(target_os = "macos"))]
     fn pump_main_context() {
         let ctx = gtk::glib::MainContext::default();
         while ctx.pending() {
@@ -642,6 +644,8 @@ mod tests {
         }
     }
 
+    // macOS AppKit requires GTK initialization on the OS main thread, which libtest cannot provide.
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn test_modify_page_update_lifecycle() {
         if craftport_common::test_util::run_in_gtk_subprocess(

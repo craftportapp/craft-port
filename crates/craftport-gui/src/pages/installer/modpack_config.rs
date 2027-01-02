@@ -624,7 +624,8 @@ impl Component for ModpackPage {
     }
 }
 
-#[cfg(test)]
+// macOS AppKit requires GTK initialization on the OS main thread, which libtest cannot provide.
+#[cfg(all(test, not(target_os = "macos")))]
 mod tests {
     use super::*;
     use craftport_minecraft::{AssetFile, ModpackFile, ModpackFileSource, ProjectHost};

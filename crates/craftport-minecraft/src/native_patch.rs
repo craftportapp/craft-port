@@ -13,6 +13,7 @@ use craftport_common::fs::is_safe_relative_path;
 use craftport_common::hash::is_valid_sha1;
 use craftport_common::maven::MavenCoordinate;
 use craftport_common::maven::compare_maven_rules;
+use craftport_common::platform::Os;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use tracing::warn;
 
@@ -276,15 +277,19 @@ impl NativePatchTable {
         Self::merge(common, arch)
     }
 
-    /// Return the built-in native patch table for the target Linux architecture, if any.
-    pub fn for_arch(arch: Arch) -> Result<Option<&'static Self>> {
+    /// Return the built-in native patch table  for the current platform and target architecture, if any.
+    pub fn for_current_platform(arch: Arch) -> Result<Option<&'static Self>> {
+        Self::for_platform(Os::current(), arch)
+    }
+
+    pub fn for_platform(os: Os, arch: Arch) -> Result<Option<&'static Self>> {
         static LINUX_ARM64_TABLE: OnceLock<std::result::Result<NativePatchTable, String>> =
             OnceLock::new();
 
-        match arch {
-            Arch::X64 => Ok(None),
+        match (os, arch) {
+            (Os::Linux, Arch::X64) | (Os::Macos, _) => Ok(None),
 
-            Arch::Aarch64 => {
+            (Os::Linux, Arch::Aarch64) => {
                 let result = LINUX_ARM64_TABLE.get_or_init(|| {
                     Self::load(COMMON_PATCH_TOML, LINUX_ARM64_PATCH_TOML).map_err(|e| e.to_string())
                 });
@@ -701,7 +706,7 @@ impl NativePatchTable {
         let mut seen: HashSet<(bool, String)> = HashSet::new();
 
         for lib in libraries {
-            if !lib.is_allowed_on_linux() {
+            if !lib.is_allowed() {
                 result.push(lib.clone());
                 continue;
             }
@@ -1484,13 +1489,14 @@ native = "keep"
             },
         ];
 
-        // Disallowed on Linux -> left untouched even if coordinates match a rule
+        // Disallowed on current OS -> left untouched even if coordinates match a rule
         let mut windows_only = make_java_lib("org.lwjgl:lwjgl:3.3.3");
         windows_only.rules = Some(vec![Rule {
             action: RuleAction::Allow,
             os: Some(OsRule {
                 name: Some("windows".to_string()),
                 arch: None,
+                version: None,
             }),
             features: None,
         }]);
@@ -1612,24 +1618,45 @@ native = "keep"
     }
 
     #[test]
-    fn test_for_arch_loads_builtin_tables() {
+    fn test_for_platform_loads_builtin_tables() {
         assert!(
-            NativePatchTable::for_arch(Arch::X64)
-                .expect("x64")
+            NativePatchTable::for_platform(Os::Linux, Arch::X64)
+                .expect("linux x64")
+                .is_none()
+        );
+        assert!(
+            NativePatchTable::for_platform(Os::Macos, Arch::X64)
+                .expect("macos x64")
+                .is_none()
+        );
+        assert!(
+            NativePatchTable::for_platform(Os::Macos, Arch::Aarch64)
+                .expect("macos aarch64")
                 .is_none()
         );
 
-        let first = NativePatchTable::for_arch(Arch::Aarch64)
-            .expect("aarch64")
+        let first = NativePatchTable::for_platform(Os::Linux, Arch::Aarch64)
+            .expect("linux aarch64")
             .expect("built-in linux-arm64 patch table should be present");
-        let second = NativePatchTable::for_arch(Arch::Aarch64)
-            .expect("aarch64")
+        let second = NativePatchTable::for_platform(Os::Linux, Arch::Aarch64)
+            .expect("linux aarch64")
             .expect("built-in linux-arm64 patch table should be cached");
 
         assert!(std::ptr::eq(first, second));
         assert_eq!(first.schema, SUPPORTED_SCHEMA_VERSION);
         assert!(!first.artifacts.is_empty());
         assert!(!first.rules.is_empty());
+
+        for arch in [Arch::X64, Arch::Aarch64] {
+            let current = NativePatchTable::for_current_platform(arch)
+                .expect("current platform lookup should succeed");
+            let expected = NativePatchTable::for_platform(Os::current(), arch)
+                .expect("explicit platform lookup should succeed");
+            assert_eq!(current.is_some(), expected.is_some());
+            if let (Some(lhs), Some(rhs)) = (current, expected) {
+                assert!(std::ptr::eq(lhs, rhs));
+            }
+        }
 
         for (id, artifact) in &first.artifacts {
             let (rel_path, url) = first
@@ -1645,8 +1672,8 @@ native = "keep"
 
     #[test]
     fn test_builtin_linux_arm64_table_rules_and_patching() {
-        let table = NativePatchTable::for_arch(Arch::Aarch64)
-            .expect("aarch64")
+        let table = NativePatchTable::for_platform(Os::Linux, Arch::Aarch64)
+            .expect("linux aarch64")
             .expect("built-in linux-arm64 patch table");
 
         // LWJGL 2 (2.9.x): keep Java, replace native with Glavo's ARM64 package.

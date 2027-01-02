@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use craftport_common::platform::is_flatpak;
+use craftport_common::platform::{Os, is_flatpak};
 use craftport_common::string::{
     format_env_vars, format_shell_args, normalize_wrapper_command, parse_env_vars, parse_shell_args,
 };
@@ -554,6 +554,7 @@ impl SimpleComponent for InstanceSettings {
                 add = &adw::SwitchRow {
                     #[watch]
                     set_title: &t!("settings-graphics-force-wayland-title", "Force Wayland"),
+                    set_visible: Os::current().is_linux(),
                     #[watch]
                     set_subtitle: &t!(
                         "settings-graphics-force-wayland-subtitle",
@@ -570,6 +571,7 @@ impl SimpleComponent for InstanceSettings {
                 add = &adw::SwitchRow {
                     #[watch]
                     set_title: &t!("settings-graphics-discrete-gpu-title", "Use Discrete GPU"),
+                    set_visible: Os::current().is_linux(),
                     #[watch]
                     set_subtitle: &t!(
                         "settings-graphics-discrete-gpu-subtitle",
@@ -584,7 +586,7 @@ impl SimpleComponent for InstanceSettings {
                 },
 
                 add = &adw::SwitchRow {
-                    set_visible: !is_flatpak(),
+                    set_visible: !is_flatpak() && Os::current().is_linux(),
                     #[watch]
                     set_title: &t!(
                         "settings-graphics-system-native-libs-title",

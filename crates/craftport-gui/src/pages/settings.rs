@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use craftport_auth::microsoft::CLIENT_ID;
 use craftport_common::Language;
-use craftport_common::platform::is_flatpak;
+use craftport_common::platform::{Os, is_flatpak};
 use craftport_common::string::{
     format_env_vars, format_shell_args, normalize_wrapper_command, parse_env_vars, parse_shell_args,
 };
@@ -342,6 +342,7 @@ impl SimpleComponent for SettingsPage {
                         "settings-graphics-force-wayland-subtitle",
                         "Force native Wayland (Minecraft 26.3+)"
                     ),
+                    set_visible: Os::current().is_linux(),
                     #[watch]
                     set_active: model.config.read().force_wayland,
 
@@ -359,6 +360,7 @@ impl SimpleComponent for SettingsPage {
                         "settings-graphics-discrete-gpu-subtitle",
                         "Prefer running the game on the dedicated graphics card"
                     ),
+                    set_visible: Os::current().is_linux(),
                     #[watch]
                     set_active: model.config.read().use_discrete_gpu,
 
@@ -368,7 +370,7 @@ impl SimpleComponent for SettingsPage {
                 },
 
                 add = &adw::SwitchRow {
-                    set_visible: !is_flatpak(),
+                    set_visible: !is_flatpak() && Os::current().is_linux(),
                     #[watch]
                     set_title: &t!(
                         "settings-graphics-system-native-libs-title",

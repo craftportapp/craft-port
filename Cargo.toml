@@ -64,7 +64,9 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 sysinfo = "0.40"
 sys-locale = "0.3"
 iana-time-zone = "0.1"
+
 oo7 = { version = "0.7", default-features = false, features = ["tokio", "native_crypto"] }
+security-framework = "3"
 
 i18n-embed = { version = "0.16", features = ["fluent-system", "desktop-requester"] }
 rust-embed = "8"
