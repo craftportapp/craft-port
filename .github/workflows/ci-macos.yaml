@@ -1,0 +1,66 @@
+name: CI (macOS ARM64)
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: "-Dwarnings"
+
+jobs:
+  check-macos:
+    name: Check (macOS ARM64)
+    runs-on: macos-26
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Cache Homebrew downloads
+        uses: actions/cache@v6
+        with:
+          path: .ci-cache/homebrew
+          key: macos-26-arm64-brew-${{ hashFiles('.github/workflows/ci-macos.yaml') }}
+          restore-keys: |
+            macos-26-arm64-brew-
+
+      - name: Install macOS dependencies
+        env:
+          HOMEBREW_CACHE: ${{ github.workspace }}/.ci-cache/homebrew
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
+        run: |
+          mkdir -p "$HOMEBREW_CACHE"
+          brew install pkgconf gtk4 libadwaita
+          pkg-config --modversion gtk4 libadwaita-1
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache
+        uses: Swatinem/rust-cache@v2
+        
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Clippy (all features)
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+      - name: Build
+        run: cargo build --workspace --verbose
+      
+      - name: Test
+        run: cargo test --workspace --verbose --no-fail-fast
+
+      - name: Test (all features)
+        run: cargo test --workspace --all-features --verbose --no-fail-fast
