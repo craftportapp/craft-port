@@ -177,7 +177,21 @@ pub fn probe_java(java_path: &Path) -> Result<JavaInstallation> {
 }
 
 pub fn probe_java_with_source(java_path: &Path, source: JavaSource) -> Result<JavaInstallation> {
-    let output = Command::new(java_path)
+    // Strip inherited JVM option env vars so incompatible flags cannot break probing.
+    const JVM_OPTION_ENV_VARS: &[&str] = &[
+        "_JAVA_OPTIONS",
+        "JAVA_TOOL_OPTIONS",
+        "JDK_JAVA_OPTIONS",
+        "IBM_JAVA_OPTIONS",
+        "OPENJ9_JAVA_OPTIONS",
+    ];
+
+    let mut cmd = Command::new(java_path);
+    for var in JVM_OPTION_ENV_VARS {
+        cmd.env_remove(var);
+    }
+
+    let output = cmd
         .args(["-XshowSettings:properties", "-version"])
         .output()
         .map_err(|e| CoreError::Io {
